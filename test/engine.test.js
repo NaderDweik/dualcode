@@ -185,3 +185,39 @@ test('result and chat entries list only the files this task changed', async () =
   await engine.launch('/w', { type: 'run', prompt: 'Go', mode: 'direct', preference: 'auto' });
   assert.ok(!engine.log('/w').some(x => x.kind === 'changes'), 'silent outside git');
 });
+
+test('approve plan: job pauses after the plan, approve builds to done, revise re-plans with the notes', async () => {
+  const { run, calls } = scripted();
+  const { engine, store } = setup({ run, cfg: { approvePlan: true } });
+  await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  let v = engine.view('/w');
+  assert.equal(v.job.workflow.phase, 'approve');
+  assert.equal(v.job.awaitingApproval, true);
+  assert.equal(v.canResume, false);
+  assert.equal(v.job.finished, false);
+  assert.deepEqual(calls.map(c => c.phase), ['plan']);
+  assert.equal(engine.log('/w').at(-1).kind, 'plan');
+  await engine.launch('/w', { type: 'resume' });
+  assert.equal(calls.length, 1);
+  await engine.revise('/w', '   ');
+  assert.equal(calls.length, 1);
+  await engine.revise('/w', 'Add a docs package');
+  assert.deepEqual(calls.map(c => c.phase), ['plan', 'plan']);
+  assert.match(calls[1].prompt, /Add a docs package/);
+  assert.equal(engine.view('/w').job.workflow.phase, 'approve');
+  await engine.approve('/w');
+  v = engine.view('/w');
+  assert.equal(v.job.workflow.phase, 'done');
+  assert.ok(calls.some(c => c.phase === 'work'));
+  assert.ok(engine.log('/w').some(e => e.text === 'Plan approved. Building.'));
+  await engine.approve('/w');
+  assert.equal(store.get('job:v2:/w').finished, true);
+});
+
+test('approve plan: off by default, the workflow goes straight to building', async () => {
+  const { run, calls } = scripted();
+  const { engine } = setup({ run });
+  await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  assert.equal(engine.view('/w').job.workflow.phase, 'done');
+  assert.ok(calls.some(c => c.phase === 'work'));
+});

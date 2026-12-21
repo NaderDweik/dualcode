@@ -149,7 +149,7 @@
     $('btn-send').hidden = state.running;
     $('btn-stop').hidden = !state.running;
     $('composer').classList.toggle('locked', !state.cwd || !state.trusted);
-    $('prompt').placeholder = !state.cwd ? 'Open a folder to start' : !state.trusted ? 'Trust this folder to run tasks' : ui.mode === 'direct' ? 'Ask or instruct one model' : 'Describe the outcome you want';
+    $('prompt').placeholder = !state.cwd ? 'Open a folder to start' : !state.trusted ? 'Trust this folder to run tasks' : state.job?.awaitingApproval ? 'What should change in the plan?' : ui.mode === 'direct' ? 'Ask or instruct one model' : 'Describe the outcome you want';
     updateSend();
     renderPicker();
     renderCapacity();
@@ -199,14 +199,16 @@
     if (!show) return;
     const w = job.workflow;
     const order = PHASES.map(p => p[0]);
-    const cur = w.phase === 'done' ? 4 : w.phase === 'blocked' ? -1 : order.indexOf(w.phase === 'review' ? 'review' : w.phase);
+    const cur = w.phase === 'done' ? 4 : w.phase === 'blocked' ? -1 : order.indexOf(w.phase === 'approve' ? 'plan' : w.phase);
     const track = PHASES.map(([id], i) => '<i class="' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"></i>').join('');
     const labels = PHASES.map(([, t], i) => '<span class="' + (i === cur ? 'now' : '') + '">' + t + '</span>').join('');
-    const pkgs = w.packages.map(p => {
+    const pkgs = job.awaitingApproval ? w.packages.map(p => '<li class="pkg ask" data-open="0"><span class="mark"></span><span class="g">' + esc(p.goal) + '</span>' +
+      '<div class="more"><div>' + esc(p.files) + '</div><div>Done when: ' + esc(p.check) + '</div></div></li>').join('') : w.packages.map(p => {
       const m = p.running ? 'run' : p.status === 'done' ? 'done' : p.status === 'review' ? 'review' : p.failures ? 'rework' : '';
       return '<li class="pkg ' + (p.status === 'done' ? 'done' : '') + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span></li>';
     }).join('');
     const actions = [];
+    if (job.awaitingApproval) actions.push('<button class="btn primary" data-act="approve">Build it</button>');
     if (state.canResume) actions.push('<button class="btn primary" data-act="resume">Resume</button>');
     if (!state.running && !job.finished) actions.push('<button class="btn" data-act="close">Close task</button>');
     actions.push('<button class="btn" data-act="openProgress">Progress file</button>');
@@ -303,6 +305,7 @@
         const same = prev && prev.kind === 'agent' && prev.profile === e.profile;
         return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div></li>';
       }
+      case 'plan': return '<li><div class="report plan"><h3>Plan</h3><div class="body">' + markdown(e.text) + '</div><ol>' + e.packages.map(k => '<li>' + esc(k.goal) + '</li>').join('') + '</ol></div></li>';
       case 'command': return '<li><details class="cmd" data-id="' + esc(e.id) + '" data-status="' + esc(e.status || 'running') + '"><summary><span class="sd"></span><span class="c">$ ' + escRaw(e.text) + '</span><span class="x">' + (e.exitCode != null ? 'exit ' + e.exitCode : '') + '</span></summary><pre>' + escRaw(e.output || '') + '</pre></details></li>';
       case 'tool': return '<li class="line e-tool">' + ICON.tool + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'route': return '<li class="line e-route">' + ICON.arrow + '<span class="t">' + p + esc((e.phase && e.phase !== 'direct' ? phaseName(e.phase, e.index) + ' · ' : '') + e.text) + '</span></li>';
@@ -345,7 +348,7 @@
   function send() {
     const text = $('prompt').value.trim();
     if (!text || $('btn-send').disabled) return;
-    vscode.postMessage({ type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
+    vscode.postMessage(state.job?.awaitingApproval ? { type: 'revise', text } : { type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
     $('prompt').value = ''; grow(); persist(); updateSend();
   }
   function selectTab(name) {
@@ -366,6 +369,8 @@
   }
 
   document.addEventListener('click', e => {
+    const row = e.target.closest('.pkg.ask');
+    if (row) row.classList.toggle('open');
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.install) return vscode.postMessage({ type: 'install', profile: t.dataset.install });

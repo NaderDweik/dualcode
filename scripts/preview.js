@@ -96,12 +96,19 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       team: { tab: 'team', state, entries },
       report: { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', files: report.files.slice(0, 3) }] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
+      approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
+        awaitingApproval: true, workflow: { phase: 'approve', packages: [
+          { index: 0, goal: 'Parse plan windows from each CLI', files: 'src/usage.js, test/usage.test.js', check: 'npm test passes with the new fixtures', status: 'work', failures: 0 },
+          { index: 1, goal: 'Account cards with reset countdowns', files: 'media/panel.js, media/panel.css', check: 'Screenshot shows every account with its reset time', status: 'work', failures: 0 },
+          { index: 2, goal: 'Route around full per-model windows', files: 'src/router.js', check: 'Router tests cover the Opus-only window', status: 'work', failures: 0 }] } } },
+        entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards, then **routing** so workers avoid the lead account.', packages: [
+          { goal: 'Parse plan windows from each CLI' }, { goal: 'Account cards with reset countdowns' }, { goal: 'Route around full per-model windows' }] }] },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

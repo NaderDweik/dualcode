@@ -333,6 +333,11 @@
           },
           "default": [],
           "markdownDescription": "Commands Claude Code may run without asking during build steps, in Claude Code's `--allowedTools` syntax, e.g. `[\"Bash(npm test:*)\", \"Bash(npm run build:*)\"]`. Empty: Claude edits files but cannot run commands in headless mode. Codex runs commands inside its workspace sandbox."
+        },
+        "dualcode.notifyWhenDone": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a task finishes, blocks or starts waiting while the DualCode panel is hidden."
         }
       }
     }

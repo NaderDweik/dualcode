@@ -12,9 +12,12 @@ const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
 const { changedFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
-let view = null, engine = null, ctx = null, pollTimer = null, pendingPrefill = '', viewReady = false;
+let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
+const PHASES = { plan: 'Plan', work: 'Build', review: 'Review', final: 'Final' };
+const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 80 ? s.slice(0, 79) + '…' : s; };
 
 function settings() {
   const c = vscode.workspace.getConfiguration('dualcode');
@@ -47,8 +50,60 @@ function scoped(memento) {
 }
 
 function pushState() {
+  updateStatus();
   if (!view) return;
   post('state', { state: { ...engine.view(root()), trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '' } });
+}
+
+// Status bar: what DualCode is doing right now, with plan usage in the tooltip.
+const md = s => String(s).replace(/[\\`*_{}\[\]()#+\-.!|<>]/g, '\\$&');
+const pct = u => (u == null || !Number.isFinite(Number(u)) ? 'n/a' : Math.round(Number(u)) + '%');
+
+// Pure: the status bar text and markdown tooltip for an engine view.
+function statusText(v) {
+  const job = v.job, wf = job?.workflow, pk = wf?.packages || [], now = v.now || Date.now();
+  let text;
+  if (v.running && job?.mode === 'direct') text = '$(sync~spin) DualCode · Chat';
+  else if (v.running && wf) text = `$(sync~spin) DualCode · ${PHASES[wf.phase] || 'Working'}` + (pk.length ? ` ${pk.filter(p => p.status === 'done').length}/${pk.length}` : '');
+  else if (job && !job.finished && job.wake > now) text = `$(clock) DualCode · resumes ${hhmm(job.wake)}`;
+  else if (wf?.phase === 'blocked') text = '$(warning) DualCode · Blocked';
+  else text = '$(hubot) DualCode';
+  const lines = Object.entries(v.accounts || {}).map(([id, a]) => {
+    const name = v.profiles?.find(p => p.account === id)?.label || id;
+    const parts = (a.windows || []).map(w => `${md(w.label)} ${pct(w.usedPercent)}`);
+    return `**${md(name)}**` + (parts.length ? ' · ' + parts.join(' · ') : ' · no usage data yet');
+  });
+  return { text, tooltip: lines.concat('Click to open DualCode').join('\n\n') };
+}
+
+function updateStatus() {
+  if (!statusItem || !engine) return;
+  const s = statusText(engine.view(root()));
+  statusItem.text = s.text;
+  statusItem.tooltip = new vscode.MarkdownString(s.tooltip);
+}
+
+// Pure: the notice for a job that needs attention, or null when there is none.
+function notifyText(job) {
+  if (!job) return null;
+  const goal = clip(job.goal);
+  if (job.workflow?.phase === 'blocked') return { level: 'warning', text: 'DualCode is blocked: ' + goal };
+  if (job.finished) return { level: 'info', text: 'DualCode finished: ' + goal };
+  if (job.wake) return { level: 'info', text: 'DualCode is waiting for plan capacity and resumes at ' + hhmm(job.wake) };
+  return null;
+}
+
+function notifyJob(job) {
+  const n = notifyText(job);
+  if (!n) return;
+  const show = n.level === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+  Promise.resolve(show(n.text, 'Open')).then(choice => { if (choice === 'Open') vscode.commands.executeCommand('dualcode.open'); });
+}
+
+// A finished, blocked or waiting task is easy to miss when the panel is hidden.
+function notifyDone(cwd) {
+  if (view?.visible || vscode.workspace.getConfiguration('dualcode').get('notifyWhenDone') === false) return;
+  notifyJob(engine.view(cwd).job);
 }
 
 function html(webview) {
@@ -144,6 +199,8 @@ function activate(context) {
     rules: readProjectRules,
     config: settings,
     emit: (type, data) => {
+      if (type === 'done') notifyDone(data.cwd);
+      updateStatus();
       if (type === 'entry') { if (data.cwd === root()) post('entry', { entry: data.entry }); return; }
       if (type === 'entry-update') { if (data.cwd === root()) post('entry-update', { id: data.id, patch: data.patch }); return; }
       if (type === 'running') { if (data.cwd === root()) post('running', data); return; }
@@ -152,7 +209,15 @@ function activate(context) {
     }
   });
 
+  statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  statusItem.command = 'dualcode.open';
+  statusItem.name = 'DualCode';
+  statusItem.show();
+  statusTimer = setInterval(updateStatus, 60000);
+  updateStatus();
+
   context.subscriptions.push(
+    statusItem,
     vscode.window.registerWebviewViewProvider('dualcode.panel', {
       resolveWebviewView(panel) {
         view = panel; viewReady = false;
@@ -180,12 +245,12 @@ function activate(context) {
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('dualcode')) { pushState(); engine.refreshUsage(false).then(pushState); } }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => { post('log', { entries: root() ? engine.log(root()) : [] }); pushState(); }),
     vscode.workspace.onDidGrantWorkspaceTrust(pushState),
-    { dispose: () => clearInterval(pollTimer) }
+    { dispose: () => { clearInterval(pollTimer); clearInterval(statusTimer); } }
   );
   // A task waiting for capacity resumes even if the panel is never opened again.
   if (root()) engine.schedule(root());
 }
 
-function deactivate() { clearInterval(pollTimer); engine?.dispose(); }
+function deactivate() { clearInterval(pollTimer); clearInterval(statusTimer); engine?.dispose(); }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _statusText: statusText, _notifyText: notifyText, _notifyJob: notifyJob };

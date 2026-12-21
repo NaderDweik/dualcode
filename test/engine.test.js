@@ -41,14 +41,14 @@ function scripted(overrides = {}) {
   return { run, calls };
 }
 
-function setup({ run, snapshot, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
+function setup({ run, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
   const store = memoryStore(), global = memoryStore();
   global.m.set('accounts:v2', accounts);
   const timers = [];
   const engine = createEngine({
     store, global, run, now,
     probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli }),
-    git: async () => ['M src/p.js'], snapshot,
+    git: async () => ['M src/p.js'], snapshot, ...(undoFiles ? { undoFiles } : {}),
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true,
       rolloverTokens: 0, extraRules: '', progressFile: '', idleMs: 0, packetBudget: 9000, handoffBudget: 6000, limitCooldownMs: 15 * 60000,
       maxAttempts: 3, chatRole: 'supervisor', useProjectRules: false, usageRefreshMs: 300000, ...cfg }),
@@ -171,11 +171,12 @@ test('usage refresh probes each account once and keeps last known numbers', asyn
 });
 
 test('result and chat entries list only the files this task changed', async () => {
+  const flat = o => ({ head: 'h0', files: o, clean: {} });
   const states = [{ 'a.js': { s: 'modified', h: '1' }, 'keep.js': { s: 'modified', h: '9' }, 'gone.js': { s: 'modified', h: '3' }, 'del.js': { s: 'modified', h: '4' } },
     { 'a.js': { s: 'modified', h: '2' }, 'keep.js': { s: 'modified', h: '9' }, 'new.js': { s: 'added', h: '5' }, 'del.js': { s: 'deleted', h: 'deleted' } }];
   for (const mode of ['workflow', 'direct']) {
     let n = 0;
-    const { engine } = setup({ run: scripted().run, snapshot: async () => states[Math.min(n++, 1)] });
+    const { engine } = setup({ run: scripted().run, snapshot: async () => flat(states[Math.min(n++, 1)]) });
     await engine.launch('/w', { type: 'run', prompt: 'Go', mode, preference: 'auto' });
     const want = [{ path: 'a.js', status: 'modified' }, { path: 'del.js', status: 'deleted' }, { path: 'gone.js', status: 'modified' }, { path: 'new.js', status: 'added' }];
     const e = engine.log('/w').find(x => x.kind === (mode === 'workflow' ? 'result' : 'changes'));
@@ -222,4 +223,30 @@ test('approve plan: off by default, the workflow goes straight to building', asy
   await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
   assert.equal(engine.view('/w').job.workflow.phase, 'done');
   assert.ok(calls.some(c => c.phase === 'work'));
+});
+
+test('undo restores the last task once, refuses while running, and marks the entry', async () => {
+  const snaps = [{ head: 'h0', files: { 'a.js': { s: 'modified', h: '1', b: 'b1' } }, clean: {} },
+    { head: 'h0', files: { 'a.js': { s: 'modified', h: '2', b: 'b2' }, 'n.js': { s: 'added', h: '3', b: 'b3' } }, clean: {} }];
+  let n = 0, gate, calls = [];
+  const slow = scripted({ direct: () => undefined });
+  const { engine, store } = setup({ run: async (...a) => { if (gate) await gate; return slow.run(...a); }, snapshot: async () => snaps[Math.min(n++, 1)],
+    undoFiles: async (cwd, rec) => { calls.push(rec); return rec.files.map(f => ({ path: f.path, outcome: f.path === 'n.js' ? 'skipped' : 'restored' })); } });
+  assert.equal(engine.view('/w').undo.available, false);
+  let release; gate = new Promise(r => { release = r; });
+  const task = engine.launch('/w', { type: 'run', prompt: 'Go', mode: 'direct', preference: 'auto' });
+  await new Promise(r => setImmediate(r));
+  await engine.undo('/w');
+  assert.equal(calls.length, 0, 'refused while a task runs');
+  release(); await task;
+  const v = engine.view('/w').undo, entry = engine.log('/w').find(x => x.kind === 'changes');
+  assert.deepEqual([v.available, v.entryId, v.count], [true, entry.id, 2]);
+  assert.deepEqual(store.get('undo:v1:/w').files.map(f => [f.path, f.before, f.after]), [['a.js', 'b1', 'b2'], ['n.js', null, 'b3']]);
+  await engine.undo('/w');
+  assert.equal(calls.length, 1);
+  assert.equal(engine.log('/w').at(-1).text, 'Undid the last task: restored 1 file. Left 1 alone because they changed after the task: n.js.');
+  assert.equal(engine.log('/w').find(x => x.id === entry.id).undone, true);
+  assert.equal(engine.view('/w').undo.available, false);
+  await engine.undo('/w');
+  assert.equal(calls.length, 1, 'only once');
 });

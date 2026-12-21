@@ -10,7 +10,7 @@ const { profiles, roleChains, findCli, envFor, CLI_INFO } = require('./src/profi
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
-const { changedFiles, snapshotTree, writeProgress, readProjectRules } = require('./src/continuity');
+const { changedFiles, snapshotTree, undoFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
@@ -207,6 +207,13 @@ async function onMessage(m) {
       try { await vscode.commands.executeCommand('git.openChange', uri); } catch { if (!gone) await vscode.commands.executeCommand('vscode.open', uri); }
       return;
     }
+    case 'undo': {
+      if (!cwd) return;
+      const n = engine.view(cwd).undo;
+      if (!n.available) return;
+      if (await vscode.window.showWarningMessage('Undo the last task? DualCode restores ' + n.count + ' changed files to how they were before it started.', { modal: true }, 'Undo') === 'Undo') await engine.undo(cwd);
+      return;
+    }
     case 'openScm': return vscode.commands.executeCommand('workbench.view.scm');
     case 'terminal': return vscode.window.createTerminal({ name: 'DualCode', cwd: cwd || undefined }).show();
   }
@@ -220,7 +227,7 @@ function activate(context) {
     run: runCli,
     probe: probeAccount,
     git: changedFiles,
-    snapshot: snapshotTree,
+    snapshot: (cwd, o) => snapshotTree(cwd, 8000, 2000, o?.extra), undoFiles,
     progress: writeProgress,
     rules: readProjectRules,
     config: settings,

@@ -10,13 +10,19 @@ const os = require('node:os');
 const cp = require('node:child_process');
 
 const ROLES = ['lead', 'supervisor', 'worker', 'reviewer'];
-const CLIS = ['claude', 'codex', 'gemini', 'stdio'];
+const CLIS = ['claude', 'codex', 'gemini', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'stdio'];
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 
 const CLI_INFO = {
-  claude: { label: 'Claude Code', configEnv: 'CLAUDE_CONFIG_DIR' },
-  codex: { label: 'Codex', configEnv: 'CODEX_HOME' },
-  gemini: { label: 'Gemini CLI', configEnv: 'GEMINI_CLI_HOME' },
+  claude: { label: 'Claude Code', configEnv: 'CLAUDE_CONFIG_DIR', install: 'npm install -g @anthropic-ai/claude-code' },
+  codex: { label: 'Codex', configEnv: 'CODEX_HOME', install: 'npm install -g @openai/codex' },
+  gemini: { label: 'Gemini CLI', configEnv: 'GEMINI_CLI_HOME', install: 'npm install -g @google/gemini-cli' },
+  // No documented config-dir variable for cursor, opencode, qwen and aider, so a profile's configDir has no effect on them.
+  cursor: { label: 'Cursor Agent', bin: 'cursor-agent', configEnv: null, install: 'curl https://cursor.com/install -fsS | bash' },
+  opencode: { label: 'OpenCode', configEnv: null, install: 'npm install -g opencode-ai' },
+  copilot: { label: 'Copilot CLI', configEnv: 'COPILOT_HOME', install: 'npm install -g @github/copilot' },
+  qwen: { label: 'Qwen Code', configEnv: null, install: 'npm install -g @qwen-code/qwen-code@latest' },
+  aider: { label: 'Aider', configEnv: null, install: 'python -m pip install aider-install && aider-install' },
   stdio: { label: 'Command', configEnv: null }
 };
 
@@ -25,7 +31,13 @@ const DEFAULT_PROFILES = [
   { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', roles: ['supervisor', 'reviewer'] },
   { id: 'haiku', label: 'Claude Haiku', cli: 'claude', model: 'haiku', roles: ['worker'] },
   { id: 'codex', label: 'Codex', cli: 'codex', model: '', roles: ['worker', 'reviewer', 'supervisor'] },
-  { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', roles: ['worker', 'reviewer'] }
+  { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', roles: ['worker', 'reviewer'] },
+  // Optional: dropped without a trace unless the binary is found (see availableProfiles).
+  { id: 'cursor', label: 'Cursor Agent', cli: 'cursor', model: '', roles: ['worker', 'reviewer'], optional: true },
+  { id: 'opencode', label: 'OpenCode', cli: 'opencode', model: '', roles: ['worker', 'reviewer'], optional: true },
+  { id: 'copilot', label: 'Copilot CLI', cli: 'copilot', model: '', roles: ['worker', 'reviewer'], optional: true },
+  { id: 'qwen', label: 'Qwen Code', cli: 'qwen', model: '', roles: ['worker', 'reviewer'], optional: true },
+  { id: 'aider', label: 'Aider', cli: 'aider', model: '', roles: ['worker'], optional: true }
 ];
 
 function expandHome(p) {
@@ -64,7 +76,8 @@ function normalize(item, problems) {
     cli,
     model: typeof item.model === 'string' ? item.model.trim() : '',
     effort: typeof item.effort === 'string' ? item.effort.trim() : '',
-    command: typeof item.command === 'string' && item.command.trim() ? item.command.trim() : cli === 'stdio' ? '' : cli,
+    command: typeof item.command === 'string' && item.command.trim() ? item.command.trim() : cli === 'stdio' ? '' : CLI_INFO[cli].bin || cli,
+    optional: item.optional === true,
     args: item.args || [],
     roles,
     configDir,
@@ -79,16 +92,23 @@ function normalize(item, problems) {
   return p;
 }
 
-function profiles(configured, problems = []) {
-  const source = Array.isArray(configured) && configured.length ? configured : DEFAULT_PROFILES;
+function profiles(configured, problems = [], find = findCli) {
+  const defaults = !(Array.isArray(configured) && configured.length);
+  const source = defaults ? DEFAULT_PROFILES : configured;
   const out = [];
   for (const item of source) {
     const p = normalize(item, problems);
     if (!p) continue;
+    if (!defaults) p.optional = false; // Only built-in defaults may vanish; anything the user wrote stays visible.
     if (out.some(x => x.id === p.id)) { problems.push('Ignored a second profile named “' + p.id + '”.'); continue; }
     out.push(p);
   }
-  return out;
+  // Optional default profiles whose binary is not installed are dropped silently: no card, no setup row.
+  return availableProfiles(out, find);
+}
+
+function availableProfiles(list, find) {
+  return list.filter(p => !p.optional || find(p.command));
 }
 
 // Role chains: explicit dualcode.roles wins; otherwise profiles that list the role, in configured order.
@@ -137,6 +157,12 @@ function envFor(profile) {
 
 // Anything named claude/codex/gemini on PATH is not necessarily the real CLI. Ask it, once per file version.
 const SIGNATURES = {
+  // Each test must separate the real tool from same-named look-alikes (for example the older Go "opencode" has no `run` command).
+  cursor: { args: ['--help'], test: t => /cursor/i.test(t) && t.includes('--output-format') },
+  opencode: { args: ['--help'], test: t => /opencode/i.test(t) && /\brun\b/.test(t) && /\bserve\b/.test(t) },
+  copilot: { args: ['--version'], test: t => /copilot/i.test(t) },
+  qwen: { args: ['--help'], test: t => /qwen/i.test(t) && t.includes('--output-format') && t.includes('--approval-mode') },
+  aider: { args: ['--version'], test: t => /^\s*aider\s+v?\d/im.test(t) },
   claude: { args: ['--version'], test: t => /Claude Code/i.test(t) },
   codex: { args: ['--version'], test: t => /codex[- ]cli/i.test(t) },
   gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') }
@@ -162,4 +188,4 @@ async function checkCli(bin, cli, env = process.env) {
   return result;
 }
 
-module.exports = { checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };
+module.exports = { availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };

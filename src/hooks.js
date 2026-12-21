@@ -11,6 +11,7 @@
 //   land    { step, job, cwd, cfg, when }       around merging an isolated package into the folder (when = 'before' | 'after')
 //   stepEnd { step, profile, job, cwd, cfg, isolated, result } after a workflow step was accepted, before the next one starts
 //   gate    { steps, job, cwd, cfg, hold }      before the final pass; set ctx.hold = 'reason' to pause the task (resume when ready)
+//   goal    { cwd, text, message }                     a new task's text; may replace ctx.text (e.g. expand @ mentions). The log keeps the original
 //   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
 //   taskEnd { job, cwd, files, cost, after, store, now, report }  once per finished task; add fields to the final log entry via report

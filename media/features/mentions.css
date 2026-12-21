@@ -1,0 +1,9 @@
+.mn { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 20; max-height: 232px; overflow-y: auto; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--vscode-dropdown-background, var(--vscode-editor-background)); color: var(--vscode-dropdown-foreground, var(--fg)); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); font-size: 12px; }
+.mn[hidden] { display: none; }
+.mn-o { display: flex; align-items: baseline; gap: var(--s2); padding: 3px var(--s2); border-radius: var(--r-sm); cursor: pointer; min-width: 0; }
+.mn-o[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground, var(--raise-2)); color: var(--vscode-list-activeSelectionForeground, var(--fg)); }
+.mn-n { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.mn-d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.mn-o[aria-selected="true"] .mn-d, .mn-o[aria-selected="true"] .mn-k { color: inherit; opacity: .8; }
+.mn-k { flex: none; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .mn:not([hidden]) { animation: mn-in .12s ease-out; } @keyframes mn-in { from { opacity: 0; transform: translateY(3px); } } }

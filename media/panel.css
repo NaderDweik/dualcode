@@ -246,9 +246,12 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 
 .quick { margin-bottom: var(--s4); }
 .quick h2 { margin-bottom: var(--s1); }
-.quick-row { display: block; width: 100%; margin: 0; padding: var(--s2) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 4px 4px 0 0; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background .12s; }
-.quick-row:hover { background: var(--raise-2); }
-.quick-row:disabled { opacity: .5; cursor: default; background: transparent; }
+/* The hover area bleeds 8px past the text on both sides, so text and the hairline stay on the Setup rows' edges. */
+.quick-row { --rule: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px;
+  display: block; width: calc(100% + 16px); margin: 0 -8px; padding: var(--s2) 8px; border: 0; border-radius: 4px;
+  background: var(--rule); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background-color .12s; }
+.quick-row:hover { background: var(--rule), var(--raise-2); }
+.quick-row:disabled { opacity: .5; cursor: default; background: var(--rule); }
 .quick-row b { display: block; font-size: 12px; font-weight: 600; }
 .quick-row small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 

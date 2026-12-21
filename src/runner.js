@@ -2,7 +2,7 @@
 
 const cp = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { findCli, envFor } = require('./profiles');
+const { findCli, envFor, checkCli } = require('./profiles');
 const { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT } = require('./adapters');
 
 const MAX_ANSWER = 96000;
@@ -44,12 +44,13 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     error: text => { out.errors = (out.errors + String(text) + '\n').slice(-8000); }
   };
 
-  return new Promise(resolve => {
-    const bin = binary || findCli(profile.command);
-    if (!bin) {
-      resolve(finish({ missing: true, error: (profile.command || profile.cli) + ' is not installed or not on PATH.' }));
-      return;
-    }
+  const bin = binary || findCli(profile.command);
+  if (!bin) return Promise.resolve(finish({ missing: true, error: (profile.command || profile.cli) + ' is not installed or not on PATH.' }));
+  // A wrong binary behaves like a missing one: the step moves on instead of failing in confusing ways.
+  const gate = binary ? Promise.resolve({ ok: true }) : checkCli(bin, profile.cli, envFor(profile));
+  return gate.then(fit => fit.ok ? start() : finish({ missing: true, incompatible: !fit.missing, error: bin + ' is not the official ' + profile.cli + ' CLI.' }));
+
+  function start() { return new Promise(resolve => {
     const detached = process.platform !== 'win32';
     let child;
     try {
@@ -98,9 +99,9 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
       if (adapter.plain) out.completed = code === 0 && !!out.answer.trim();
       resolve(finish({ code, stalled, missing: spawnError?.code === 'ENOENT' }));
     });
-  });
+  }); }
 
-  function finish({ code = null, stalled = false, missing = false, error = '' }) {
+  function finish({ code = null, stalled = false, missing = false, incompatible = false, error = '' }) {
     const aborted = !!signal?.aborted && !stalled;
     const ok = !missing && code === 0 && out.completed && !aborted && !stalled;
     const errText = (error || out.errors).trim();
@@ -111,7 +112,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     }
     const answer = (out.final || out.answer).trim();
     return {
-      ok, aborted, stalled, missing, limit,
+      ok, aborted, stalled, missing, incompatible, limit,
       authError: !ok && !limit && AUTH_TEXT.test(errText),
       touched: out.touched || (adapter.plain && !readOnly),
       answer, sessionId: out.sessionId, model: out.model,

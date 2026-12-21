@@ -151,6 +151,15 @@ function signIn(profileId) {
   vscode.window.createTerminal({ name: 'Sign in · ' + p.label, shellPath: bin, shellArgs: args, env }).show();
 }
 
+const INSTALL = { claude: 'npm install -g @anthropic-ai/claude-code', codex: 'npm install -g @openai/codex', gemini: 'npm install -g @google/gemini-cli' };
+function install(profileId) {
+  const p = settings().profiles.find(x => x.id === profileId);
+  if (!p || !INSTALL[p.cli]) return;
+  const term = vscode.window.createTerminal({ name: 'Install · ' + CLI_INFO[p.cli].label });
+  term.show();
+  term.sendText(INSTALL[p.cli], false); // The user reads it and presses Enter.
+}
+
 async function onMessage(m) {
   const cwd = root();
   switch (m?.type) {
@@ -168,6 +177,7 @@ async function onMessage(m) {
     case 'close': if (cwd) await engine.close(cwd); return;
     case 'forget': if (cwd) await engine.forget(cwd); post('log', { entries: engine.log(cwd) }); pushState(); return;
     case 'signin': return signIn(m.profile);
+    case 'install': return install(m.profile);
     case 'settings': return vscode.commands.executeCommand('workbench.action.openSettings', '@ext:naderdweik.dualcode');
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder');
     case 'openProgress': {

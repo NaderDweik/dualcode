@@ -166,10 +166,10 @@ function createEngine(deps) {
         log(cwd, { kind: 'notice', profile: p.id, text: p.label + ' hit its plan limit' + (until ? ' until ' + new Date(until).toISOString() : '') + (auto ? '. Handing the step to the next account.' : '.') });
         if (!auto) { const e = Error(p.label + ' hit its plan limit.'); e.capacity = true; throw e; }
       } else if (result.missing || result.authError) {
-        await setAccount(p.account, result.missing ? { installed: false, connected: false, detail: 'Not installed' } : { connected: false, detail: 'Sign in required' });
+        await setAccount(p.account, result.incompatible ? { installed: true, compatible: false, connected: false, detail: 'Not compatible' } : result.missing ? { installed: false, connected: false, detail: 'Not installed' } : { connected: false, detail: 'Sign in required' });
         exclude.add(p.account);
-        log(cwd, { kind: 'notice', profile: p.id, text: p.label + (result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
-        if (!auto) throw Error(p.label + (result.missing ? ' is not installed.' : ' needs to sign in. Use Connect on its account card.'));
+        log(cwd, { kind: 'notice', profile: p.id, text: p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
+        if (!auto) throw Error(p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in. Use Connect on its account card.'));
       } else {
         exclude.add(p.id);
         log(cwd, { kind: 'error', profile: p.id, text: p.label + (result.stalled ? ' stalled. ' : ' stopped with an error. ') + (result.error || '').slice(0, 400) });

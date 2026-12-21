@@ -57,8 +57,9 @@ const state = {
   stats: { haiku: { turns: 6, failed: 0, input: 4200, output: 18400, cacheRead: 212000, cacheWrite: 9000, lastRun: now - 120000 },
     sonnet: { turns: 3, failed: 0, input: 2100, output: 6400, cacheRead: 88000, cacheWrite: 3000, lastRun: now - 600000 },
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
-  problems: []
+  problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
+state.profiles[1].configDir = '~/.claude-work';
 const entries = [
   { kind: 'user', text: state.job.goal, mode: 'workflow', preference: 'auto' },
   { kind: 'route', profile: 'opus', phase: 'plan', text: 'first choice for lead · 31% of Current session' },
@@ -82,7 +83,7 @@ const harness = theme => `<!DOCTYPE html><html><head><meta charset="utf-8"><styl
 html,body{background:${THEMES[theme].bg}}</style><link rel="stylesheet" href="panel.css"></head><body>
 ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].split('<script')[0]}
 <script>window.acquireVsCodeApi=()=>({postMessage:m=>{window.__sent=(window.__sent||[]).concat(m)},getState:()=>window.__ui||null,setState:()=>{}});</script>
-<script src="panel.js"></script></body></html>`;
+<script src="team.js"></script><script src="panel.js"></script></body></html>`;
 
 (async () => {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox', '--no-zygote', '--disable-gpu', '--use-gl=angle', '--use-angle=swiftshader'] } : {});
@@ -94,6 +95,7 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
+      'team-form': { tab: 'team', state, entries, after: () => { document.querySelector('[data-addmodel]').click(); } },
       report: { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', files: report.files.slice(0, 3) }] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
       approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
@@ -108,12 +110,13 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
       await page.evaluate(({ s, e }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); }, { s: setup.state, e: setup.entries });
       await page.waitForTimeout(700);
+      if (setup.after) { await page.evaluate(setup.after); await page.waitForTimeout(200); }
       const target = path.join(out, theme + '-' + name + '.png');
       await page.screenshot({ path: target });
       shots.push(target);

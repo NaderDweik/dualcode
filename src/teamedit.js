@@ -1,0 +1,41 @@
+'use strict';
+// Applies panel edits to the raw dualcode.profiles setting without losing fields the panel does not show.
+
+const { DEFAULT_PROFILES, ROLES, profiles } = require('./profiles');
+
+const FIELDS = ['label', 'cli', 'model', 'configDir', 'roles', 'enabled'];
+
+// raw: configured profiles (may be empty -> start from the defaults). incoming: [{id, ...edited fields}] in the wanted order.
+function mergeProfiles(raw, incoming) {
+  const base = Array.isArray(raw) && raw.length ? raw : DEFAULT_PROFILES;
+  const out = [];
+  for (const item of Array.isArray(incoming) ? incoming : []) {
+    if (!item || typeof item !== 'object') continue;
+    const old = base.find(b => b && b.id === item.id) || {};
+    const next = { ...old, id: item.id };
+    for (const k of FIELDS) {
+      if (item[k] === undefined) continue;
+      if (k === 'configDir' && !item[k]) delete next.configDir; else if (k === 'model' && !item[k]) next.model = ''; else next[k] = item[k];
+    }
+    if (next.enabled === true) delete next.enabled;
+    out.push(next);
+  }
+  return out;
+}
+
+function validateList(list) {
+  const problems = [];
+  const ok = profiles(list, problems);
+  if (!list.length) problems.push('Keep at least one model.');
+  else if (ok.length === list.length && !ok.some(p => p.enabled)) problems.push('Keep at least one model on.');
+  return problems;
+}
+
+// Chains hold only ids that exist; drops ids of removed profiles.
+function cleanRoles(roles, list) {
+  const ids = list.map(p => p.id), out = {};
+  for (const r of ROLES) out[r] = Array.isArray(roles?.[r]) ? [...new Set(roles[r].filter(id => ids.includes(id)))] : [];
+  return out;
+}
+
+module.exports = { mergeProfiles, validateList, cleanRoles };

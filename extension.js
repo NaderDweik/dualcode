@@ -12,7 +12,7 @@ const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
 const { changedFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
-let view = null, engine = null, ctx = null, pollTimer = null, pendingPrefill = '';
+let view = null, engine = null, ctx = null, pollTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 
@@ -62,7 +62,7 @@ function html(webview) {
 // Opens the panel and puts text in the task box; kept until the webview is ready if it is not up yet.
 async function prefill(text) {
   await vscode.commands.executeCommand('workbench.view.extension.dualcode');
-  if (view) post('prefill', { text }); else pendingPrefill = text;
+  if (view && viewReady) post('prefill', { text }); else pendingPrefill = text;
 }
 
 function askSelection() {
@@ -99,7 +99,7 @@ function signIn(profileId) {
 async function onMessage(m) {
   const cwd = root();
   switch (m?.type) {
-    case 'ready':
+    case 'ready': viewReady = true;
       post('log', { entries: cwd ? engine.log(cwd) : [] }); pushState(); engine.refreshUsage(false).then(pushState);
       if (pendingPrefill) { post('prefill', { text: pendingPrefill }); pendingPrefill = ''; }
       return;
@@ -155,12 +155,12 @@ function activate(context) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('dualcode.panel', {
       resolveWebviewView(panel) {
-        view = panel;
+        view = panel; viewReady = false;
         panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, 'media'))] };
         panel.webview.html = html(panel.webview);
         panel.webview.onDidReceiveMessage(m => onMessage(m).catch(err => post('toast', { text: String(err.message || err) })));
         panel.onDidChangeVisibility(() => { if (panel.visible) { pushState(); engine.refreshUsage(false).then(pushState); } });
-        panel.onDidDispose(() => { if (view === panel) view = null; });
+        panel.onDidDispose(() => { if (view === panel) { view = null; viewReady = false; } });
         clearInterval(pollTimer);
         // Keep reset countdowns and account numbers current while the panel is open.
         pollTimer = setInterval(() => { if (view?.visible) engine.refreshUsage(false).then(pushState); }, 60000);

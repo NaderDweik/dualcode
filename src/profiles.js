@@ -12,6 +12,8 @@ const cp = require('node:child_process');
 const ROLES = ['lead', 'supervisor', 'worker', 'reviewer'];
 const CLIS = ['claude', 'codex', 'gemini', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'stdio'];
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
+const EFFORT = /^[a-z][a-z0-9_-]{0,19}$/i;
+const cleanEffort = v => (typeof v === 'string' && EFFORT.test(v.trim()) ? v.trim().toLowerCase() : '');
 
 const CLI_INFO = {
   claude: { label: 'Claude Code', configEnv: 'CLAUDE_CONFIG_DIR', install: 'npm install -g @anthropic-ai/claude-code' },
@@ -75,7 +77,7 @@ function normalize(item, problems) {
     label: String(item.label || item.id).slice(0, 40),
     cli,
     model: typeof item.model === 'string' ? item.model.trim() : '',
-    effort: typeof item.effort === 'string' ? item.effort.trim() : '',
+    effort: cleanEffort(item.effort),
     command: typeof item.command === 'string' && item.command.trim() ? item.command.trim() : cli === 'stdio' ? '' : CLI_INFO[cli].bin || cli,
     optional: item.optional === true,
     args: item.args || [],
@@ -193,4 +195,4 @@ async function checkCli(bin, cli, env = process.env) {
   return result;
 }
 
-module.exports = { defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };
+module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };

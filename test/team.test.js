@@ -71,3 +71,8 @@ test('package.json cli enum equals CLIS', () => {
   const cli = props.find(p => p.items?.properties?.cli).items.properties.cli;
   assert.deepEqual(cli.enum, CLIS);
 });
+test('validate lets an edited model keep its own name', () => {
+  const have = [{ id: 'opus', label: 'Opus' }], clis = [{ id: 'claude' }];
+  assert.equal(validate({ label: 'Opus', cli: 'claude' }, have, clis, 'opus'), '');
+  assert.match(validate({ label: 'Opus', cli: 'claude' }, have, clis), /already exists/);
+});

@@ -6,13 +6,17 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { profiles, roleChains, findCli, envFor, CLI_INFO, defaultList } = require('./src/profiles');
+const { profiles, roleChains, findCli, envFor, CLI_INFO, defaultList, expandHome } = require('./src/profiles');
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
+const { catalog } = require('./src/models');
+const cp = require('node:child_process');
 const { changedFiles, snapshotTree, undoFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
+// Runs a read-only CLI command and resolves with stdout (used for `codex debug models`).
+const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
 const { mergeProfiles, validateList, cleanRoles, hasRoles } = require('./src/teamedit');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
@@ -228,6 +232,14 @@ async function onMessage(m) {
       if (clean && (sent || hasRoles(clean))) await c.update('roles', clean, vscode.ConfigurationTarget.Global);
       post('saved', { ok: true });
       pushState(); return;
+    }
+    case 'models': {
+      const cli = String(m.cli || ''), info = CLI_INFO[cli];
+      if (!info) return;
+      const dir = typeof m.configDir === 'string' ? expandHome(m.configDir) : '';
+      const env = envFor({ cli, env: {}, configDir: dir });
+      const send = () => catalog(cli, { run: runText, configDir: dir, store: scoped(ctx.globalState), bin: findCli(info.bin || cli) || cli, env, onUpdate: send }).then(c => post('models', { cli, configDir: m.configDir || '', catalog: c }), () => post('models', { cli, configDir: m.configDir || '', catalog: null }));
+      return send();
     }
     case 'settings': return vscode.commands.executeCommand('workbench.action.openSettings', '@ext:naderdweik.dualcode');
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder');

@@ -58,6 +58,12 @@ test('activates, renders the webview and runs a task end to end', async () => {
   const state = posted.filter(m => m.type === 'state').at(-1).state;
   assert.equal(state.folder, path.basename(folder));
   assert.deepEqual(state.profiles.map(p => p.id), ['fake']);
+  await onMessage({ type: 'models', cli: 'claude', configDir: '' });
+  const got = posted.filter(m => m.type === 'models').at(-1);
+  assert.equal(got.cli, 'claude');
+  assert.deepEqual(got.catalog.models.map(m => m.id), ['fable', 'opus', 'sonnet', 'haiku']);
+  await onMessage({ type: 'models', cli: 'gemini', configDir: '' });
+  assert.equal(posted.filter(m => m.type === 'models').at(-1).catalog, null);
   process.env.FAKE_SCENARIO = 'stdio-ok';
   await onMessage({ type: 'run', prompt: 'Say hi', mode: 'direct', preference: 'auto' });
   const entries = posted.filter(m => m.type === 'entry').map(m => m.entry);

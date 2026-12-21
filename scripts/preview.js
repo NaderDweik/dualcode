@@ -6,6 +6,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.PW_MODULE || 'playwright');
 
 const media = require('./panel-harness').media;
+const { catalog, parseCodex, CLAUDE } = require('../src/models');
 const out = process.argv[2] || path.join(__dirname, '..', '.preview');
 fs.mkdirSync(out, { recursive: true });
 
@@ -20,6 +21,7 @@ const state = {
     { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', account: 'claude', enabled: true },
     { id: 'haiku', label: 'Claude Haiku', cli: 'claude', model: 'haiku', account: 'claude', enabled: true },
     { id: 'codex', label: 'Codex', cli: 'codex', model: '', account: 'codex', enabled: true },
+    { id: 'codex-sol', label: 'GPT-6.1 Terra', cli: 'codex', model: 'gpt-6.1-terra', effort: 'high', account: 'codex', enabled: true },
     { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', account: 'gemini', enabled: true }],
   chains: { lead: ['opus', 'codex'], supervisor: ['sonnet', 'codex'], worker: ['haiku', 'codex', 'gemini'], reviewer: ['sonnet', 'codex'] },
   accounts: {
@@ -49,6 +51,7 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
+state.profiles[1].effort = 'xhigh';
 state.profiles[1].configDir = '~/.claude-work';
 const entries = [
   { kind: 'user', text: state.job.goal, mode: 'workflow', preference: 'auto' },
@@ -79,8 +82,19 @@ const HISTORY = [
   { id: 'h3', goal: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct', startedAt: now - 30 * H, endedAt: now - 30 * H + 60000, outcome: 'answered', result: 'The panel showed **workspace** totals before, which is why it looked lower.', files: [], cost: { accounts: [{ account: 'Claude', label: 'Claude Sonnet', deltas: [{ label: 'Current session', delta: 1, reset: false }] }], tokens: { read: 9000, cached: 6000, written: 500 }, durationMs: 60000 }, packages: [] },
   { id: 'h4', goal: 'Rename every "profile" to "model" across the extension, the settings schema and the README, keeping the old setting keys working for one release', mode: 'workflow', startedAt: now - 3 * 24 * H, endedAt: now - 3 * 24 * H + 22 * 60000, outcome: 'stopped', result: '', files: hf.slice(0, 2), cost: { accounts: [{ account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 4, reset: false }] }], tokens: null, durationMs: 22 * 60000 }, packages: [{ goal: 'Rename in source', by: 'codex', status: 'work' }] },
   { id: 'h5', goal: 'Add a CHANGELOG entry', mode: 'workflow', startedAt: now - 6 * 24 * H, endedAt: now - 6 * 24 * H + 120000, outcome: 'closed', result: '', files: [], cost: null, packages: [] }];
+const codexModels = JSON.stringify({ models: require('../test/fixtures/codex-models.json').models });
+const CATS = {};
+const pickForm = (...args) => `(${(cli, model, effort) => {
+  document.querySelector('[data-addmodel]').click();
+  const set = (name, v) => { const el = document.querySelector('#mform [name="' + name + '"]'); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+  set('cli', cli); if (model) set('msel', model); if (effort) set('effort', effort);
+}})(...${JSON.stringify(args)})`;
 const withCost = { ...report, cost: COST };
 (async () => {
+  const run = async () => codexModels;
+  const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-codex-'));
+  fs.writeFileSync(path.join(home, 'config.toml'), 'model = "gpt-6.2-astra"\nmodel_reasoning_effort = "medium"\n[profiles.x]\nmodel = "nope"\n');
+  for (const cli of ['claude', 'codex']) CATS[cli] = await catalog(cli, { run, configDir: home });
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox', '--no-zygote', '--disable-gpu', '--use-gl=angle', '--use-angle=swiftshader'] } : {});
   const shots = [];
   for (const theme of ['dark', 'light']) {
@@ -91,6 +105,11 @@ const withCost = { ...report, cost: COST };
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
       'team-form': { tab: 'team', state, entries, after: () => { document.querySelector('[data-addmodel]').click(); } },
+      'team-picker': { tab: 'team', state, entries, scroll: '#mform', after: pickForm('codex', 'gpt-6.3-astra', 'xhigh') },
+      'team-picker-default': { tab: 'team', state, entries, scroll: '#mform', after: pickForm('codex') },
+      'team-picker-narrow': { tab: 'team', state, entries, width: 300, scroll: '#mform', after: pickForm('codex', 'gpt-6.2-astra', 'high') },
+      'team-edit-menu': { tab: 'team', state, entries, after: () => { document.querySelector('[data-more="codex-sol"]').click(); } },
+      'team-edit': { tab: 'team', state, entries, scroll: '#mform', after: () => { document.querySelector('[data-more="codex-sol"]').click(); document.querySelector('[data-change]').click(); } },
       report: { tab: 'session', state: { ...state, running: false, undo: { available: true, entryId: 'r1', count: 10 }, job: { ...state.job, finished: true } }, entries: [entries[0], withCost, { kind: 'changes', id: 'c1', undone: true, files: report.files.slice(0, 3) }, { kind: 'cost', cost: { ...COST, accounts: COST.accounts.slice(1) } }] },
       history: { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY },
       'history-detail': { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY, after: () => { document.querySelector('[data-hopen]').click(); } },
@@ -108,14 +127,16 @@ const withCost = { ...report, cost: COST };
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form', 'history', 'history-detail'].includes(name)) continue;
-      const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
       await page.evaluate(({ s, e, h }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); if (h) window.postMessage({ type: 'history', items: h }, '*'); }, { s: setup.state, e: setup.entries, h: setup.history });
+      for (const [cli, configDir] of [['claude', ''], ['codex', ''], ['claude', '~/.claude-work']]) await page.evaluate(m => window.postMessage(m, '*'), { type: 'models', cli, configDir, catalog: CATS[cli] });
       await page.waitForTimeout(700);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       if (setup.after) { await page.evaluate(setup.after); await page.waitForTimeout(200); }
+      if (setup.scroll) await page.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'center' }), setup.scroll);
       const target = path.join(out, theme + '-' + name + '.png');
       await page.screenshot({ path: target });
       shots.push(target);

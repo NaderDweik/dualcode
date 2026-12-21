@@ -324,6 +324,31 @@
   // ——— team editing ———
   const T = window.DualTeam;
   const MODEL_HINT = { claude: 'opus', codex: 'gpt-5-codex', gemini: 'gemini-2.5-pro' };
+  // Model catalogs per CLI and config folder: undefined = not asked, 'loading', null = none (free text), or { models, fallback }.
+  const cats = {}, HAS_CATALOG = ['claude', 'codex'];
+  const catKey = (cli, dir) => cli + '|' + (dir || '');
+  const catOf = (cli, dir) => cats[catKey(cli, dir)];
+  function needCat(cli, dir) { const k = catKey(cli, dir); if (cats[k] !== undefined) return; cats[k] = 'loading'; vscode.postMessage({ type: 'models', cli, configDir: dir || '' }); }
+  const EFFORT_LABEL = { xhigh: 'Extra high' };
+  const effortLabel = e => EFFORT_LABEL[e] || String(e || '').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  const modelOf = (cat, id) => cat?.models?.find(m => m.id === id);
+  const modelName = (cat, id) => modelOf(cat, id)?.label || id;
+  const unionEfforts = cat => [...new Set(cat.models.flatMap(m => m.efforts))];
+  function effortsFor(cat, f) {
+    const m = modelOf(cat, f.model || cat.fallback?.model);
+    return m ? { list: m.efforts, def: f.model ? m.defaultEffort : cat.fallback?.effort || m.defaultEffort } : { list: unionEfforts(cat), def: !f.model ? cat.fallback?.effort || '' : '' };
+  }
+  // The Name box follows the chosen model until the user types a name of their own.
+  function suggestName(f, cat) {
+    const cliName = state.clis.find(c => c.id === f.cli)?.label || f.cli;
+    if (f.model) return cat ? modelName(cat, f.model) : f.model;
+    return cat?.fallback?.model ? modelName(cat, cat.fallback.model) : cliName;
+  }
+  function modelText(p) {
+    const cat = catOf(p.cli, p.configDir), ok = cat && cat !== 'loading';
+    if (!ok) return p.cli + (p.model ? ' · ' + p.model : '');
+    return p.cli + ' · ' + (p.model ? modelName(cat, p.model) : 'default' + (cat.fallback?.model ? ' (' + modelName(cat, cat.fallback.model) + ')' : '')) + (p.effort ? ' · ' + effortLabel(p.effort) : '');
+  }
   const team = { form: null, menu: null, rename: null, drag: null, say: '' };
   const teamBusy = () => !!(team.form || team.menu || team.rename || team.drag);
   const chainsOf = () => JSON.parse(JSON.stringify(state.chains));
@@ -333,7 +358,7 @@
     renderTeam();
     if (focus) { const el = document.querySelector('.chip[data-role="' + focus.role + '"][data-id="' + CSS.escape(focus.id) + '"]'); if (el) el.focus(); }
   }
-  const profileEdit = p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, configDir: p.configDir || '', roles: p.roles || [], enabled: p.enabled });
+  const profileEdit = p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, effort: p.effort || '', configDir: p.configDir || '', roles: p.roles || [], enabled: p.enabled });
   const saveProfiles = list => vscode.postMessage({ type: 'saveProfiles', profiles: list });
 
   function renderTeam() {
@@ -352,22 +377,49 @@
       const st = accountStatus(state.accounts[p.account]);
       const name = team.rename === p.id ? '<input class="in rename" data-rename="' + esc(p.id) + '" value="' + esc(p.label) + '" maxlength="40" aria-label="Model name">'
         : '<span class="mn">' + esc(p.label) + '</span>';
-      const sub = esc(p.cli + (p.model ? ' · ' + p.model : '')) + (p.configDir ? '<span class="dir"> · ' + esc(p.configDir) + '</span>' : '');
+      const sub = esc(modelText(p)) + (p.configDir ? '<span class="dir"> · ' + esc(p.configDir) + '</span>' : '');
       return '<li class="mrow' + (p.enabled ? '' : ' off') + '"><span class="d ' + st.tone + '" title="' + esc(st.text) + '"></span><div class="mt">' + name + '<span class="ms" title="' + esc(p.configDir || '') + '">' + sub + '</span></div>' +
         '<button class="switch" role="switch" aria-checked="' + p.enabled + '" data-toggle="' + esc(p.id) + '" aria-label="' + esc(p.label) + ' enabled"><i></i></button>' +
         '<span class="addwrap"><button class="icon-btn more-btn" data-more="' + esc(p.id) + '" aria-haspopup="menu" aria-label="More for ' + esc(p.label) + '">…</button>' +
-        (team.menu === 'm:' + p.id ? '<div class="menu right" role="menu"><button role="menuitem" data-rename-go="' + esc(p.id) + '">Rename</button><button role="menuitem" data-remove="' + esc(p.id) + '">Remove…</button></div>' : '') + '</span></li>';
+        (team.menu === 'm:' + p.id ? '<div class="menu right" role="menu"><button role="menuitem" data-change="' + esc(p.id) + '">Change model…</button><button role="menuitem" data-rename-go="' + esc(p.id) + '">Rename</button><button role="menuitem" data-remove="' + esc(p.id) + '">Remove…</button></div>' : '') + '</span></li>';
     }).join('');
     const f = team.form;
-    const form = !f ? '<div class="row-actions"><button class="btn" data-addmodel="1">+ Add model</button></div>' :
-      '<form class="mform" id="mform" novalidate>' +
-      '<label>Name<input class="in" name="label" value="' + esc(f.label) + '" maxlength="40" placeholder="Claude Opus (work)" autocomplete="off"></label>' +
-      '<label>CLI<select class="in" name="cli">' + state.clis.map(c => '<option value="' + esc(c.id) + '"' + (c.id === f.cli ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></label>' +
-      '<label>Model<input class="in" name="model" value="' + esc(f.model) + '" placeholder="' + esc(MODEL_HINT[f.cli] || 'CLI default') + '" autocomplete="off" spellcheck="false"></label>' +
-      '<label><span>Config folder <em>optional</em></span><input class="in" name="configDir" value="' + esc(f.configDir) + '" placeholder="~/.claude-work" autocomplete="off" spellcheck="false"><small>Use a different folder to add a second subscription of the same CLI.</small></label>' +
-      '<fieldset><legend>Roles</legend>' + Object.keys(ROLE_TEXT).map(r => '<label class="ck"><input type="checkbox" name="role" value="' + r + '"' + (f.roles.includes(r) ? ' checked' : '') + '>' + ROLE_TEXT[r][0] + '</label>').join('') + '</fieldset>' +
-      '<div class="ferr" role="alert">' + esc(f.error || '') + '</div>' +
-      '<div class="row-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancelform="1">Cancel</button></div></form>';
+    if (f) needCat(f.cli, f.configDir);
+    for (const p of state.profiles) needCat(p.cli, p.configDir);
+    let form = '<div class="row-actions"><button class="btn" data-addmodel="1">+ Add model</button></div>';
+    if (f) {
+      const cat = catOf(f.cli, f.configDir), loading = cat === 'loading' || (cat === undefined && HAS_CATALOG.includes(f.cli)), live = cat && cat !== 'loading';
+      const other = live && (f.other || (f.model && !modelOf(cat, f.model)));
+      const sel = live ? (other ? '__other' : f.model) : '';
+      const cliName = state.clis.find(c => c.id === f.cli)?.label || f.cli;
+      const defText = live && cat.fallback ? cliName.split(' ')[0] + ' default' + (cat.fallback.model ? ' · ' + modelName(cat, cat.fallback.model) : '') + (cat.fallback.effort ? ' · ' + effortLabel(cat.fallback.effort) : '') : (f.cli === 'codex' || f.cli === 'claude' ? cliName.split(' ')[0] : 'CLI') + ' default';
+      let modelField, effortField = '';
+      if (loading) {
+        modelField = '<label>Model<span class="sel"><select class="in" name="msel" disabled aria-busy="true"><option>Loading models…</option></select></span><small class="mnote">&nbsp;</small></label>';
+        if (HAS_CATALOG.includes(f.cli)) effortField = '<label>Reasoning effort<span class="sel"><select class="in" disabled><option>Default</option></select></span></label>';
+      } else if (live) {
+        const m = other ? null : modelOf(cat, f.model);
+        const eff = other ? { list: unionEfforts(cat), def: '' } : effortsFor(cat, f);
+        const effort = eff.list.includes(f.effort) ? f.effort : '';
+        modelField = '<label>Model<span class="sel"><select class="in" name="msel">' +
+          '<option value=""' + (sel === '' ? ' selected' : '') + '>' + esc(defText) + '</option>' +
+          cat.models.map(x => '<option value="' + esc(x.id) + '"' + (x.id === sel ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') +
+          '<option value="__other"' + (other ? ' selected' : '') + '>Other…</option></select></span>' +
+          (other ? '<input class="in" name="mother" value="' + esc(f.model) + '" placeholder="Model id" aria-label="Model id" autocomplete="off" spellcheck="false">' : '') +
+          '<small class="mnote">' + esc(other ? 'Any model id the CLI accepts.' : m ? m.note : sel === '' && cat.fallback?.model ? modelOf(cat, cat.fallback.model)?.note || '' : '') + '&nbsp;</small></label>';
+        effortField = '<label>Reasoning effort<span class="sel"><select class="in" name="effort"><option value=""' + (effort === '' ? ' selected' : '') + '>Default' + (eff.def ? ' · ' + esc(effortLabel(eff.def)) : '') + '</option>' +
+          eff.list.map(e => '<option value="' + esc(e) + '"' + (e === effort ? ' selected' : '') + '>' + esc(effortLabel(e)) + '</option>').join('') + '</select></span></label>';
+      } else modelField = '<label>Model<input class="in" name="model" value="' + esc(f.model) + '" placeholder="' + esc(MODEL_HINT[f.cli] || 'CLI default') + '" autocomplete="off" spellcheck="false"></label>';
+      const ph = suggestName(f, live ? cat : null);
+      form = '<form class="mform" id="mform" novalidate>' + (f.edit ? '<div class="mtitle">Change model</div>' : '') +
+        '<label>Name<input class="in" name="label" value="' + esc(f.label) + '" maxlength="40" placeholder="' + esc(ph) + '" data-ph="' + esc(ph) + '" autocomplete="off"></label>' +
+        '<label>CLI<span class="sel"><select class="in" name="cli"' + (f.edit ? ' disabled' : '') + '>' + state.clis.map(c => '<option value="' + esc(c.id) + '"' + (c.id === f.cli ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></span></label>' +
+        modelField + effortField +
+        (f.edit ? '' : '<label><span>Config folder <em>optional</em></span><input class="in" name="configDir" value="' + esc(f.configDir) + '" placeholder="~/.' + esc(f.cli === 'codex' ? 'codex-work' : 'claude-work') + '" autocomplete="off" spellcheck="false"><small>Use a different folder to add a second subscription of the same CLI.</small></label>' +
+          '<fieldset><legend>Roles</legend>' + Object.keys(ROLE_TEXT).map(r => '<label class="ck"><input type="checkbox" name="role" value="' + r + '"' + (f.roles.includes(r) ? ' checked' : '') + '>' + ROLE_TEXT[r][0] + '</label>').join('') + '</fieldset>') +
+        '<div class="ferr" role="alert">' + esc(f.error || '') + '</div>' +
+        '<div class="row-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancelform="1">Cancel</button></div></form>';
+    }
     const rules = [['Quality', 'Holds up next to the best real product; nothing generic.'], ['Evidence', 'Done means a check that actually ran and passed.'],
       ['Escalation', 'Retry with review notes, then one tier up, then the lead.'], ['Tokens', 'Bounded handoffs, no transcripts, cached sessions reused.'],
       ['Autonomy', 'No questions mid-run; decisions are logged.'], ['Boundaries', 'No spending, accounts, publishing, commits or deletes. Listed for you instead.']];
@@ -387,17 +439,26 @@
   const closeMenu = () => { if (team.menu) { const o = team.menu; team.menu = null; renderTeam(); const b = $('team').querySelector(o.startsWith('m:') ? '[data-more="' + CSS.escape(o.slice(2)) + '"]' : '[data-menu="' + o + '"]'); if (b) b.focus(); } };
   function readForm() {
     const fm = $('mform'); if (!fm) return null;
-    return { label: fm.label.value, cli: fm.cli.value, model: fm.model.value.trim(), configDir: fm.configDir.value.trim(), roles: [...fm.querySelectorAll('[name="role"]:checked')].map(c => c.value) };
+    const f = team.form, sel = fm.msel && !fm.msel.disabled ? fm.msel.value : null;
+    const model = sel === null ? (fm.model ? fm.model.value.trim() : f.model) : sel === '__other' ? (fm.mother ? fm.mother.value.trim() : '') : sel;
+    return { ...f, label: fm.label.value, cli: f.edit ? f.cli : fm.cli.value, model, other: sel === '__other', effort: fm.effort ? fm.effort.value : '',
+      configDir: fm.configDir ? fm.configDir.value.trim() : f.configDir, roles: fm.configDir ? [...fm.querySelectorAll('[name="role"]:checked')].map(c => c.value) : f.roles };
   }
   function submitForm() {
     const f = readForm(); if (!f) return;
-    const err = T.validate(f, state.profiles, state.clis);
+    const cat = catOf(f.cli, f.configDir), name = f.label.trim() || suggestName(f, cat && cat !== 'loading' ? cat : null);
+    const err = T.validate({ ...f, label: name }, state.profiles, state.clis, f.edit);
     if (err) { team.form = { ...f, error: err, focus: 'label' }; renderTeam(); return; }
-    const id = T.uniqueId(f.label, state.profiles.map(p => p.id));
     team.form = null;
+    const edits = state.profiles.map(profileEdit);
+    if (f.edit) {
+      saveProfiles(edits.map(p => p.id === f.edit ? { ...p, label: name, model: f.model, effort: f.effort } : p));
+      return renderTeam();
+    }
+    const id = T.uniqueId(name, state.profiles.map(p => p.id));
     // Ticked roles also join the chains, so what the panel shows is what runs.
     const chains = chainsOf(); for (const r of f.roles) if (!chains[r].includes(id)) chains[r].push(id);
-    vscode.postMessage({ type: 'saveProfiles', roles: chains, profiles: state.profiles.map(profileEdit).concat({ id, label: f.label.trim(), cli: f.cli, model: f.model, configDir: f.configDir, roles: f.roles, enabled: true }) });
+    vscode.postMessage({ type: 'saveProfiles', roles: chains, profiles: edits.concat({ id, label: name, cli: f.cli, model: f.model, effort: f.effort, configDir: f.configDir, roles: f.roles, enabled: true }) });
     renderTeam();
   }
 
@@ -409,14 +470,24 @@
     if (d.menu) { team.menu = team.menu === d.menu ? null : d.menu; return renderTeam(); }
     if (d.addto) { const c = chainsOf(); c[d.addto].push(d.id); team.menu = null; return setRoles(c, { role: d.addto, id: d.id, say: label(d.id) + ' added to ' + ROLE_TEXT[d.addto][0] }); }
     if (d.more) { team.menu = team.menu === 'm:' + d.more ? null : 'm:' + d.more; return renderTeam(); }
+    if (d.change) {
+      const p = profileById(d.change); if (!p) return;
+      team.menu = null; team.form = { edit: p.id, label: p.label, cli: p.cli, model: p.model || '', effort: p.effort || '', configDir: p.configDir || '', roles: p.roles || [], error: '', focus: 'msel' }; return renderTeam();
+    }
     if (d.renameGo) { team.menu = null; team.rename = d.renameGo; return renderTeam(); }
     if (d.remove) { team.menu = null; renderTeam(); return vscode.postMessage({ type: 'removeProfile', id: d.remove }); }
     if (d.toggle) { return saveProfiles(state.profiles.map(p => ({ ...profileEdit(p), enabled: p.id === d.toggle ? !p.enabled : p.enabled }))); }
-    if (d.addmodel) { const cli = state.clis[0]?.id || 'claude'; team.form = { label: '', cli, model: '', configDir: '', roles: ['worker'], error: '', focus: 'label' }; return renderTeam(); }
+    if (d.addmodel) { const cli = state.clis[0]?.id || 'claude'; team.form = { label: '', cli, model: '', effort: '', configDir: '', roles: ['worker'], error: '', focus: 'label' }; return renderTeam(); }
     if (d.cancelform) { team.form = null; return renderTeam(); }
   });
   teamEl().addEventListener('submit', e => { e.preventDefault(); submitForm(); });
-  teamEl().addEventListener('change', e => { if (e.target.name === 'cli') { team.form = { ...readForm(), error: '', focus: 'model' }; renderTeam(); } });
+  teamEl().addEventListener('change', e => {
+    const n = e.target.name;
+    if (n === 'cli') { team.form = { ...readForm(), model: '', effort: '', other: false, error: '', focus: 'msel' }; renderTeam(); }
+    else if (n === 'msel') { const f = readForm(); team.form = { ...f, error: '', focus: f.other ? 'mother' : 'msel' }; renderTeam(); }
+    else if (n === 'effort') team.form = { ...readForm(), error: '', focus: '' };
+    else if (n === 'configDir') { team.form = { ...readForm(), error: '', focus: '' }; renderTeam(); }
+  });
   teamEl().addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       if (team.menu) { e.preventDefault(); return closeMenu(); }
@@ -701,6 +772,7 @@
       case 'toast': toast(m.text); break;
       case 'prefill': fillTask(m.text, false); break;
       case 'saved': break;
+      case 'models': cats[catKey(m.cli, m.configDir)] = m.catalog || null; if (state) { if (team.form) { team.form = { ...(readForm() || team.form), focus: '' }; renderTeam(); } else if (!teamBusy()) renderTeam(); } break;
     }
   });
 

@@ -22,9 +22,10 @@
     out.splice(Math.max(0, Math.min(out.length, at > from ? at - 1 : at)), 0, item);
     return out;
   }
-  function validate(form, profiles, clis) {
+  function validate(form, profiles, clis, self) {
+    profiles = profiles.filter(p => p.id !== self);
     if (!String(form.label || '').trim()) return 'Give the model a name.';
-    if (!uniqueId(form.label, profiles.map(p => p.id))) return 'Use letters or digits in the name.';
+    if (!self && !uniqueId(form.label, profiles.map(p => p.id))) return 'Use letters or digits in the name.';
     if (!clis.some(c => c.id === form.cli)) return 'Choose a CLI.';
     if (profiles.some(p => p.label.toLowerCase() === String(form.label).trim().toLowerCase())) return 'A model named “' + String(form.label).trim() + '” already exists.';
     return '';

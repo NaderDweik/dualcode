@@ -565,7 +565,7 @@ function createEngine(deps) {
             running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
       canResume: !!job && !active && job.workflow?.phase !== 'approve' && (!job.finished || job.workflow?.phase === 'blocked'),
-      profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),
+      profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, effort: p.effort, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),
       chains: cfg.chains,
       accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
       stats: cwd ? store.get(k.stats(cwd), {}) : {},

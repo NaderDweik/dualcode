@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Choose the model and reasoning effort for every team member; Codex models come live from `codex debug models`.
+- Change model… in each model's menu edits an existing member without touching its roles or config folder.
+
 ## 0.6.0
 
 - Undo a task: restores every file the last task changed to how it was before, including files that were already edited. Files changed again after the task are left alone and listed.

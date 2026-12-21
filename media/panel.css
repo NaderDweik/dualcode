@@ -381,6 +381,13 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .mform fieldset { display: flex; flex-wrap: wrap; gap: 4px var(--s3); margin: 0; padding: 0; border: 0; }
 .mform legend { padding: 0; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
 .mform label.ck { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); font-size: 12px; }
+.mform .mtitle { font-size: 12px; font-weight: 600; color: var(--fg); }
+.sel { position: relative; display: block; }
+.sel select.in { appearance: none; -webkit-appearance: none; padding-right: 24px; text-overflow: ellipsis; cursor: pointer; }
+.sel::after { content: ""; position: absolute; right: 9px; top: 50%; width: 5px; height: 5px; margin-top: -4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.sel select.in:disabled { opacity: .6; cursor: default; }
+.sel select.in option { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
+.mform .mnote { min-height: 14px; margin-top: -1px; }
 .mform .row-actions { margin-top: var(--s1); }
 .ferr { min-height: 0; font-size: 11px; color: var(--bad); }
 .ferr:empty { display: none; }

@@ -72,6 +72,8 @@ Reload the window and click the DualCode icon in the Activity Bar.
 
 With no settings, DualCode uses Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex (worker, reviewer, supervisor) and Gemini (worker, reviewer). Profiles whose CLI is not installed are skipped.
 
+In the Team tab, **Add model** and **Change model…** offer a model picker and a reasoning-effort picker. Codex models are read live from `codex debug models` (cached for a day, with Codex's own default from its `config.toml` shown as the default); Claude lists Fable, Opus, Sonnet and Haiku. Other CLIs keep a free-text model box. The choice is saved as `model` and `effort` on the profile.
+
 ```jsonc
 "dualcode.profiles": [
   { "id": "opus",   "cli": "claude", "model": "opus",   "roles": ["lead"] },

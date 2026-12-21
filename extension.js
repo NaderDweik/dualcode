@@ -28,6 +28,7 @@ function settings() {
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
     strictRoles: !!c.get('strictRoles'),
     maxParallel: Math.max(1, Math.min(4, c.get('maxParallel') ?? 3)),
+    approvePlan: !!c.get('approvePlan'),
     autoResume: c.get('autoResume') !== false,
     rolloverTokens: c.get('rolloverTokens') || 0,
     extraRules: c.get('rules') || '',
@@ -81,6 +82,8 @@ async function onMessage(m) {
       if (!cwd || !vscode.workspace.isTrusted) return post('toast', { text: 'Open and trust a folder to run a task.' });
       return engine.launch(cwd, { type: 'run', prompt: m.prompt, mode: m.mode === 'direct' ? 'direct' : 'workflow', preference: String(m.preference || 'auto') });
     case 'resume': if (cwd) return engine.launch(cwd, { type: 'resume' }); return;
+    case 'approve': if (cwd) return engine.approve(cwd); return;
+    case 'revise': if (cwd) return engine.revise(cwd, String(m.text || '')); return;
     case 'stop': engine.stop(); return;
     case 'close': if (cwd) await engine.close(cwd); return;
     case 'forget': if (cwd) await engine.forget(cwd); post('log', { entries: engine.log(cwd) }); pushState(); return;

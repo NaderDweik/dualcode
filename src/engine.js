@@ -6,7 +6,7 @@
 const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
-const { createWorkflow, nextSteps, advance, resumeWorkflow } = require('./workflow');
+const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
 const { workflowPacket, directHandoff, shouldRollover, describe } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
@@ -208,7 +208,16 @@ function createEngine(deps) {
     refreshUsage(false).catch(() => {});
     while (!runState.controller.signal.aborted) {
       const steps = job.mode === 'direct' ? (job.finished ? [] : [{ id: 'direct', phase: 'direct', role: cfg.chatRole }]) : nextSteps(job.workflow, cfg.maxParallel);
-      if (!steps.length) break;
+      if (!steps.length) {
+        if (job.workflow?.phase === 'approve') {
+          const w = job.workflow;
+          job.finished = false; job.reason = ''; job.next = 'Approve the plan to start building, or describe what to change.';
+          await save(runState);
+          log(cwd, { kind: 'plan', text: w.summary, packages: w.packages.map(p => ({ goal: p.goal, files: p.files, check: p.check, kind: p.kind })) });
+          return '';
+        }
+        break;
+      }
       const outcomes = await Promise.allSettled(steps.map(async step => {
         const { p, result, rolled } = await perform(runState, step);
         if (job.mode === 'direct') {
@@ -269,6 +278,7 @@ function createEngine(deps) {
     let job;
     if (message.type === 'resume') {
       if (!previous || previous.finished && previous.workflow?.phase !== 'blocked') { log(cwd, { kind: 'notice', text: 'Nothing to resume.' }); return; }
+      if (previous.workflow?.phase === 'approve') { log(cwd, { kind: 'notice', text: 'The plan is waiting for you. Approve it or describe what to change.' }); return; }
       job = { ...previous, finished: false };
       if (job.workflow?.phase === 'blocked') job.workflow = resumeWorkflow(job.workflow);
       log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
@@ -279,7 +289,7 @@ function createEngine(deps) {
       const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
       const memory = store.get(k.memory(cwd), {});
       const direct = message.mode === 'direct';
-      job = { goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal),
+      job = { goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan }),
         context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
@@ -317,6 +327,24 @@ function createEngine(deps) {
       Math.max(100, Math.min(2147483647, job.wake - now() + 1500)));
   }
 
+  // The plan is waiting: approving builds it, revising sends the user's notes back to the lead.
+  async function decide(cwd, change, entry) {
+    const job = getJob(cwd);
+    if (active || !job || job.finished || job.workflow?.phase !== 'approve') return;
+    if (entry) log(cwd, entry);
+    job.workflow = change(job.workflow);
+    await store.update(k.job(cwd), job);
+    return launch(cwd, { type: 'resume' });
+  }
+  function approve(cwd) {
+    return decide(cwd, approvePlan, { kind: 'notice', text: 'Plan approved. Building.' });
+  }
+  function revise(cwd, notes) {
+    notes = String(notes || '').trim();
+    if (!notes || notes.length > 2000) { log(cwd, { kind: 'notice', text: 'Describe the change in up to 2,000 characters.' }); return; }
+    return decide(cwd, w => revisePlan(w, notes), { kind: 'user', text: notes, mode: 'workflow' });
+  }
+
   async function close(cwd) {
     const job = getJob(cwd);
     if (active?.cwd === cwd || !job || job.finished) return;
@@ -344,12 +372,12 @@ function createEngine(deps) {
       running: !!active && active.cwd === cwd,
       busyElsewhere: !!active && active.cwd !== cwd,
       job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0,
-        status: describe(job), next: job.next || '', workflow: job.workflow ? {
+        status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
-          packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, status: p.status, failures: p.failures, kind: p.kind,
+          packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, check: p.check, status: p.status, failures: p.failures, kind: p.kind,
             by: p.by, running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
-      canResume: !!job && !active && (!job.finished || job.workflow?.phase === 'blocked'),
+      canResume: !!job && !active && job.workflow?.phase !== 'approve' && (!job.finished || job.workflow?.phase === 'blocked'),
       profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),
       chains: cfg.chains,
       accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
@@ -361,7 +389,7 @@ function createEngine(deps) {
   }
 
   return {
-    launch, schedule, close, forget, refreshUsage, view,
+    launch, schedule, approve, revise, close, forget, refreshUsage, view,
     log: cwd => store.get(k.log(cwd), []),
     stop: () => active?.controller.abort(),
     isRunning: () => !!active,

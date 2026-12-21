@@ -237,6 +237,11 @@
           "maximum": 4,
           "description": "Packages that may run at the same time when their files do not overlap."
         },
+        "dualcode.approvePlan": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pause after the lead's plan so you can approve it or ask for changes before any code is written."
+        },
         "dualcode.autoResume": {
           "type": "boolean",
           "default": true,

@@ -22,6 +22,7 @@ function workflowPacket(job, step, budget = 9000) {
   const base = {
     goal: clip(w.goal, 4000),
     summary: w.summary || undefined,
+    revisionRequests: step.phase === 'plan' && w.revisions?.length ? w.revisions : undefined,
     decisions: w.decisions.slice(-8),
     deferred: w.deferred.length ? w.deferred.slice(-8) : undefined,
     changedFiles: (job.changes || []).slice(0, 40),
@@ -109,8 +110,9 @@ function describe(job) {
   if (job.reason) return job.reason;
   if (!job.workflow) return job.finished ? 'Answered' : 'In progress';
   const w = job.workflow;
-  const names = { plan: 'Planning', work: 'Building', review: 'Reviewing', final: 'Final pass', done: 'Done', blocked: 'Blocked' };
+  const names = { plan: 'Planning', work: 'Building', review: 'Reviewing', final: 'Final pass', approve: 'Plan ready for your approval', done: 'Done', blocked: 'Blocked' };
   const done = w.packages.filter(p => p.status === 'done').length;
+  if (w.phase === 'approve') return names.approve + ' · ' + w.packages.length + ' package' + (w.packages.length === 1 ? '' : 's');
   return (names[w.phase] || w.phase) + (w.packages.length ? ' · ' + done + ' of ' + w.packages.length + ' packages verified' : '');
 }
 

@@ -107,6 +107,11 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .pkg .mark { margin-top: 2px; }
 .pkg .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pkg .by { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.pkg.ask { cursor: pointer; }
+.pkg.ask .g { white-space: normal; }
+.pkg .more { display: none; grid-column: 2 / -1; font-size: 11px; color: var(--faint); }
+.pkg.open .more { display: block; }
+.report.plan ol { margin: var(--s2) 0 0; padding-left: 18px; font-size: 12px; }
 .pkg.done .g { color: var(--muted); }
 .mark { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--line-strong); position: relative; }
 .mark.done { border-color: var(--ok); background: var(--ok); }

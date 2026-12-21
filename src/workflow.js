@@ -17,8 +17,8 @@ function list(value, max = 8, len = 200) {
   return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim()).slice(0, max).map(v => v.trim().slice(0, len)) : [];
 }
 
-function createWorkflow(goal) {
-  return { version: 2, goal: text(goal, 'goal', 24000), phase: 'plan', index: 0, packages: [], result: '',
+function createWorkflow(goal, { approve } = {}) {
+  return { version: 2, goal: text(goal, 'goal', 24000), approve: !!approve, phase: 'plan', index: 0, packages: [], result: '',
     summary: '', assumptions: [], risks: [], decisions: [], deferred: [], firstLook: '' };
 }
 
@@ -36,7 +36,7 @@ function stepId(state, index, phase, pkg) {
 }
 
 function nextSteps(state, maxParallel = 3) {
-  if (state.phase === 'done' || state.phase === 'blocked') return [];
+  if (state.phase === 'done' || state.phase === 'blocked' || state.phase === 'approve') return [];
   if (state.phase === 'plan' || state.phase === 'final') return [{ id: stepId(state, 0, state.phase), phase: state.phase, role: 'lead' }];
   const ready = [];
   const reserved = new Set();
@@ -102,7 +102,7 @@ function advance(state, response, step) {
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
         return brief;
       });
-      s.phase = 'work';
+      s.phase = s.approve && !s.approved ? 'approve' : 'work';
       break;
     }
     case 'work':
@@ -134,7 +134,7 @@ function advance(state, response, step) {
       }
       break;
   }
-  if (s.packages.length && s.phase !== 'blocked' && s.phase !== 'done') {
+  if (s.packages.length && s.phase !== 'blocked' && s.phase !== 'done' && s.phase !== 'approve') {
     const pending = s.packages.findIndex(pkg => pkg.status !== 'done');
     s.index = pending < 0 ? s.packages.length : pending;
     s.phase = pending < 0 ? 'final' : s.packages[pending].status;
@@ -157,10 +157,24 @@ function resumeWorkflow(state) {
   return s;
 }
 
+// The plan waits for the user: approve starts building, revise sends their notes back to the lead.
+function approvePlan(state) {
+  if (state.phase !== 'approve') return state;
+  return { ...JSON.parse(JSON.stringify(state)), phase: 'work', approved: true, index: 0 };
+}
+
+function revisePlan(state, notes) {
+  if (state.phase !== 'approve') return state;
+  const s = JSON.parse(JSON.stringify(state));
+  s.revisions = [...(s.revisions || []), text(notes, 'notes', 2000)].slice(-3);
+  s.phase = 'plan'; s.index = 0; s.packages = []; s.summary = '';
+  return s;
+}
+
 function progress(state) {
   const total = state.packages.length;
   const done = state.packages.filter(p => p.status === 'done').length;
   return { total, done, phase: state.phase };
 }
 
-module.exports = { createWorkflow, nextSteps, advance, resumeWorkflow, parse, progress, MAX_FAILURES };
+module.exports = { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan, parse, progress, MAX_FAILURES };

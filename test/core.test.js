@@ -8,7 +8,7 @@ const usage = require('../src/usage');
 const { rank, nextCapacity } = require('../src/router');
 const wf = require('../src/workflow');
 const { tierFor } = require('../src/playbook');
-const { workflowPacket, shouldRollover, renderProgress } = require('../src/continuity');
+const { workflowPacket, shouldRollover, renderProgress, describe } = require('../src/continuity');
 const { parseReset } = require('../src/adapters');
 
 const fx = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'));
@@ -203,4 +203,31 @@ test('adapters: reset times from limit messages', () => {
   assert.equal(parseReset('Claude AI usage limit reached|1893502800'), new Date(1893502800000).toISOString());
   assert.equal(parseReset('resets in 3h 20m', NOW), new Date(NOW + 3 * 36e5 + 20 * 6e4).toISOString());
   assert.equal(parseReset('no time here'), null);
+});
+
+test('workflow: approve phase pauses after the plan, approve builds, revise re-plans with the notes', () => {
+  let s = wf.createWorkflow('Ship it', { approve: true });
+  let [step] = wf.nextSteps(s);
+  s = wf.advance(s, plan, step);
+  assert.equal(s.phase, 'approve');
+  assert.deepEqual(wf.nextSteps(s), []);
+  assert.equal(s.packages.length, 2);
+  const revised = wf.revisePlan(s, '  Split the panel work  ');
+  assert.equal(revised.phase, 'plan');
+  assert.deepEqual([revised.packages, revised.summary, revised.revisions], [[], '', ['Split the panel work']]);
+  assert.deepEqual(revised.decisions, ['Keep API']);
+  const packet = JSON.parse(workflowPacket({ workflow: revised, changes: [] }, { phase: 'plan' }));
+  assert.deepEqual(packet.revisionRequests, ['Split the panel work']);
+  assert.match(describe({ workflow: s }), /^Plan ready for your approval · 2 packages$/);
+  assert.ok(renderProgress({ goal: 'g', workflow: s }).includes('Plan ready'));
+  let again = revised;
+  for (const n of ['b', 'c', 'd']) again = { ...wf.revisePlan({ ...again, phase: 'approve' }, n) };
+  assert.equal(again.revisions.length, 3);
+  const approved = wf.approvePlan(s);
+  assert.deepEqual([approved.phase, approved.approved, approved.index], ['work', true, 0]);
+  assert.equal(wf.nextSteps(approved)[0].phase, 'work');
+  // replan after approval request still ends in approve; disabled setting never pauses
+  [step] = wf.nextSteps(revised);
+  assert.equal(wf.advance(revised, plan, step).phase, 'approve');
+  assert.equal(wf.advance(wf.createWorkflow('x'), plan, { id: 'plan', phase: 'plan', role: 'lead' }).phase, 'work');
 });

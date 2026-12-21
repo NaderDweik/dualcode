@@ -14,16 +14,22 @@ Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Eac
 ## Packages
 | # | Package | Owner | Done-check | Status |
 |---|---|---|---|---|
-| W1-K | Real smoke run of claude + codex through runCli/probeAccount | Opus | ok:true, usage, session id, resume works | todo |
-| W1-A | Undo a task | Sonnet | temp-repo tests: restore dirty/clean/added/deleted, skip re-edited | todo |
-| W1-B | Parallel packages in git worktrees | Sonnet, lead design | temp-repo engine test: two parallel packages, both patches land, main index untouched, conflict → serial | todo |
-| W1-C | Live per-package output + expandable package rows | Sonnet | engine emits stream events in workflow mode; screenshot | todo |
-| W1-E | In-panel team editor | Sonnet | reorder/toggle/add/remove write settings; screenshot | todo |
-| W1-F | Adapters: Cursor Agent, OpenCode, Copilot CLI, Qwen Code, Aider | Sonnet (research) | fake-stream tests per adapter; flags cited from docs | todo |
-| W1-H | Quick actions + Getting Started walkthrough | Haiku → Sonnet check | walkthrough contributes valid; screenshot | todo |
+| W1-K | Real smoke run of claude + codex through runCli/probeAccount | Opus | ok:true, usage, session id, resume works | done |
+| W1-A | Undo a task | Sonnet | temp-repo tests: restore dirty/clean/added/deleted, skip re-edited | done |
+| W1-B | Parallel packages in git worktrees | Sonnet, lead design | temp-repo engine test: two parallel packages, both patches land, main index untouched, conflict → serial | done |
+| W1-C | Live per-package output + expandable package rows | Sonnet | engine emits stream events in workflow mode; screenshot | done |
+| W1-E | In-panel team editor | Sonnet | reorder/toggle/add/remove write settings; screenshot | done |
+| W1-F | Adapters: Cursor Agent, OpenCode, Copilot CLI, Qwen Code, Aider | Sonnet (research) | fake-stream tests per adapter; flags cited from docs | done |
+| W1-H | Quick actions + Getting Started walkthrough | Haiku → Sonnet check | walkthrough contributes valid; screenshot | done |
 | W2-D/G | Cost per task + task history tab | Sonnet | engine tests; screenshot | todo |
 | W3-J | Demo GIF | Haiku + lead | GIF < 3 MB, smooth, readable | todo |
 | W3 | Version 0.6.0, README, CHANGELOG, final pass | Opus | tests, vsce ls, screenshots | todo |
+
+## Wave 1 results
+- Real smoke run (claude haiku + codex, read-only one-liners, then a full orchestrated task in a temp repo: plan → build (Codex) → review → final, 38 s): all OK, resume works, usage probes work.
+- Found and fixed with the real run: Codex headless runs waited for a human approver (`-c approval_policy="never"`); Codex cache-write tokens; DualCode's own PROGRESS.md was listed as a changed file and would have been undone.
+- Merge fixes: live-output flush used the worktree path instead of the main folder.
+- Adapters for Cursor, OpenCode, Copilot, Qwen, Aider are from docs, not verified with real installs.
 
 ## Left for the user
 - Push 0.6.0, publish to Open VSX and the Microsoft marketplace.

@@ -27,6 +27,30 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Keeps a history.** The History tab lists every finished task in this folder with its report, changed files and cost. **Run again** puts the task back in the box.
 - **Starts you off.** One-click starters (fix failing tests, review my changes, write tests for this file, explain this project) and a Getting Started walkthrough.
 
+### Spend less without losing quality
+
+- **Spend dial: Max, Balanced, Eco.** Effort follows each package's difficulty and risk; easy packages try the lightest model first and move up only when review rejects them; reviewers read the diff, not whole files; tiny packages are merged. The plan shows an estimate before it runs, and the report shows how much less you spent per package than in your own Max tasks in this folder (measured, shown once there are three to compare with).
+- **Fewer tokens per step.** A stable prompt prefix the CLIs can cache, a small repo map instead of exploring, the project's own tests run by DualCode with only the failures passed on, capped tool output, and MCP servers off for roles that don't need them.
+- **Budgets and forecasts.** Cap a task at a share of each account and it stops there; the Usage tab forecasts when you will hit a limit and scores each model on cost and first-try passes.
+
+### Stay in control
+
+- **Steer a running task**: a note for the team or one package, or **Apply now** to restart that step with it.
+- **Edit the plan** before it runs, and pin a package to a model and effort.
+- **Review before it lands** (`dualcode.reviewBeforeApply`): accept or reject each hunk; the final pass waits for you.
+- **Timeline**: a restore point after every step.
+- **Command guard** (`dualcode.guard`): a risky command (push, `rm -rf` outside the folder, `sudo`, `curl | sh`, …) stops the task and asks you.
+- **Best of 2**: build a package on two providers at once and keep the better result.
+- **Overnight queue**: tasks run in order and wait for plan resets. **Background runs** (`dualcode.background`) keep going after the editor closes.
+
+### Context, team and tools
+
+- **@ mentions** for files, folders, symbols, the selection, git changes and problems. **Project memory** in `.dualcode/memory.md` (the lead proposes facts; you keep or dismiss them). **Recipes** in `.dualcode/recipes/`.
+- **Team presets** (Fast and cheap, Best quality, Codex leads, Claude only, your own) and a shareable team file.
+- **GitHub**: start from an issue (`#12`), review a pull request, commit the task's own files or open a draft PR from the report. **Fix with DualCode** on errors and failing tests. Local **MCP servers** per role (`dualcode.mcpServers`).
+- **Local models**: Ollama and LM Studio can review, check and chat at no plan cost.
+- **Delight**: a live team map, per-model edit colors in the gutter, task Replay, a self-contained HTML report export, and **DualCode: Ask…** for a quick read-only answer.
+
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-usage.png" alt="Plan usage" width="340">
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-team.png" alt="Roles and playbook" width="340">
@@ -65,6 +89,8 @@ Reload the window and click the DualCode icon in the Activity Bar.
 | Copilot CLI (`copilot`) | `npm install -g @github/copilot` | From docs |
 | Qwen Code (`qwen`) | `npm install -g @qwen-code/qwen-code@latest` | From docs |
 | Aider (`aider`) | `python -m pip install aider-install && aider-install` | From docs |
+| Ollama (`ollama`) | [ollama.com](https://ollama.com) | From docs, never builds |
+| LM Studio (`lms`) | [lmstudio.ai](https://lmstudio.ai) | From docs, never builds |
 
 "From docs" means the adapter follows the CLI's documented headless mode but has not been run against a live install. Cursor, OpenCode, Copilot, Qwen and Aider appear as profiles only when their binary is found. Aider has no read-only mode, so it never takes plan or review steps.
 
@@ -101,12 +127,15 @@ Other settings: `dualcode.customRoles`, `dualcode.playbook`, `dualcode.chatRole`
 - **Enter** sends, **Shift+Enter** adds a line
 - **Ctrl/Cmd+L** focuses the task box, **Ctrl/Cmd+.** stops the task
 - **Alt+1/2/3/4** switches between Session, Usage, Team and History
+- **@** in the task box attaches files, symbols, your selection or changes
+- **Ctrl/Cmd+Alt+D** opens **DualCode: Ask…** from anywhere
 
 ## Limits
 
 - Plan usage is what each CLI reports. Gemini CLI reports none, so DualCode routes around Gemini using the errors it returns.
 - A step that is stopped mid-edit can leave partial changes. The next model is told to inspect and reconcile them; review your Source Control panel too.
-- DualCode never commits, pushes or deletes files on its own.
+- DualCode never commits, pushes or deletes files on its own. It commits or opens a draft pull request only when you click **Commit** or **Draft PR** in a report.
+- The command guard sees a command when the CLI reports it, which can be after it ran. Claude also gets a deny list for the clearest patterns; Codex runs in its sandbox.
 
 ## Development
 

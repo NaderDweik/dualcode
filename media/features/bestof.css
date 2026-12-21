@@ -1,0 +1,10 @@
+.bo-vs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s2); font-size: 11.5px; }
+.bo-s { min-width: 0; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--muted); }
+.bo-s.win { color: var(--fg); border-color: var(--ok); }
+.bo-x { color: var(--faint); font-size: 11px; }
+.bo-w { margin-top: var(--s2); font-size: 11.5px; }
+.bo-t { margin-top: var(--s2); border-collapse: collapse; font-size: 11px; width: 100%; }
+.bo-t th, .bo-t td { text-align: left; font-weight: normal; padding: 2px var(--s2) 2px 0; color: var(--muted); white-space: nowrap; }
+.bo-t tr.win th, .bo-t tr.win td { color: var(--fg); }
+.bo-ok { color: var(--ok); } .bo-bad { color: var(--bad); } .bo-no { color: var(--faint); }
+.pe-ic[aria-pressed="true"] { color: var(--fg); border-color: var(--accent); }

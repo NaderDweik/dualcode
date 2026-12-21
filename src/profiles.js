@@ -10,7 +10,7 @@ const os = require('node:os');
 const cp = require('node:child_process');
 
 const ROLES = ['lead', 'supervisor', 'worker', 'reviewer'];
-const CLIS = ['claude', 'codex', 'gemini', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'stdio'];
+const CLIS = ['claude', 'codex', 'gemini', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'ollama', 'lmstudio', 'stdio'];
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const EFFORT = /^[a-z][a-z0-9_-]{0,19}$/i;
 const cleanEffort = v => (typeof v === 'string' && EFFORT.test(v.trim()) ? v.trim().toLowerCase() : '');
@@ -25,6 +25,9 @@ const CLI_INFO = {
   copilot: { label: 'Copilot CLI', configEnv: 'COPILOT_HOME', install: 'npm install -g @github/copilot' },
   qwen: { label: 'Qwen Code', configEnv: null, install: 'npm install -g @qwen-code/qwen-code@latest' },
   aider: { label: 'Aider', configEnv: null, install: 'python -m pip install aider-install && aider-install' },
+  // Local models: no account and no plan limits. They answer in text only (no file edits), so they serve as reviewer, check role and chat.
+  ollama: { label: 'Ollama', configEnv: null, install: 'curl -fsSL https://ollama.com/install.sh | sh', local: true },
+  lmstudio: { label: 'LM Studio', bin: 'node', configEnv: null, local: true },
   stdio: { label: 'Command', configEnv: null }
 };
 
@@ -39,7 +42,8 @@ const DEFAULT_PROFILES = [
   { id: 'opencode', label: 'OpenCode', cli: 'opencode', model: '', roles: ['worker', 'reviewer'], optional: true },
   { id: 'copilot', label: 'Copilot CLI', cli: 'copilot', model: '', roles: ['worker', 'reviewer'], optional: true },
   { id: 'qwen', label: 'Qwen Code', cli: 'qwen', model: '', roles: ['worker', 'reviewer'], optional: true },
-  { id: 'aider', label: 'Aider', cli: 'aider', model: '', roles: ['worker'], optional: true }
+  { id: 'aider', label: 'Aider', cli: 'aider', model: '', roles: ['worker'], optional: true },
+  { id: 'ollama', label: 'Local model', cli: 'ollama', model: '', roles: ['reviewer'], optional: true }
 ];
 
 function expandHome(p) {
@@ -188,6 +192,7 @@ const SIGNATURES = {
   copilot: { args: ['--version'], test: t => /copilot/i.test(t) },
   qwen: { args: ['--help'], test: t => /qwen/i.test(t) && t.includes('--output-format') && t.includes('--approval-mode') },
   aider: { args: ['--version'], test: t => /^\s*aider\s+v?\d/im.test(t) },
+  ollama: { args: ['--version'], test: t => /ollama/i.test(t) },
   claude: { args: ['--version'], test: t => /Claude Code/i.test(t) },
   codex: { args: ['--version'], test: t => /codex[- ]cli/i.test(t) },
   gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') }

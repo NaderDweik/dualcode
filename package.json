@@ -184,6 +184,8 @@
                   "copilot",
                   "qwen",
                   "aider",
+                  "ollama",
+                  "lmstudio",
                   "stdio"
                 ],
                 "description": "Which CLI runs this profile."

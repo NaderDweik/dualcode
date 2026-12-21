@@ -206,6 +206,7 @@ async function probeAccount(profile) {
   let bin = findCli(profile.command);
   const env = envFor(profile);
   const base = { account: profile.account, cli: profile.cli, checkedAt: new Date().toISOString(), timedOut: false };
+  if (CLI_INFO[profile.cli]?.local) return { ...base, installed: !!bin, compatible: true, connected: bin ? true : false, detail: bin ? 'Local · no plan limits' : 'Not installed', windows: [] };
   if (profile.cli === 'stdio') return { ...base, installed: !!bin, connected: bin ? null : false, detail: bin ? 'Custom command' : 'Not installed', windows: [] };
   if (!bin) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
   const fit = await resolveCli(profile.command, profile.cli, env);

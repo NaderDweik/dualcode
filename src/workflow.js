@@ -147,6 +147,7 @@ function advance(state, response, step) {
         if (typeof item?.role === 'string' && (s.roles?.build || []).some(r => r.id === item.role)) brief.role = item.role;
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
         if (item.edits?.length) brief.edits = item.edits;
+        if (item.duel === true) brief.duel = true;
         if (typeof item.checkCommand === 'string' && item.checkCommand.length <= 400) brief.checkCommand = item.checkCommand;
         return brief;
       });
@@ -246,6 +247,7 @@ function applyEdits(state, edits, { profiles } = {}) {
       if (typeof e.profile !== 'string' || (profiles && !profiles.includes(e.profile))) throw new Error('Package ' + (i + 1) + ' names a model that is not set up.');
       pkg.profile = e.profile;
     }
+    if (e.duel === true) pkg.duel = true;
     if (e.effort) { if (typeof e.effort !== 'string' || !EFFORT.test(e.effort)) throw new Error('Package ' + (i + 1) + ' has an invalid effort.'); pkg.effort = e.effort; }
     return pkg;
   });

@@ -267,6 +267,28 @@ const aider = {
   handle() {}
 };
 
+// Ollama. `ollama run <model>` reads the prompt on stdin and prints plain text. It cannot edit files or run commands,
+// so `edits: false` keeps it away from build steps: it serves as reviewer, check role and chat model.
+const ollama = {
+  id: 'ollama',
+  args(p) { return ['run', p.model || 'llama3.2', '--nowordwrap']; },
+  stdinPrompt: true,
+  plain: true,
+  edits: false,
+  handle() {}
+};
+
+// LM Studio through its OpenAI-compatible server (default http://localhost:1234/v1), via the small bridge in lmstudio-cli.js.
+// Same limits as Ollama: text in, text out, no file edits.
+const lmstudio = {
+  id: 'lmstudio',
+  args(p) { return [require('node:path').join(__dirname, 'lmstudio-cli.js'), '--model', p.model || '', ...(p.env?.LMSTUDIO_URL ? ['--url', p.env.LMSTUDIO_URL] : [])]; },
+  stdinPrompt: true,
+  plain: true,
+  edits: false,
+  handle() {}
+};
+
 const stdio = {
   id: 'stdio',
   args(p) { return p.args; },
@@ -275,6 +297,6 @@ const stdio = {
   handle() {}
 };
 
-const ADAPTERS = { claude, codex, gemini, cursor, opencode, copilot, qwen, aider, stdio };
+const ADAPTERS = { claude, codex, gemini, cursor, opencode, copilot, qwen, aider, ollama, lmstudio, stdio };
 
 module.exports = { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT };

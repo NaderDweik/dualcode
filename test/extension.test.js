@@ -131,3 +131,19 @@ test('notify shows a message with an Open action when the job finishes', async (
   ext._notifyJob(null);
   assert.equal(notices.length, 1, 'no job, no notice');
 });
+
+test('openChange stays inside the workspace and falls back to opening the file', async () => {
+  const calls = [];
+  fake.commands.executeCommand = async (id, arg) => { calls.push([id, arg?.fsPath]); if (id === 'git.openChange') throw new Error('no repo'); };
+  await onMessage({ type: 'openChange', path: '../escape.txt' });
+  await onMessage({ type: 'openChange', path: '/etc/passwd' });
+  assert.deepEqual(calls, []);
+  fs.writeFileSync(path.join(folder, 'f.txt'), 'x');
+  await onMessage({ type: 'openChange', path: 'f.txt', status: 'modified' });
+  assert.deepEqual(calls, [['git.openChange', path.join(folder, 'f.txt')], ['vscode.open', path.join(folder, 'f.txt')]]);
+  calls.length = 0;
+  await onMessage({ type: 'openChange', path: 'gone.txt', status: 'deleted' });
+  assert.deepEqual(calls.map(c => c[0]), ['git.openChange']);
+  await onMessage({ type: 'openScm' });
+  assert.equal(calls.at(-1)[0], 'workbench.view.scm');
+});

@@ -41,14 +41,14 @@ function scripted(overrides = {}) {
   return { run, calls };
 }
 
-function setup({ run, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
+function setup({ run, snapshot, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
   const store = memoryStore(), global = memoryStore();
   global.m.set('accounts:v2', accounts);
   const timers = [];
   const engine = createEngine({
     store, global, run, now,
     probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli }),
-    git: async () => ['M src/p.js'],
+    git: async () => ['M src/p.js'], snapshot,
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true,
       rolloverTokens: 0, extraRules: '', progressFile: '', idleMs: 0, packetBudget: 9000, handoffBudget: 6000, limitCooldownMs: 15 * 60000,
       maxAttempts: 3, chatRole: 'supervisor', useProjectRules: false, usageRefreshMs: 300000, ...cfg }),
@@ -168,4 +168,20 @@ test('usage refresh probes each account once and keeps last known numbers', asyn
   assert.deepEqual(Object.keys(acc).sort(), ['claude', 'codex', 'gemini']);
   assert.equal(acc.claude.windows[0].usedPercent, 40, 'an empty probe does not erase known windows');
   assert.equal(acc.claude.connected, true);
+});
+
+test('result and chat entries list only the files this task changed', async () => {
+  const states = [{ 'a.js': { s: 'modified', h: '1' }, 'keep.js': { s: 'modified', h: '9' }, 'gone.js': { s: 'modified', h: '3' }, 'del.js': { s: 'modified', h: '4' } },
+    { 'a.js': { s: 'modified', h: '2' }, 'keep.js': { s: 'modified', h: '9' }, 'new.js': { s: 'added', h: '5' }, 'del.js': { s: 'deleted', h: 'deleted' } }];
+  for (const mode of ['workflow', 'direct']) {
+    let n = 0;
+    const { engine } = setup({ run: scripted().run, snapshot: async () => states[Math.min(n++, 1)] });
+    await engine.launch('/w', { type: 'run', prompt: 'Go', mode, preference: 'auto' });
+    const want = [{ path: 'a.js', status: 'modified' }, { path: 'del.js', status: 'deleted' }, { path: 'gone.js', status: 'modified' }, { path: 'new.js', status: 'added' }];
+    const e = engine.log('/w').find(x => x.kind === (mode === 'workflow' ? 'result' : 'changes'));
+    assert.deepEqual(e.files, want);
+  }
+  const { engine } = setup({ run: scripted().run, snapshot: async () => null });
+  await engine.launch('/w', { type: 'run', prompt: 'Go', mode: 'direct', preference: 'auto' });
+  assert.ok(!engine.log('/w').some(x => x.kind === 'changes'), 'silent outside git');
 });

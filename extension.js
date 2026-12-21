@@ -10,7 +10,7 @@ const { profiles, roleChains, findCli, envFor, CLI_INFO } = require('./src/profi
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
-const { changedFiles, writeProgress, readProjectRules } = require('./src/continuity');
+const { changedFiles, snapshotTree, writeProgress, readProjectRules } = require('./src/continuity');
 
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
@@ -183,6 +183,16 @@ async function onMessage(m) {
       }
       return vscode.window.showTextDocument(file);
     }
+    case 'openChange': {
+      const file = cwd && typeof m.path === 'string' && m.path && !path.isAbsolute(m.path) ? path.resolve(cwd, m.path) : '';
+      if (!file || !file.startsWith(path.resolve(cwd) + path.sep)) return;
+      const uri = vscode.Uri.file(file);
+      const gone = m.status === 'deleted' || !fs.existsSync(file);
+      if (m.status === 'added' && !gone) return vscode.commands.executeCommand('vscode.open', uri); // nothing to diff against
+      try { await vscode.commands.executeCommand('git.openChange', uri); } catch { if (!gone) await vscode.commands.executeCommand('vscode.open', uri); }
+      return;
+    }
+    case 'openScm': return vscode.commands.executeCommand('workbench.view.scm');
     case 'terminal': return vscode.window.createTerminal({ name: 'DualCode', cwd: cwd || undefined }).show();
   }
 }
@@ -195,6 +205,7 @@ function activate(context) {
     run: runCli,
     probe: probeAccount,
     git: changedFiles,
+    snapshot: snapshotTree,
     progress: writeProgress,
     rules: readProjectRules,
     config: settings,

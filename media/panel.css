@@ -172,6 +172,27 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .report .look, .report .left { margin-top: var(--s2); font-size: 12px; }
 .report .left ul { margin: 2px 0 0; padding-left: 18px; }
 
+.report.plain { border-left-color: var(--line-strong); }
+.report.plain .changes { margin-top: 0; }
+.changes { margin-top: var(--s3); font-size: 12px; }
+.ch-h { margin-bottom: var(--s1); font-weight: 600; }
+.fls { display: grid; }
+.fl { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; width: 100%; padding: 2px var(--s1); border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.fl:hover { background: var(--raise-2); }
+.fl:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.fl.more { display: none; }
+.changes.all .fl.more { display: flex; }
+.st { flex: none; width: 14px; text-align: center; font: 600 10.5px var(--mono); }
+.st.added { color: var(--vscode-testing-iconPassed, #3fb950); }
+.st.modified { color: var(--vscode-editorWarning-foreground, #d29922); }
+.st.deleted { color: var(--vscode-errorForeground, #f85149); }
+.fn { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.fl[data-status="deleted"] .fn { text-decoration: line-through; opacity: .75; }
+.fd { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.ch-f { display: flex; gap: var(--s3); margin-top: var(--s1); }
+.changes .link { padding: 2px var(--s1); border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
+.changes .link:hover { text-decoration: underline; }
+
 /* ——— Empty state ——— */
 .empty { padding: var(--s5) var(--s1) var(--s4); }
 .empty h1 { margin: 0 0 var(--s1); font-size: 15px; font-weight: 600; letter-spacing: -.01em; }

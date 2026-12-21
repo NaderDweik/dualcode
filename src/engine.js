@@ -7,13 +7,13 @@ const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow } = require('./workflow');
-const { workflowPacket, directHandoff, shouldRollover, describe } = require('./continuity');
+const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {
-  const { store, global, run, probe, git = async () => [], progress = async () => {}, rules = async () => '',
+  const { store, global, run, probe, git = async () => [], snapshot = async () => null, progress = async () => {}, rules = async () => '',
     config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   let active = null, timer = null, probing = null;
   const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd };
@@ -258,7 +258,9 @@ function createEngine(deps) {
     job.reason = blocked ? 'Blocked · ' + (job.result || '').slice(0, 200) : '';
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
     await save(runState);
-    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [] });
+    const files = diffSnapshots(job.baseline, await snapshot(cwd));
+    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined });
+    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', files });
     return blocked ? 'Blocked. The lead\'s report says what is needed.' : job.mode === 'direct' ? '' : 'Done. The final report is above.';
   }
 
@@ -279,7 +281,7 @@ function createEngine(deps) {
       const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
       const memory = store.get(k.memory(cwd), {});
       const direct = message.mode === 'direct';
-      job = { goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal),
+      job = { baseline: await snapshot(cwd), goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal),
         context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }

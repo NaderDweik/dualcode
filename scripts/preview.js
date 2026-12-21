@@ -27,7 +27,7 @@ const THEMES = {
 const H = 36e5, now = Date.now();
 const at = ms => new Date(now + ms).toISOString();
 const state = {
-  cwd: '/Users/nader/Music/dualcode', folder: 'dualcode', trusted: true, running: true, busyElsewhere: false, now,
+  cwd: '/Users/you/projects/dualcode', folder: 'dualcode', trusted: true, running: true, busyElsewhere: false, now,
   profiles: [
     { id: 'opus', label: 'Claude Opus', cli: 'claude', model: 'opus', account: 'claude', enabled: true },
     { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', account: 'claude', enabled: true },
@@ -45,7 +45,7 @@ const state = {
       { id: 'codex:primary', label: 'Current session', appliesTo: 'all', usedPercent: 61, resetsAt: at(1.1 * H) },
       { id: 'codex:secondary', label: 'Weekly · All models', appliesTo: 'all', usedPercent: 22, resetsAt: at(110 * H) }] },
     gemini: { installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
-      usageDetail: 'Found /home/nader/.local/bin/gemini, but it is not Gemini CLI. Install the official CLI, or point the profile\'s "command" at it.' }
+      usageDetail: 'Found /usr/local/bin/gemini, but it is not Gemini CLI. Install the official CLI, or point the profile\'s "command" at it.' }
   },
   job: { goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', preference: 'auto', finished: false, wake: 0,
     status: 'Building · 1 of 4 packages verified', next: '', workflow: { phase: 'work', packages: [

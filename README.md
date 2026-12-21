@@ -14,10 +14,17 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Saves tokens.** Steps get a bounded handoff packet instead of a transcript. Chat stays on the model whose session is cached and rolls over to a fresh session with a compact handoff once the context grows past 60% of the window.
 - **Applies one playbook to every model.** The built-in rules (quality bar, evidence, root causes, escalation, token discipline, autonomy and hard boundaries) go to Claude, Codex, Gemini or a custom CLI alike. Add your own in settings or in `.dualcode/RULES.md`.
 - **Shows real numbers.** The Usage tab shows the same account-wide windows as your plan page, with reset times. Work done in this folder is shown separately.
+- **Shows what changed.** The final report lists every file the task changed, with added, modified and deleted marks. Click a file to open its diff, or jump to Source Control.
+- **Lets you approve the plan first.** Turn on `dualcode.approvePlan` and the task pauses after the lead's plan. Click **Build it**, or type what to change and the lead plans again.
+- **Works from the editor.** Select code, right-click, **Ask DualCode About Selection**: the task box gets the file, the lines and the code. **Add File to DualCode Task** does the same from the Explorer.
+- **Checks your setup.** DualCode checks that each `claude`, `codex` and `gemini` on your PATH is the official CLI. A look-alike is marked **Not compatible** and never gets work. Missing CLIs get an **Install** button and signed-out accounts a **Sign in** button.
+- **Stays visible.** The status bar shows the current phase, a waiting task's resume time, or a blocker, and its tooltip shows plan usage. When a task ends while the panel is closed, you get a notification (`dualcode.notifyWhenDone`).
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-usage.png" alt="Plan usage" width="340">
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-team.png" alt="Roles and playbook" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-report.png" alt="Final report with changed files" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-approve.png" alt="Plan waiting for approval" width="340">
 
 ## Modes
 

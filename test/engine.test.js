@@ -205,8 +205,10 @@ test('approve plan: job pauses after the plan, approve builds to done, revise re
   assert.deepEqual(calls.map(c => c.phase), ['plan', 'plan']);
   assert.match(calls[1].prompt, /Add a docs package/);
   assert.equal(engine.view('/w').job.workflow.phase, 'approve');
-  await engine.approve('/w');
+  await Promise.all([engine.approve('/w'), engine.approve('/w')]);
   v = engine.view('/w');
+  assert.equal(engine.log('/w').filter(e => e.text === 'Plan approved. Building.').length, 1, 'double click applies once');
+  assert.ok(!engine.log('/w').some(e => /Resuming from the last checkpoint/.test(e.text || '')));
   assert.equal(v.job.workflow.phase, 'done');
   assert.ok(calls.some(c => c.phase === 'work'));
   assert.ok(engine.log('/w').some(e => e.text === 'Plan approved. Building.'));

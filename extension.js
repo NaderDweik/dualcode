@@ -67,6 +67,7 @@ function statusText(v) {
   if (v.running && job?.mode === 'direct') text = '$(sync~spin) DualCode · Chat';
   else if (v.running && wf) text = `$(sync~spin) DualCode · ${PHASES[wf.phase] || 'Working'}` + (pk.length ? ` ${pk.filter(p => p.status === 'done').length}/${pk.length}` : '');
   else if (job && !job.finished && job.wake > now) text = `$(clock) DualCode · resumes ${hhmm(job.wake)}`;
+  else if (wf?.phase === 'approve') text = '$(checklist) DualCode · Plan ready';
   else if (wf?.phase === 'blocked') text = '$(warning) DualCode · Blocked';
   else text = '$(hubot) DualCode';
   const lines = Object.entries(v.accounts || {}).map(([id, a]) => {
@@ -90,6 +91,7 @@ function notifyText(job) {
   const goal = clip(job.goal);
   if (job.workflow?.phase === 'blocked') return { level: 'warning', text: 'DualCode is blocked: ' + goal };
   if (job.finished) return { level: 'info', text: 'DualCode finished: ' + goal };
+  if (job.workflow?.phase === 'approve') return { level: 'info', text: 'DualCode has a plan ready for your approval: ' + goal };
   if (job.wake) return { level: 'info', text: 'DualCode is waiting for plan capacity and resumes at ' + hhmm(job.wake) };
   return null;
 }

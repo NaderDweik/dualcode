@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Changed files: the final report (and each chat answer) lists the files the task changed. Click one to open its diff. Works when the folder is inside a larger repository.
+- Plan approval: with `dualcode.approvePlan` on, the task pauses after the plan with **Build it**, or you type what to change and the lead plans again.
+- Setup check: each CLI is checked to be the official one (a look-alike `gemini` script is marked Not compatible and is never routed to). The first screen lists what still needs installing or signing in, with one-click actions.
+- Editor commands: **Ask DualCode About Selection** (editor context menu) and **Add File to DualCode Task** (Explorer) fill the task box.
+- Status bar item with the current phase, resume time or blocker, and plan usage in the tooltip. A notification when a task finishes, blocks, waits or has a plan ready while the panel is hidden (`dualcode.notifyWhenDone`).
+- Listing: repository links, better keywords and categories, screenshots, and install steps for VS Code, Cursor, Windsurf and VSCodium.
+
 ## 0.4.1
 
 - Publisher set to naderdweik and Nader Dweik credited as author for Open VSX.

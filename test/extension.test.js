@@ -118,6 +118,8 @@ test('notice text: finished, blocked, waiting, stopped', () => {
   assert.match(w.text, /resumes at \d\d:\d\d$/);
   assert.equal(ext._notifyText({ goal: 'x', finished: false }), null);
   assert.equal(ext._notifyText(null), null);
+  assert.ok(ext._notifyText({ goal: 'x', workflow: { phase: 'approve' } }).text.startsWith('DualCode has a plan ready'));
+  assert.equal(ext._statusText(view({ job: { goal: 'g', finished: false, workflow: { phase: 'approve', packages: [] } } })).text, '$(checklist) DualCode · Plan ready');
 });
 
 test('notify shows a message with an Open action when the job finishes', async () => {

@@ -250,7 +250,7 @@
         '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
         : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
       const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span>' +
-        (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">Install</button>'
+        (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">' + (acct.installed === false ? 'Install' : 'Install official') + '</button>'
           : acct?.connected === false && canSignIn(acct, first) ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</div>';
       return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
         '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';

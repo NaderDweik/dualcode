@@ -283,7 +283,7 @@ function createEngine(deps) {
       if (previous.workflow?.phase === 'approve') { log(cwd, { kind: 'notice', text: 'The plan is waiting for you. Approve it or describe what to change.' }); return; }
       job = { ...previous, finished: false };
       if (job.workflow?.phase === 'blocked') job.workflow = resumeWorkflow(job.workflow);
-      log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
+      if (!message.quiet) log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
     } else {
       if (previous && !previous.finished) { log(cwd, { kind: 'notice', text: 'A task is still open here. Resume it or close it first.' }); return; }
       const goal = String(message.prompt || '').trim();
@@ -330,13 +330,18 @@ function createEngine(deps) {
   }
 
   // The plan is waiting: approving builds it, revising sends the user's notes back to the lead.
+  // A double click on Build it (or two quick revisions) must apply once: the guard is taken before any await.
+  let deciding = false;
   async function decide(cwd, change, entry) {
     const job = getJob(cwd);
-    if (active || !job || job.finished || job.workflow?.phase !== 'approve') return;
-    if (entry) log(cwd, entry);
-    job.workflow = change(job.workflow);
-    await store.update(k.job(cwd), job);
-    return launch(cwd, { type: 'resume' });
+    if (deciding || active || !job || job.finished || job.workflow?.phase !== 'approve') return;
+    deciding = true;
+    try {
+      if (entry) log(cwd, entry);
+      job.workflow = change(job.workflow);
+      await store.update(k.job(cwd), job);
+    } finally { deciding = false; }
+    return launch(cwd, { type: 'resume', quiet: true });
   }
   function approve(cwd) {
     return decide(cwd, approvePlan, { kind: 'notice', text: 'Plan approved. Building.' });

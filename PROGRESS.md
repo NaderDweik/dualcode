@@ -22,12 +22,20 @@ Working copy: `~/dualcode-next` (clone of github.com/NaderDweik/dualcode, `main`
 
 | # | Package | Owner | Done-check | Status |
 |---|---|---|---|---|
-| P0 | Listing and README: repository/homepage/bugs, keywords, categories, gallery banner, screenshots with absolute URLs, install steps for VS Code, Cursor, Windsurf, VSCodium | Haiku → Sonnet check | vsce ls passes, package.json valid, README images use GitHub raw URLs | todo |
-| P1 | Setup check: verify each CLI is the real one (`--version` signature), mark wrong binaries "Not compatible" and skip them in routing; first-run card with Install / Sign in per CLI | Sonnet → Sonnet check | new tests pass; a fake `gemini` with other output is reported not compatible | todo |
-| P2 | Review changes: snapshot changed files at task start, list files the task changed in the final report, click opens the diff, "Open Source Control" button | Sonnet → Sonnet check | tests pass; preview screenshot shows the list | todo |
-| P3 | Status bar item (running phase or lowest plan headroom) and a notification when a task finishes or blocks while the panel is hidden | Haiku → Sonnet check | smoke test passes with fake API; text correct for idle/running/waiting | todo |
-| P4 | Editor context: "Ask DualCode about selection" in editor context menu and palette; prefills the task box with file:line reference and snippet | Haiku → Sonnet check | smoke test registers commands; message posts to webview | todo |
-| P5 | Plan approval: optional `dualcode.approvePlan`; after the plan the task waits with Build / Revise buttons | Sonnet → lead check | engine test covers approve and revise | todo |
+| P0 | Listing and README: repository/homepage/bugs, keywords, categories, gallery banner, screenshots with absolute URLs, install steps for VS Code, Cursor, Windsurf, VSCodium | Haiku → Sonnet check | vsce ls passes, package.json valid, README images use GitHub raw URLs | done |
+| P1 | Setup check: verify each CLI is the real one (`--version` signature), mark wrong binaries "Not compatible" and skip them in routing; first-run card with Install / Sign in per CLI | Sonnet → Sonnet check | new tests pass; a fake `gemini` with other output is reported not compatible | done |
+| P2 | Review changes: snapshot changed files at task start, list files the task changed in the final report, click opens the diff, "Open Source Control" button | Sonnet → Sonnet check | tests pass; preview screenshot shows the list | done |
+| P3 | Status bar item (running phase or lowest plan headroom) and a notification when a task finishes or blocks while the panel is hidden | Haiku → Sonnet check | smoke test passes with fake API; text correct for idle/running/waiting | done |
+| P4 | Editor context: "Ask DualCode about selection" in editor context menu and palette; prefills the task box with file:line reference and snippet | Haiku → Sonnet check | smoke test registers commands; message posts to webview | done |
+| P5 | Plan approval: optional `dualcode.approvePlan`; after the plan the task waits with Build / Revise buttons | Sonnet → lead check | engine test covers approve and revise | done |
+
+## Result (2026-12-21)
+
+- All six packages built, checked by a supervisor, fixed where it found problems, merged into `main` of `~/dualcode-next` (local only), version 0.5.0.
+- 42 offline tests pass (26 before), `npm run check` clean, `vsce ls` lists only runtime files, `dualcode-0.5.0.vsix` built.
+- Supervisor findings fixed: prefill lost on first panel open (P4), unescaped tooltip labels and 0% for missing data (P3), duplicate status strip and mixed wording (P1), wrong paths when the folder is inside a larger repo (P2), double click on Build it (P5).
+- Lead fixes at integration: plan-ready state in the status bar and notifications, spacing above Setup, consistent "Install official" label, no personal paths in public screenshots.
+- Not verified in a real editor window or with real model runs (fake CLI and fake VS Code API only).
 
 ## Risks
 

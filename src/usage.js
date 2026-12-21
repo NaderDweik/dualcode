@@ -5,7 +5,7 @@
 // DualCode never reads credential files: it asks each CLI, which uses its own sign-in.
 
 const cp = require('node:child_process');
-const { findCli, envFor } = require('./profiles');
+const { findCli, envFor, checkCli, CLI_INFO } = require('./profiles');
 
 const CLAUDE_WINDOWS = {
   five_hour: { label: 'Current session', span: '5 hours', appliesTo: 'all', order: 0 },
@@ -208,12 +208,16 @@ async function probeAccount(profile) {
   const base = { account: profile.account, cli: profile.cli, checkedAt: new Date().toISOString() };
   if (profile.cli === 'stdio') return { ...base, installed: !!bin, connected: bin ? null : false, detail: bin ? 'Custom command' : 'Not installed', windows: [] };
   if (!bin) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
-  if (profile.cli === 'gemini') return { ...base, installed: true, connected: null, detail: 'Gemini CLI does not report plan limits', windows: [] };
+  const fit = await checkCli(bin, profile.cli, env);
+  if (fit.missing) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
+  if (!fit.ok) return { ...base, installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
+    usageDetail: 'Found ' + bin + ', but it is not ' + CLI_INFO[profile.cli].label + '. Install the official CLI, or point the profile\'s "command" at it.' };
+  if (profile.cli === 'gemini') return { ...base, installed: true, compatible: true, connected: null, detail: 'Gemini CLI does not report plan limits', windows: [] };
   const auth = await (profile.cli === 'claude' ? claudeAuth : codexAuth)(bin, env);
   if (!auth.connected) return { ...base, ...auth, windows: [] };
   let usage = { windows: [], detail: '' };
   try { usage = await (profile.cli === 'claude' ? readClaudeUsage : readCodexUsage)(bin, env); } catch {}
-  return { ...base, ...auth, plan: usage.plan || auth.plan || '', windows: usage.windows, usageDetail: usage.detail, source: usage.windows.length ? 'probe' : '' };
+  return { ...base, ...auth, compatible: true, plan: usage.plan || auth.plan || '', windows: usage.windows, usageDetail: usage.detail, source: usage.windows.length ? 'probe' : '' };
 }
 
 module.exports = { CLAUDE_WINDOWS, claudeWindows, codexWindows, streamWindows, merge, liveWindows, headroomFor, planName, probeAccount, iso };

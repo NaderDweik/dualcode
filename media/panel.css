@@ -181,6 +181,16 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .flow li::before { content: counter(f); display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: 10.5px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .flow b { color: var(--fg); font-weight: 600; }
 
+.setup h2 { margin-bottom: var(--s1); }
+.srow { display: flex; align-items: center; gap: var(--s2); min-height: 34px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.srow b { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sstate { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sstate i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.sstate.ok i { background: var(--ok); }
+.sstate.wait i { background: var(--warn); }
+.sstate.bad i { background: var(--bad); }
+.srow .btn { flex: none; min-width: 62px; }
+
 /* ——— Usage tab ——— */
 .acct { padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line); }
 .acct:first-child { padding-top: 0; }

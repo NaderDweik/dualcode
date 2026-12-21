@@ -27,6 +27,7 @@ function rank(list, { role, preference = 'auto', chains, snapshots = {}, cooldow
     if (exclude.has(p.id) || exclude.has(p.account)) { skip('already tried for this step'); continue; }
     const snap = snapshots[p.account];
     if (snap?.installed === false) { skip('CLI not installed'); continue; }
+    if (snap?.compatible === false) { skip('installed binary is not the official ' + p.cli + ' CLI'); continue; }
     if (snap?.connected === false) { skip('signed out'); continue; }
     if ((cooldowns[p.account] || 0) > now) { skip('limit reached, resets ' + new Date(cooldowns[p.account]).toISOString()); continue; }
     const { used, binding } = headroomFor(snap, p.family, now);
@@ -56,7 +57,7 @@ function nextCapacity(list, { preference = 'auto', snapshots = {}, cooldowns = {
   for (const p of list) {
     if (!p.enabled || (preference !== 'auto' && preference !== p.id)) continue;
     const snap = snapshots[p.account];
-    if (snap?.installed === false || snap?.connected === false) continue;
+    if (snap?.installed === false || snap?.compatible === false || snap?.connected === false) continue;
     const times = [cooldowns[p.account] || 0];
     for (const w of snap?.windows || []) {
       const t = w.resetsAt ? Date.parse(w.resetsAt) : 0;

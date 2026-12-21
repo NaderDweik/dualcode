@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const cp = require('node:child_process');
 
 const ROLES = ['lead', 'supervisor', 'worker', 'reviewer'];
 const CLIS = ['claude', 'codex', 'gemini', 'stdio'];
@@ -134,4 +135,31 @@ function envFor(profile) {
   return env;
 }
 
-module.exports = { ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };
+// Anything named claude/codex/gemini on PATH is not necessarily the real CLI. Ask it, once per file version.
+const SIGNATURES = {
+  claude: { args: ['--version'], test: t => /Claude Code/i.test(t) },
+  codex: { args: ['--version'], test: t => /codex[- ]cli/i.test(t) },
+  gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') }
+};
+const checkCache = new Map();
+async function checkCli(bin, cli, env = process.env) {
+  const sig = SIGNATURES[cli];
+  if (!sig) return { ok: true, version: '', reason: '' };
+  let mtime = 0;
+  try { mtime = fs.statSync(bin).mtimeMs; } catch { return { ok: false, missing: true, version: '', reason: 'not found' }; }
+  const key = cli + '\0' + bin + '\0' + mtime;
+  if (checkCache.has(key)) return checkCache.get(key);
+  const result = await new Promise(resolve => {
+    try {
+      cp.execFile(bin, sig.args, { timeout: 4000, maxBuffer: 1 << 20, env, windowsHide: true }, (err, stdout, stderr) => {
+        const text = String(stdout || '') + '\n' + String(stderr || '');
+        if (sig.test(text)) resolve({ ok: true, version: sig.args[0] === '--version' ? (text.match(/\d+\.\d+\.\d+\S*/) || [''])[0] : '', reason: '' });
+        else resolve({ ok: false, version: '', reason: err?.killed ? 'did not answer ' + sig.args[0] + ' in time' : 'unexpected ' + sig.args[0] + ' output' });
+      });
+    } catch (e) { resolve({ ok: false, version: '', reason: String(e.message || e) }); }
+  });
+  checkCache.set(key, result);
+  return result;
+}
+
+module.exports = { checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };

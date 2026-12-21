@@ -118,10 +118,23 @@
   function accountStatus(acct) {
     if (!acct) return { tone: '', text: 'Checking…' };
     if (acct.installed === false) return { tone: 'bad', text: 'Not installed' };
+    if (acct.compatible === false) return { tone: 'bad', text: 'Not compatible' };
     if (acct.connected === false) return { tone: 'bad', text: 'Signed out' };
     if (acct.cooldownUntil) return { tone: 'wait', text: 'At limit · back ' + clock(acct.cooldownUntil) };
     if (acct.connected) return { tone: 'ok', text: acct.detail && acct.detail !== 'Subscription' ? acct.detail : 'Signed in' };
     return { tone: '', text: acct.installed ? 'Installed' : 'Unknown' };
+  }
+
+  const needsInstall = acct => acct?.installed === false || acct?.compatible === false;
+  const canSignIn = (acct, p) => !!acct && !needsInstall(acct) && p?.cli !== 'stdio';
+  // First-run checklist row: one status and at most one action per account.
+  function setupRow(id) {
+    const acct = state.accounts[id], p = state.profiles.find(x => x.account === id);
+    const st = !acct ? ['', 'Checking…'] : acct.installed === false ? ['bad', 'Not installed'] : acct.compatible === false ? ['bad', 'Not compatible']
+      : acct.connected === false ? ['wait', 'Sign in needed'] : ['ok', 'Ready'];
+    const act = p?.cli === 'stdio' ? '' : needsInstall(acct) ? '<button class="btn" data-install="' + esc(p.id) + '">Install</button>'
+      : acct?.connected === false ? '<button class="btn" data-signin="' + esc(p.id) + '">Sign in</button>' : '';
+    return { ready: st[1] === 'Ready', html: '<div class="srow"><b>' + esc(accountName(id)) + '</b><span class="sstate ' + st[0] + '"><i></i>' + st[1] + '</span>' + act + '</div>' };
   }
 
   // ——— render ———
@@ -170,7 +183,7 @@
       const windows = liveWindows(acct).filter(w => w.appliesTo === 'all');
       const firstProfile = state.profiles.find(p => p.account === id);
       if (st.tone === 'bad') return '<div class="cap off"><b>' + esc(accountName(id)) + '</b><span>' + esc(st.text) + '</span>' +
-        (acct?.installed !== false && firstProfile?.cli !== 'stdio' ? '<button class="link" data-signin="' + esc(firstProfile.id) + '">Sign in</button>' : '<span></span>') + '</div>';
+        (canSignIn(acct, firstProfile) ? '<button class="link" data-signin="' + esc(firstProfile.id) + '">Sign in</button>' : '<span></span>') + '</div>';
       if (!windows.length) return '<div class="cap"><b>' + esc(accountName(id)) + '</b><span></span><span class="num">' + (acct?.cooldownUntil ? 'back ' + esc(clock(acct.cooldownUntil)) : acct ? 'not reported' : '…') + '</span></div>';
       const bind = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
       const left = bind.resetsAt ? Date.parse(bind.resetsAt) - now() : 0;
@@ -211,10 +224,12 @@
     el.hidden = entries.length > 0 || !!(state.job && !state.job.finished);
     if (el.hidden) return;
     const names = role => (state.chains[role] || []).slice(0, 2).map(label).join(', ') || 'none';
-    el.innerHTML = ui.mode === 'direct'
+    const rows = accountsInOrder().map(setupRow);
+    const setup = rows.length && !rows.every(r => r.ready) ? '<div class="setup"><h2>Setup</h2>' + rows.map(r => r.html).join('') + '</div>' : '';
+    el.innerHTML = (ui.mode === 'direct'
       ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
       : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
-        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>';
+        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>') + setup;
   }
 
   function renderUsage() {
@@ -231,7 +246,8 @@
         '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
         : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
       const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span>' +
-        (acct?.connected === false && acct?.installed !== false && first?.cli !== 'stdio' ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</div>';
+        (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">Install</button>'
+          : acct?.connected === false && canSignIn(acct, first) ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</div>';
       return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
         '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';
     });
@@ -342,6 +358,7 @@
   document.addEventListener('click', e => {
     const t = e.target.closest('button');
     if (!t) return;
+    if (t.dataset.install) return vscode.postMessage({ type: 'install', profile: t.dataset.install });
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
     if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
     if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }

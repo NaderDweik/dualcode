@@ -44,7 +44,8 @@ const state = {
     codex: { connected: true, installed: true, plan: 'Plus', detail: 'Subscription', observedAt: at(-60000), windows: [
       { id: 'codex:primary', label: 'Current session', appliesTo: 'all', usedPercent: 61, resetsAt: at(1.1 * H) },
       { id: 'codex:secondary', label: 'Weekly · All models', appliesTo: 'all', usedPercent: 22, resetsAt: at(110 * H) }] },
-    gemini: { installed: true, connected: null, detail: 'Gemini CLI does not report plan limits', windows: [] }
+    gemini: { installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
+      usageDetail: 'Found /home/nader/.local/bin/gemini, but it is not Gemini CLI. Install the official CLI, or point the profile\'s "command" at it.' }
   },
   job: { goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', preference: 'auto', finished: false, wake: 0,
     status: 'Building · 1 of 4 packages verified', next: '', workflow: { phase: 'work', packages: [
@@ -88,7 +89,7 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
-      empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {} }, entries: [] },
+      empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },

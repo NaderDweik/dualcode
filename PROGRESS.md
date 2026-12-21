@@ -1,3 +1,48 @@
+# DualCode 0.5 — progress
+
+Goal: make DualCode clearly better than 0.4.1 where users feel it first, and make it findable for people who search for it.
+
+Working copy: `~/dualcode-next` (clone of github.com/NaderDweik/dualcode, `main` = 0.4.1). Each package is built on its own branch in a git worktree `~/dualcode-wt-<id>` and merged here by the lead.
+
+## Why a friend could not find it (diagnosis, 2026-12-21)
+
+- `naderdweik.dualcode` 0.4.1 **is live on Open VSX** (published 12:26 UTC) and is the first result for "dualcode".
+- It is **not** on the Visual Studio Marketplace. Microsoft VS Code only searches that marketplace, so VS Code users never see it.
+- Cursor and Windsurf mirror Open VSX with a delay; a release that is hours old can be missing there.
+- Searching "claude", "codex" or "dual" ranks it below 40+ older extensions (0 downloads, no repository link, unverified namespace).
+
+## Decisions
+
+- Version 0.5.0. No new runtime dependencies; plain JS like the rest of the code.
+- Work happens in a separate clone; the user's `~/dualcode` (with uncommitted 0.3 edits) is not touched.
+- Nothing is pushed or published without the user. Branches stay local.
+- No real model calls during testing (they would use the user's plans); the fake CLI covers runs.
+
+## Packages (ranked by what a user notices first)
+
+| # | Package | Owner | Done-check | Status |
+|---|---|---|---|---|
+| P0 | Listing and README: repository/homepage/bugs, keywords, categories, gallery banner, screenshots with absolute URLs, install steps for VS Code, Cursor, Windsurf, VSCodium | Haiku → Sonnet check | vsce ls passes, package.json valid, README images use GitHub raw URLs | todo |
+| P1 | Setup check: verify each CLI is the real one (`--version` signature), mark wrong binaries "Not compatible" and skip them in routing; first-run card with Install / Sign in per CLI | Sonnet → Sonnet check | new tests pass; a fake `gemini` with other output is reported not compatible | todo |
+| P2 | Review changes: snapshot changed files at task start, list files the task changed in the final report, click opens the diff, "Open Source Control" button | Sonnet → Sonnet check | tests pass; preview screenshot shows the list | todo |
+| P3 | Status bar item (running phase or lowest plan headroom) and a notification when a task finishes or blocks while the panel is hidden | Haiku → Sonnet check | smoke test passes with fake API; text correct for idle/running/waiting | todo |
+| P4 | Editor context: "Ask DualCode about selection" in editor context menu and palette; prefills the task box with file:line reference and snippet | Haiku → Sonnet check | smoke test registers commands; message posts to webview | todo |
+| P5 | Plan approval: optional `dualcode.approvePlan`; after the plan the task waits with Build / Revise buttons | Sonnet → lead check | engine test covers approve and revise | todo |
+
+## Risks
+
+- Parallel branches touch `extension.js` and `media/panel.js`; merge in order P0, P1, P3, P4, P2, P5 and rerun tests after each.
+- Version probes must not hang: 4 s timeout, cached per binary path.
+- `git.openChange` needs the built-in Git extension; fall back to opening the file.
+
+## Left for the user
+
+- Publish 0.5.0 to Open VSX and to the Visual Studio Marketplace (needs an Azure DevOps publisher `naderdweik` and a PAT).
+- Claim the Open VSX namespace (verified badge).
+- Commit/push the merged result.
+
+---
+
 # DualCode 0.4 — progress
 
 Goal: one editor view that runs any number of coding CLIs as a team, balances subscriptions by real plan usage, never loses work to limits or resets, and applies one set of operating rules to every model.

@@ -10,6 +10,10 @@ Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26
 - Not building LLMLingua-style prompt compression (research: hurts coding-agent accuracy).
 - Budget at start: Claude session 36% / weekly 9%; Codex session 13% / weekly 19%.
 
+## UI redesign "Conductor" (2026-12-22, in progress)
+- Spec: scratchpad/briefs/ui-redesign.md. Ensemble seats replace usage bars; calm empty stage with animated pipeline; one-row console with a Run settings popover; folding Team sections; purposeful motion.
+- Builder: Sonnet on main; Opus reviews screenshots at 300 px and 900 px, dark and light.
+
 ## Status: 0.8.0 done (2026-12-22)
 - All 48 features merged; 297 tests pass; VSIX built and installed in Cursor. Not pushed, not published.
 - Cross-package review: 12 findings, all fixed (test/seams.test.js).

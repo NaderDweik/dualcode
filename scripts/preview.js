@@ -68,9 +68,14 @@ const entries = [
   { kind: 'warn', profile: 'sonnet', phase: 'review', index: 2, text: 'Review found problems: the Opus-only window is ignored when Sonnet runs, but also when Opus runs.' },
   { kind: 'route', profile: 'codex', phase: 'work', index: 2, text: '#2 for worker · 61% of Current session' },
   { kind: 'command', id: 'b', profile: 'codex', text: 'npm test -- --grep router', status: 'running' },
-  { kind: 'notice', profile: 'opus', text: 'Claude Opus hit its plan limit until 14:05. Handing the step to the next account.' }
+  { kind: 'notice', profile: 'opus', text: 'Claude Opus hit its plan limit until 14:05. Handing the step to the next account.' },
+  { kind: 'result', text: 'All four packages verified.', firstLook: 'The usage tab.', deferred: ['Publish the VSIX'], files: [
+    { path: 'src/usage.js', status: 'modified' }, { path: 'src/router.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' },
+    { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'src/very/deeply/nested/folder/structure/accountCardsWithResetCountdowns.js', status: 'added' },
+    { path: 'README.md', status: 'modified' }, { path: 'docs/old-notes.md', status: 'deleted' }, { path: 'scripts/legacy-usage-probe.js', status: 'deleted' }, { path: 'package.json', status: 'modified' }] }
 ];
 
+const report = entries.at(-1);
 const harness = theme => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 :root{${Object.entries(THEMES[theme].vars).map(([k, v]) => `--vscode-${k}:${v}`).join(';')};--vscode-font-family:-apple-system,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;--vscode-editor-font-family:"SF Mono",Menlo,"DejaVu Sans Mono",monospace}
 html,body{background:${THEMES[theme].bg}}</style><link rel="stylesheet" href="panel.css"></head><body>
@@ -88,13 +93,14 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
+      report: { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', files: report.files.slice(0, 3) }] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {} }, entries: [] },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

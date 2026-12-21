@@ -57,3 +57,19 @@ test('activates, renders the webview and runs a task end to end', async () => {
   assert.equal(after.stats.fake.turns, 1, 'workspace stats recorded');
   ext.deactivate();
 });
+
+test('openChange stays inside the workspace and falls back to opening the file', async () => {
+  const calls = [];
+  fake.commands.executeCommand = async (id, arg) => { calls.push([id, arg?.fsPath]); if (id === 'git.openChange') throw new Error('no repo'); };
+  await onMessage({ type: 'openChange', path: '../escape.txt' });
+  await onMessage({ type: 'openChange', path: '/etc/passwd' });
+  assert.deepEqual(calls, []);
+  fs.writeFileSync(path.join(folder, 'f.txt'), 'x');
+  await onMessage({ type: 'openChange', path: 'f.txt', status: 'modified' });
+  assert.deepEqual(calls, [['git.openChange', path.join(folder, 'f.txt')], ['vscode.open', path.join(folder, 'f.txt')]]);
+  calls.length = 0;
+  await onMessage({ type: 'openChange', path: 'gone.txt', status: 'deleted' });
+  assert.deepEqual(calls.map(c => c[0]), ['git.openChange']);
+  await onMessage({ type: 'openScm' });
+  assert.equal(calls.at(-1)[0], 'workbench.view.scm');
+});

@@ -270,6 +270,13 @@
   }
 
   // ——— log ———
+  function changesHtml(files) {
+    if (!files?.length) return '';
+    const row = (f, i) => { const at = f.path.lastIndexOf('/'), name = f.path.slice(at + 1), dir = at > 0 ? f.path.slice(0, at) : '';
+      return '<button class="fl' + (i >= 8 ? ' more' : '') + '" data-open="' + esc(f.path) + '" data-status="' + esc(f.status) + '" title="' + esc(f.path) + '"><span class="st ' + esc(f.status) + '">' + (f.status === 'added' ? 'A' : f.status === 'deleted' ? 'D' : 'M') + '</span><span class="fn">' + esc(name) + '</span>' + (dir ? '<span class="fd">' + esc(dir) + '</span>' : '') + '</button>'; };
+    return '<div class="changes"><div class="ch-h">Changed files · ' + files.length + '</div><div class="fls">' + files.map(row).join('') + '</div>' +
+      '<div class="ch-f">' + (files.length > 8 ? '<button class="link" data-all="1">Show all ' + files.length + '</button>' : '') + '<button class="link" data-act="openScm">Source Control</button></div></div>';
+  }
   function entryHtml(e, prev) {
     const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';
     switch (e.kind) {
@@ -287,7 +294,8 @@
       case 'error': return '<li class="line e-error">' + ICON.x + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
         (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
-        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + '</div></li>';
+        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files) + '</div></li>';
+      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files) + '</div></li>';
       default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
     }
   }
@@ -343,6 +351,8 @@
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
+    if (t.dataset.open) return vscode.postMessage({ type: 'openChange', path: t.dataset.open, status: t.dataset.status });
+    if (t.dataset.all) { const box = t.closest('.changes'); const on = box.classList.toggle('all'); t.textContent = on ? 'Show fewer' : 'Show all ' + box.querySelectorAll('.fl').length; return; }
     if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
     if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }
     if (t.getAttribute('role') === 'tab') return selectTab(t.id.slice(4));

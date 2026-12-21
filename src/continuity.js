@@ -7,6 +7,7 @@
 //  - a readable PROGRESS.md mirrors the checkpoint so people and other tools see the same state.
 
 const cp = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -74,6 +75,47 @@ function changedFiles(cwd, timeout = 4000) {
     (err, out) => resolve(err ? [] : String(out).split('\n').filter(Boolean).slice(0, 60).map(l => l.trim()))));
 }
 
+// Working-tree snapshot: path -> {s: added|modified|deleted, h: sha1 of bytes | 'deleted'}. null outside git. Never throws.
+function snapshotTree(cwd, timeout = 8000, cap = 2000) {
+  return new Promise(resolve => cp.execFile('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, timeout, maxBuffer: 1 << 24 }, async (err, out) => {
+    if (err) return resolve(null);
+    try {
+      const parts = String(out).split('\0'), found = [];
+      for (let i = 0; i < parts.length && found.length < cap; i++) {
+        const l = parts[i];
+        if (l.length < 4) continue;
+        const xy = l.slice(0, 2), file = l.slice(3);
+        if (/[RC]/.test(xy)) { found.push([file, 'added']); const old = parts[++i]; if (old && xy[0] === 'R') found.push([old, 'deleted']); continue; }
+        found.push([file, xy === '??' || /A/.test(xy) ? 'added' : /D/.test(xy) ? 'deleted' : 'modified']);
+      }
+      const snap = {};
+      for (const [file, status] of found) snap[file] = { s: status, h: await fileHash(path.join(cwd, file)) };
+      resolve(snap);
+    } catch { resolve(null); }
+  }));
+}
+
+async function fileHash(file) {
+  try {
+    const st = await fs.promises.stat(file);
+    if (!st.isFile()) return 'dir';
+    if (st.size > 32 << 20) return 'big:' + st.size + ':' + Math.round(st.mtimeMs);
+    return crypto.createHash('sha1').update(await fs.promises.readFile(file)).digest('hex').slice(0, 16);
+  } catch (e) { return e.code === 'ENOENT' ? 'deleted' : 'unreadable'; }
+}
+
+// Files this task changed: dirty now with a different hash than at the start (or new), plus files that were dirty and became clean.
+function diffSnapshots(before, after, cap = 200) {
+  if (!before || !after) return [];
+  const out = [];
+  for (const [file, now] of Object.entries(after)) {
+    if (before[file]?.h === now.h) continue;
+    out.push({ path: file, status: now.h === 'deleted' ? 'deleted' : now.s });
+  }
+  for (const file of Object.keys(before)) if (!after[file]) out.push({ path: file, status: 'modified' });
+  return out.sort((a, b) => a.path.localeCompare(b.path)).slice(0, cap);
+}
+
 function renderProgress(job, now = new Date()) {
   const w = job.workflow;
   const lines = ['# DualCode progress', '', '_Maintained by DualCode. Any model or person can continue from this file._', '',
@@ -132,4 +174,4 @@ async function readProjectRules(root) {
   try { return (await fs.promises.readFile(path.join(root, '.dualcode', 'RULES.md'), 'utf8')).slice(0, 6000); } catch { return ''; }
 }
 
-module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };
+module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };

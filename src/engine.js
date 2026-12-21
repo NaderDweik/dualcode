@@ -240,7 +240,7 @@ function createEngine(deps) {
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
       // pool: every profile that could take this step right now, in any role (a feature may pin one of them).
       const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude, options.pin), strictRoles: false }).ranked.map(r => r.profile);
-      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool, cwd: home });
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool, cwd: home, store });
       const p = options.pin ? (route.profile?.id === chosen.id ? route.profile : effort ? { ...chosen, effort } : chosen) : route.profile; // a pinned step (best of two) keeps its profile id; route changes to that profile (tool servers, effort) still apply
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
@@ -276,7 +276,7 @@ function createEngine(deps) {
           cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: own.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
-            if (hooks.has('event') && (type === 'tool' || type === 'command')) events.push(hooks.run('event', { step, job, cwd, type, data }));
+            if (hooks.has('event') && (type === 'tool' || type === 'command')) events.push(hooks.run('event', { step, job, cwd, home, cfg, store, type, data, log: e => log(home, e), halt: decision => { if (handle.halt) return false; handle.halt = decision; own.abort(); return true; } }));
             if (live) {
               if (type === 'message') tailAppend(home, step, p, data.text);
               else if (type === 'command') tailAppend(home, step, p, '$ ' + data.command);
@@ -298,6 +298,12 @@ function createEngine(deps) {
       }
       await record(home, p, result, job);
       await hooks.run('result', { step, profile: p, job, result, cfg, cwd: home, stepCwd: cwd, signal: controller.signal });
+      // A feature halted the step (risky command) and is waiting for a decision: 'allow' continues the same step, anything else stops the task.
+      if (handle.halt && !controller.signal.aborted) {
+        const gone = new Promise(r => controller.signal.addEventListener('abort', () => r('stop'), { once: true }));
+        const d = await Promise.race([handle.halt, gone]);
+        if (d === 'allow') handle.restarting = true; else controller.abort();
+      }
       if (handle.restarting && !controller.signal.aborted) { resume = { profile: p.id, session: result.sessionId }; recovery = recovery || result.touched; if (result.touched && !options.worktree) job.changes = await git(cwd); continue; }
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };

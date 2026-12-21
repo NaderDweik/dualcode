@@ -40,6 +40,7 @@ function settings() {
     chains: roleChains(list, c.get('roles') || {}, customRoles),
     efforts: roleEfforts(c.get('roles') || {}, customRoles),
     eco: c.get('eco') || 'balanced',
+    guard: c.get('guard') !== false,
     reviewBeforeApply: !!c.get('reviewBeforeApply'),
     chatRole: c.get('chatRole') || 'supervisor',
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
@@ -222,6 +223,12 @@ function install(profileId) {
   term.sendText(CLI_INFO[p.cli].install, false); // The user reads it and presses Enter.
 }
 
+// A feature (background runs) may take a task before the editor's own engine starts it.
+async function launchTask(cwd, msg) {
+  for (const f of features) if (f.intercept && await f.intercept(cwd, msg, featureCtx())) return;
+  return engine.launch(cwd, msg);
+}
+
 async function onMessage(m) {
   const cwd = root();
   if (featureHandlers[m?.type]) return featureHandlers[m.type](m, featureCtx());
@@ -234,8 +241,8 @@ async function onMessage(m) {
     case 'ready-usage': engine.refreshUsage(false).then(pushState); return;
     case 'run':
       if (!cwd || !vscode.workspace.isTrusted) return post('toast', { text: 'Open and trust a folder to run a task.' });
-      return engine.launch(cwd, { type: 'run', prompt: m.prompt, mode: m.mode === 'direct' ? 'direct' : 'workflow', preference: String(m.preference || 'auto') });
-    case 'resume': if (cwd) return engine.launch(cwd, { type: 'resume' }); return;
+      return launchTask(cwd, { type: 'run', prompt: m.prompt, mode: m.mode === 'direct' ? 'direct' : 'workflow', preference: String(m.preference || 'auto') });
+    case 'resume': if (cwd) return launchTask(cwd, { type: 'resume' }); return;
     case 'approve': if (cwd) return engine.approve(cwd, Array.isArray(m.packages) ? m.packages : undefined); return;
     case 'revise': if (cwd) return engine.revise(cwd, String(m.text || '')); return;
     case 'stop': engine.stop(); return;

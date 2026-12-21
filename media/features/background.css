@@ -1,0 +1,6 @@
+.bg-card { display: flex; gap: var(--s3); align-items: center; margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--raise); font-size: 12px; }
+.bg-t { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.bg-t span { color: var(--muted); font-size: 11px; }
+.bg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-charts-green, #3fb950); flex: none; animation: bg-pulse 1.8s ease-in-out infinite; }
+@keyframes bg-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .bg-dot { animation: none; } }

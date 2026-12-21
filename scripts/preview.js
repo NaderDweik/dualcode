@@ -186,6 +186,10 @@ const timelineState = { ...state, running: false, ext: { ...state.ext, timeline:
       session: { tab: 'session', state, entries },
       'shipping': shipPreview,
       'draft-pr': { ...shipPreview, after: () => document.querySelector('[data-dc="draftPR"]').click() },
+      guard: { tab: 'session', state: { ...state, ext: { ...state.ext, guard: { enabled: true, allow: ['git push origin main', 'npm publish --dry-run'], pending: { id: 'g1', command: 'git push --force origin main', why: 'Publishes commits with git push (force)', profile: 'haiku' } } } }, entries, scroll: '.gd-card' },
+      'guard-narrow': { tab: 'session', width: 300, state: { ...state, ext: { ...state.ext, guard: { enabled: true, allow: ['git push origin main', 'npm publish --dry-run'], pending: { id: 'g1', command: 'git push --force origin main', why: 'Publishes commits with git push (force)', profile: 'haiku' } } } }, entries, scroll: '.gd-card' },
+      'guard-team': { tab: 'team', state: { ...state, ext: { ...state.ext, guard: { ...{ enabled: true, allow: ['git push origin main', 'npm publish --dry-run'], pending: { id: 'g1', command: 'git push --force origin main', why: 'Publishes commits with git push (force)', profile: 'haiku' } }, pending: null }, background: { running: false, on: true } } }, entries, after: () => { document.querySelector('.gd-team').scrollIntoView({ behavior: 'instant', block: 'start' }); } },
+      background: { tab: 'session', state: { ...state, ext: { ...state.ext, background: { running: true, since: now - 12 * 60000, heartbeat: now, on: true } } }, entries, after: () => { document.getElementById('scroll').scrollTop = 0; } },
       'tools': { tab: 'team', width: 300, state: { ...state, ext: { tools: [
         { name: 'project-docs', roles: ['lead', 'worker'] }, { name: 'browser', roles: ['worker'] }
       ] } }, entries, scroll: '.mcp-tools' },

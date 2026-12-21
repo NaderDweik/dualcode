@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dualcode-ext-'));
-const posted = [], commands = {}, settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
+const posted = [], commands = {}, statusBars = [], settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
 let provider, onMessage;
 const memento = () => { const m = new Map(); return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => { m.set(k, v); } }; };
 const event = () => () => ({ dispose() {} });
@@ -22,8 +22,11 @@ const fake = {
   },
   window: {
     registerWebviewViewProvider: (id, p) => { provider = p; return { dispose() {} }; },
-    createTerminal: () => ({ show() {} }), showWarningMessage() {}, showTextDocument: async () => {}
+    createTerminal: () => ({ show() {} }), showWarningMessage: async () => undefined, showInformationMessage: async () => undefined, showTextDocument: async () => {},
+    createStatusBarItem: (align, priority) => { const item = { alignment: align, priority, text: '', tooltip: '', command: '', name: '', show() { item.shown = true; }, hide() {}, dispose() {} }; statusBars.push(item); return item; }
   },
+  StatusBarAlignment: { Left: 1, Right: 2 },
+  MarkdownString: class { constructor(value = '') { this.value = value; } appendMarkdown(s) { this.value += s; return this; } },
   commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, executeCommand: async () => {} }
 };
 const load = Module._load;
@@ -35,6 +38,10 @@ test('activates, renders the webview and runs a task end to end', async () => {
   const ctx = { extensionPath: path.join(__dirname, '..'), workspaceState: memento(), globalState: memento(), subscriptions: [] };
   ext.activate(ctx);
   assert.ok(commands['dualcode.resume'] && commands['dualcode.refreshUsage']);
+  const bar = statusBars.at(-1);
+  assert.equal(bar.text, '$(hubot) DualCode');
+  assert.equal(bar.command, 'dualcode.open');
+  assert.ok(bar.shown);
   const panel = {
     visible: true,
     webview: { cspSource: 'vscode-resource:', asWebviewUri: u => u, postMessage: m => { posted.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { onMessage = fn; } },

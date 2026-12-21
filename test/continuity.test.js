@@ -69,6 +69,7 @@ test('undoFiles restores each file to its pre-task state and skips files edited 
     w('dirty.txt', 'dirty during'); w('clean.txt', 'clean during'); w('added/new.txt', 'new'); w('loose.txt', 'loose during'); w('late.txt', 'late during');
     fs.rmSync(path.join(dir, 'gone.txt'));
     const after = await snapshotTree(dir, 8000, 2000, Object.keys(before.files));
+    assert.deepEqual(await snapshotTree(dir, { extra: Object.keys(before.files) }), after, 'options-object call shape gives the same snapshot');
     const files = diffSnapshots(before, after);
     const rec = undoRecord(before, after, files);
     assert.equal(rec.files.length, 6);

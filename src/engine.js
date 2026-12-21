@@ -466,7 +466,8 @@ function createEngine(deps) {
       const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
       const memory = store.get(k.memory(cwd), {});
       const direct = message.mode === 'direct';
-      job = { baseline: await snapshot(cwd), goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
+      const sent = (await hooks.run('goal', { cwd, text: goal, message })).text; // features may attach context (@ mentions); the log keeps what the user typed
+      job = { baseline: await snapshot(cwd), goal: sent, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
         context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }

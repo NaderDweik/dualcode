@@ -6,6 +6,7 @@
 //   answer  { cwd, store, job, profile, now }   set ctx.answer for a cached direct reply
 //   event   { step, job, cwd, type, data }      tool/command events, drained before step completion
 //   forget  { cwd, store }                      clear feature memory with the chat
+//   goal    { cwd, text, message }                     a new task's text; may replace ctx.text (e.g. expand @ mentions). The log keeps the original
 //   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
 //   taskEnd { job, cwd, files, cost, after, store, now }            once per finished task

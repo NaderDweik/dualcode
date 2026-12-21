@@ -129,6 +129,11 @@
         "category": "DualCode"
       },
       {
+        "command": "dualcode.newRecipe",
+        "title": "New Recipe",
+        "category": "DualCode"
+      },
+      {
         "command": "dualcode.walkthrough",
         "title": "Open Getting Started",
         "category": "DualCode"

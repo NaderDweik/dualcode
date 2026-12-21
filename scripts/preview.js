@@ -56,7 +56,17 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
-state.ext = { eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
+state.ext = { ...state.ext, eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
+const PRESETS = [{ id: 'fast', name: 'Fast and cheap', note: 'Lightest models first, low effort.' }, { id: 'best', name: 'Best quality', note: 'Strongest models first, high effort.' },
+  { id: 'codex-leads', name: 'Codex leads', note: 'Codex plans and decides; the rest keep their roles.' }, { id: 'claude-only', name: 'Claude only', note: 'Every role uses Claude models.' }, { id: 'u-release', name: 'Release crew', note: '', user: true }];
+state.ext.team = { presets: PRESETS, current: '', next: '', project: { exists: true, same: false } };
+state.ext.memory = { exists: true, file: '.dualcode/memory.md', facts: ['Run tests with `npm test`; lint with `npm run check`.', 'Panel code is plain CommonJS with no dependencies.', 'Previews: scripts/preview.js needs PW_MODULE and a memory cap.', 'Never edit package.json version; the lead bumps it.'] };
+state.ext.recipes = [{ id: 'bug-fix', name: 'Bug fix with regression test', description: 'Find the root cause, fix it, and lock it in with a test.', mode: 'workflow', team: 'Fast and cheap', inputs: ['bug'], added: true },
+  { id: 'new-api-endpoint', name: 'New API endpoint', description: 'Add an endpoint with validation, tests and docs.', mode: 'workflow', team: '', inputs: ['endpoint', 'behavior'], builtin: true },
+  { id: 'release-notes', name: 'Release notes', description: 'Write release notes from the git history.', mode: 'direct', team: '', inputs: ['since'], builtin: true }];
+const MENTIONS = [{ kind: 'selection', label: 'selection', detail: 'src/usage.js · 12 lines', insert: '@selection ' }, { kind: 'changes', label: 'changes', detail: 'git diff of your edits', insert: '@changes ' },
+  { kind: 'file', label: 'src/engine.js', detail: '', insert: '@src/engine.js ' }, { kind: 'file', label: 'test/engine.test.js', detail: '', insert: '@test/engine.test.js ' },
+  { kind: 'folder', label: 'src/features/', detail: 'folder', insert: '@src/features/' }, { kind: 'symbol', label: 'launchTask', detail: 'src/engine.js:451', insert: '@src/engine.js:451 ' }];
 state.efforts = { lead: { opus: 'xhigh' }, worker: { 'codex-sol': 'high' } };
 state.playbook = DEFAULT_PLAYBOOK;
 state.safety = SAFETY;
@@ -129,6 +139,13 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
     for (const [name, setup] of Object.entries({
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
+      'kit-mention': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: async M => {
+        const t = document.getElementById('prompt'); t.focus(); t.value = 'Review @eng'; t.setSelectionRange(11, 11); t.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 150)); window.postMessage({ type: 'mention:results', id: 1, items: M }, '*'); await new Promise(r => setTimeout(r, 100)); } },
+      'kit-team-menu': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: () => { document.querySelector('.tm-chip').click(); } },
+      'kit-team-chip': { tab: 'session', state: { ...state, running: false, job: null, ext: { ...state.ext, team: { ...state.ext.team, next: 'Fast and cheap' } } }, entries: [], width: 300 },
+      'kit-memory': { tab: 'team', state, entries, scroll: '.kit-card', after: () => { document.querySelector('[data-dc="mem-edit"][data-i="1"]').click(); } },
+      'kit-recipe': { tab: 'session', state: { ...state, running: false, job: null, stats: {} }, entries: [], after: () => { document.querySelector('[data-dc="rcp-open"][data-id="new-api-endpoint"]').click(); const a = document.querySelector('[data-rcp-in="endpoint"]'); a.value = 'GET /users/:id/orders'; a.dispatchEvent(new Event('input', { bubbles: true })); } },
       overhead: { tab: 'usage', state, entries, width: 300, after: () => { document.querySelector('.overhead').scrollIntoView({ behavior: 'instant', block: 'end' }); } },
       team: { tab: 'team', state, entries },
       'team-form': { tab: 'team', state, entries, after: () => { document.querySelector('[data-addmodel]').click(); } },
@@ -173,7 +190,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['kit-mention', 'kit-team-menu', 'kit-memory', 'kit-recipe', 'session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
@@ -182,7 +199,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
       await page.waitForTimeout(700);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       page.on('pageerror', e => console.error(name, 'pageerror', e.message));
-      if (setup.after) { await page.evaluate(setup.after).catch(e => { throw new Error(name + ': ' + e.message); }); await page.waitForTimeout(200); }
+      if (setup.after) { await page.evaluate(setup.after, MENTIONS).catch(e => { throw new Error(name + ': ' + e.message); }); await page.waitForTimeout(200); }
       if (setup.scroll) await page.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'center' }), setup.scroll);
       const target = path.join(out, theme + '-' + name + '.png');
       await page.screenshot({ path: target });

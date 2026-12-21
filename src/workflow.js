@@ -166,6 +166,7 @@ function advance(state, response, step) {
     case 'final':
       if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean final verdict.');
       s.result = text(data.report, 'report', 5000);
+      if (Array.isArray(data.memory)) s.memory = data.memory.filter(x => typeof x === 'string').map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean).slice(0, 5);
       if (typeof data.firstLook === 'string') s.firstLook = data.firstLook.trim().slice(0, 600);
       if (!data.pass && Number.isInteger(data.repair) && s.packages[data.repair] && !s.finalRepair) {
         const repair = s.packages[data.repair];

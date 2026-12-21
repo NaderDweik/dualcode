@@ -341,7 +341,7 @@
     const roles = Object.keys(ROLE_TEXT).map(r => {
       const chain = state.chains[r] || [];
       const free = state.profiles.filter(p => p.enabled && !chain.includes(p.id));
-      const chips = chain.map((id, i) => (i ? '<span class="sep">then</span>' : '') +
+      const chips = chain.map((id, i) => (i ? '<span class="sep" aria-label="then"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>' : '') +
         '<span class="chip" draggable="true" tabindex="0" data-role="' + r + '" data-i="' + i + '" data-id="' + esc(id) + '" title="Drag, or Alt+←/→ to reorder">' + dot(id) + '<span class="cl">' + esc(label(id)) + '</span>' +
         (chain.length > 1 ? '<button class="x" tabindex="-1" data-rm="' + r + '" data-id="' + esc(id) + '" aria-label="Remove ' + esc(label(id)) + ' from ' + ROLE_TEXT[r][0] + '">×</button>' : '') + '</span>').join('');
       const menu = team.menu === r ? '<div class="menu" role="menu">' + (free.length ? free.map(p => '<button role="menuitem" data-addto="' + r + '" data-id="' + esc(p.id) + '">' + dot(p.id) + esc(p.label) + '</button>').join('') : '<span class="none">Every model is already here</span>') + '</div>' : '';

@@ -4,7 +4,7 @@
 
 DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one team inside **VS Code**, **Cursor**, **Windsurf** and **VSCodium**. Each CLI keeps its own subscription sign-in; DualCode never asks for API keys and never reads credential files.
 
-![DualCode session view](https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-session.png)
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/demo.gif" alt="DualCode planning, building in parallel, reviewing and reporting a task" width="360">
 
 ## What it does
 
@@ -19,12 +19,20 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Works from the editor.** Select code, right-click, **Ask DualCode About Selection**: the task box gets the file, the lines and the code. **Add File to DualCode Task** does the same from the Explorer.
 - **Checks your setup.** DualCode checks that each `claude`, `codex` and `gemini` on your PATH is the official CLI. A look-alike is marked **Not compatible** and never gets work. Missing CLIs get an **Install** button and signed-out accounts a **Sign in** button.
 - **Stays visible.** The status bar shows the current phase, a waiting task's resume time, or a blocker, and its tooltip shows plan usage. When a task ends while the panel is closed, you get a notification (`dualcode.notifyWhenDone`).
+- **Undoes a task.** One click restores every file the last task changed, including files you had already edited before it started. Files you changed after the task are left alone.
+- **Builds parallel packages in their own git worktrees.** Packages that run at the same time never share a working tree; each result is merged back before review. If two results collide, DualCode rebuilds that package in your folder. Turn it off with `dualcode.isolateParallel`.
+- **Lets you watch every package.** Expand a package to see its files, its done-check, its live output while it runs, and its report and review afterwards.
+- **Shows what a task cost.** The final report shows how much of each plan the task used (session and weekly windows) and the tokens it read and wrote.
+- **Edits the team in the panel.** Drag models to reorder each role, switch models on and off, and add a second subscription with a small form. No JSON needed.
+- **Keeps a history.** The History tab lists every finished task in this folder with its report, changed files and cost. **Run again** puts the task back in the box.
+- **Starts you off.** One-click starters (fix failing tests, review my changes, write tests for this file, explain this project) and a Getting Started walkthrough.
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-usage.png" alt="Plan usage" width="340">
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-team.png" alt="Roles and playbook" width="340">
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-report.png" alt="Final report with changed files" width="340">
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-approve.png" alt="Plan waiting for approval" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-history.png" alt="Task history" width="340">
 
 ## Modes
 
@@ -86,7 +94,7 @@ Other settings: `dualcode.chatRole`, `dualcode.reserveLeadCapacityAbove`, `dualc
 
 - **Enter** sends, **Shift+Enter** adds a line
 - **Ctrl/Cmd+L** focuses the task box, **Ctrl/Cmd+.** stops the task
-- **Alt+1/2/3** switches between Session, Usage and Team
+- **Alt+1/2/3/4** switches between Session, Usage, Team and History
 
 ## Limits
 

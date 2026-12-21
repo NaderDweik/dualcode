@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- Undo a task: restores every file the last task changed to how it was before, including files that were already edited. Files changed again after the task are left alone and listed.
+- Parallel packages run in their own git worktrees and are merged back before review; a collision falls back to a rebuild in your folder (`dualcode.isolateParallel`).
+- Expandable packages with live output while they run, plus files, done-check, report and review.
+- Cost per task: plan windows used (session, weekly) and tokens read, cached and written, in the final report.
+- Team editor in the panel: reorder roles by drag and drop or Alt+arrows, switch models on and off, add or remove models, add a second subscription.
+- History tab with every finished task, its report, changed files and cost; Run again and Copy report.
+- Quick actions and a Getting Started walkthrough.
+- New CLIs (from their docs, not yet verified with real installs): Cursor Agent, OpenCode, GitHub Copilot CLI, Qwen Code, Aider. Missing optional CLIs stay hidden.
+- Fixed with real runs: Codex headless runs no longer wait for an approver that never comes (`approval_policy="never"`); Codex cache-write tokens are counted; DualCode's own progress file is no longer listed as a changed file.
+
 ## 0.5.0
 
 - Changed files: the final report (and each chat answer) lists the files the task changed. Click one to open its diff. Works when the folder is inside a larger repository.

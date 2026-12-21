@@ -127,14 +127,13 @@
 
   const needsInstall = acct => acct?.installed === false || acct?.compatible === false;
   const canSignIn = (acct, p) => !!acct && !needsInstall(acct) && p?.cli !== 'stdio';
-  // First-run checklist row: one status and at most one action per account.
+  // First-run checklist row: status text and dot tone come from accountStatus(); at most one action per account.
   function setupRow(id) {
     const acct = state.accounts[id], p = state.profiles.find(x => x.account === id);
-    const st = !acct ? ['', 'Checking…'] : acct.installed === false ? ['bad', 'Not installed'] : acct.compatible === false ? ['bad', 'Not compatible']
-      : acct.connected === false ? ['wait', 'Sign in needed'] : ['ok', 'Ready'];
-    const act = p?.cli === 'stdio' ? '' : needsInstall(acct) ? '<button class="btn" data-install="' + esc(p.id) + '">Install</button>'
-      : acct?.connected === false ? '<button class="btn" data-signin="' + esc(p.id) + '">Sign in</button>' : '';
-    return { ready: st[1] === 'Ready', html: '<div class="srow"><b>' + esc(accountName(id)) + '</b><span class="sstate ' + st[0] + '"><i></i>' + st[1] + '</span>' + act + '</div>' };
+    const st = accountStatus(acct);
+    const act = !acct || p?.cli === 'stdio' ? '' : needsInstall(acct) ? '<button class="btn" data-install="' + esc(p.id) + '">' + (acct.installed === false ? 'Install' : 'Install official') + '</button>'
+      : acct.connected === false ? '<button class="btn" data-signin="' + esc(p.id) + '">Sign in</button>' : '';
+    return { needs: !!act, html: '<div class="srow"><b>' + esc(accountName(id)) + '</b><span class="sstate ' + st.tone + '"><i></i>' + esc(st.text) + '</span>' + act + '</div>' };
   }
 
   // ——— render ———
@@ -220,16 +219,19 @@
   }
 
   function renderEmpty() {
-    const el = $('empty');
+    const el = $('empty'), cap = $('capacity');
     el.hidden = entries.length > 0 || !!(state.job && !state.job.finished);
+    // Setup lists the same accounts as the capacity strip, so the strip steps aside while Setup needs action.
+    const rows = el.hidden ? [] : accountsInOrder().map(setupRow);
+    const setupOn = rows.some(r => r.needs);
+    cap.hidden = setupOn;
     if (el.hidden) return;
     const names = role => (state.chains[role] || []).slice(0, 2).map(label).join(', ') || 'none';
-    const rows = accountsInOrder().map(setupRow);
-    const setup = rows.length && !rows.every(r => r.ready) ? '<div class="setup"><h2>Setup</h2>' + rows.map(r => r.html).join('') + '</div>' : '';
-    el.innerHTML = (ui.mode === 'direct'
+    const setup = setupOn ? '<div class="setup"><h2>Setup</h2><div class="hint">Finish these before the first task.</div>' + rows.map(r => r.html).join('') + '</div>' : '';
+    el.innerHTML = setup + (ui.mode === 'direct'
       ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
       : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
-        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>') + setup;
+        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>');
   }
 
   function renderUsage() {

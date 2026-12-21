@@ -452,6 +452,12 @@
             }
           }
         },
+        "dualcode.eco": {
+          "type": "string",
+          "enum": ["max", "balanced", "eco"],
+          "default": "balanced",
+          "description": "Choose the repository map size. Balanced and eco also guide builders with file-by-file edit plans."
+        },
         "dualcode.chatRole": {
           "type": "string",
           "enum": [

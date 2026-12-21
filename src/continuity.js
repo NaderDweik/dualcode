@@ -114,9 +114,9 @@ async function blobsFor(cwd, files, timeout, write) {
   return out;
 }
 
-async function snapshotTree(cwd, timeout = 8000, cap = 2000, extra = []) {
+async function snapshotTree(cwd, timeout = 8000, cap = 2000, extra = [], write = true) {
   // Also accept the engine's call shape snapshot(cwd, { extra }) so a direct wiring cannot silently report no changes.
-  if (timeout && typeof timeout === 'object') ({ timeout = 8000, cap = 2000, extra = [] } = timeout);
+  if (timeout && typeof timeout === 'object') ({ timeout = 8000, cap = 2000, extra = [], write = true } = timeout);
   try {
     const top = await gitOut(['rev-parse', '--show-prefix'], cwd, timeout, 1 << 16);
     if (top === null) return null;
@@ -134,7 +134,7 @@ async function snapshotTree(cwd, timeout = 8000, cap = 2000, extra = []) {
       if (/[RC]/.test(xy)) { add(file, 'added'); const old = parts[++i]; if (old && xy[0] === 'R') add(old, 'deleted'); continue; }
       add(file, xy === '??' || /A/.test(xy) ? 'added' : /D/.test(xy) ? 'deleted' : 'modified');
     }
-    const blobs = await blobsFor(cwd, found.map(f => f[0]), timeout, true);
+    const blobs = await blobsFor(cwd, found.map(f => f[0]), timeout, write);
     const files = {};
     for (const [file, status] of found) files[file] = { s: status, h: blobs[file] || await fileHash(path.join(cwd, file)), b: blobs[file] ?? null };
     const clean = extra.filter(f => !files[f]);

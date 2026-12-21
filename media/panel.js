@@ -863,7 +863,7 @@
       case 'user': return '<li class="e-user"><span class="meta">' + (e.mode === 'direct' ? 'Chat' : 'Orchestrate') + (e.preference && e.preference !== 'auto' ? ' · ' + esc(label(e.preference)) : '') + '</span>' + esc(e.text) + '</li>';
       case 'agent': {
         const same = prev && prev.kind === 'agent' && prev.profile === e.profile;
-        return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div></li>';
+        return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div>' + DC.html('agent', e, state) + '</li>';
       }
       case 'plan': return '<li><div class="report plan"><h3>Plan</h3><div class="body">' + markdown(e.text) + '</div><ol>' + e.packages.map(k => '<li>' + esc(k.goal) + '</li>').join('') + '</ol>' + DC.html('plan', e, state) + '</div></li>';
       case 'command': return '<li><details class="cmd" data-id="' + esc(e.id) + '" data-status="' + esc(e.status || 'running') + '"><summary><span class="sd"></span><span class="c">$ ' + escRaw(e.text) + '</span><span class="x">' + (e.exitCode != null ? 'exit ' + e.exitCode : '') + '</span></summary><pre>' + escRaw(e.output || '') + '</pre></details></li>';

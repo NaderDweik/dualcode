@@ -464,3 +464,77 @@ test('features: index loads modules and wires hooks and message handlers', () =>
   assert.equal(typeof handlers.ping, 'function');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+function contextHooks() {
+  const hooks = require('../src/hooks').createHooks();
+  const handlers = require('../src/features').wire([require('../src/features/context')], hooks);
+  return { hooks, handlers };
+}
+
+test('chat cache uses the routed profile, code revision and age, with a forced Ask again', async () => {
+  const { hooks, handlers } = contextHooks();
+  let clock = Date.UTC(2030, 0, 1), tree = { head: 'one', files: {} };
+  const s = scripted({ direct: n => ok('Answer ' + n) });
+  const { engine } = setup({ hooks, run: s.run, snapshot: async () => tree, now: () => clock });
+  const ask = (preference = 'auto', prompt = 'Explain the router') => engine.launch('/w', { type: 'run', mode: 'direct', preference, prompt });
+  await ask();
+  await ask('auto', ' EXPLAIN   the router ');
+  const hit = engine.log('/w').find(e => e.cachedQuestion);
+  assert.equal(hit.text, 'Answer 1');
+  assert.equal(s.calls.length, 1);
+  assert.equal(engine.view('/w').stats.sonnet.turns, 1);
+  await handlers.askAgain({ id: hit.id }, { engine, root: () => '/w', vscode: { workspace: { isTrusted: true } } });
+  assert.equal(s.calls.length, 2);
+  await ask();
+  assert.equal(engine.job('/w').result, 'Answer 2');
+  await ask('codex');
+  assert.equal(s.calls.length, 3);
+  tree = { head: 'two', files: {} };
+  await ask('codex');
+  for (const h of ['dirty', 'dirtier']) {
+    tree = { head: 'two', files: { 'src/a.js': { s: 'modified', h } } };
+    await ask('codex');
+  }
+  assert.equal(s.calls.length, 6);
+  clock += 7 * 86400000;
+  await ask('codex');
+  assert.equal(s.calls.length, 6);
+  clock++;
+  await ask('codex');
+  assert.equal(s.calls.length, 7);
+  await engine.forget('/w');
+  await ask('codex');
+  assert.equal(s.calls.length, 8);
+});
+
+test('chat that edits files cannot be reused even after undo', async () => {
+  let after = false;
+  const s = scripted({ direct: () => { after = true; return ok('Saved'); } });
+  const { engine } = setup({ ...contextHooks(), run: s.run, snapshot: async () => ({ head: 'one', files: after ? { 'view.ts': { s: 'modified', h: 'abc' } } : {} }) });
+  for (let i = 0; i < 2; i++) {
+    after = false;
+    await engine.launch('/w', { type: 'run', prompt: 'Update the view', mode: 'direct' });
+  }
+  assert.equal(s.calls.length, 2);
+});
+
+test('runner reads reach the checkpoint before building the next prompt and expire on edit', async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dualcode-events-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, 'controller.js');
+  fs.writeFileSync(file, 'class Controller {}');
+  const s = scripted({
+    plan(n, p, opts) {
+      opts.onEvent('tool', { name: 'Read', detail: file });
+      return ok({ packages: [{ ...PLAN.packages[0], edits: [{ file: 'controller.js', change: 'Add a guard.' }] }] });
+    },
+    work() { fs.writeFileSync(file, 'class GuardedController {}'); }
+  });
+  const { engine } = setup({ ...contextHooks(), run: s.run });
+  await engine.launch(cwd, { type: 'run', prompt: 'Guard the controller' });
+  assert.equal(engine.job(cwd).reads['controller.js'].step, 'plan');
+  assert.match(s.calls[1].prompt, /Already read by earlier steps and unchanged since:\ncontroller.js \(Controller\)/);
+  assert.match(s.calls[1].prompt, /controller.js: Add a guard/);
+  assert.doesNotMatch(s.calls[2].prompt, /Already read/);
+});

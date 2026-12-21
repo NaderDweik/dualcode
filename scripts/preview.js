@@ -157,6 +157,9 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
           { index: 2, goal: 'Route around full per-model windows', files: 'src/router.js', check: 'Router tests cover the Opus-only window', status: 'work', failures: 0 }] } } },
         entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards, then **routing** so workers avoid the lead account.', packages: [
           { goal: 'Parse plan windows from each CLI' }, { goal: 'Account cards with reset countdowns' }, { goal: 'Route around full per-model windows' }] }] },
+      'chat-cached': { tab: 'session', mode: 'direct', width: 300, state: { ...state, running: false, job: null }, entries: [
+        { kind: 'user', text: 'Where does the panel get its weekly usage?', mode: 'direct' },
+        { kind: 'agent', id: 'a1', profile: 'sonnet', cachedQuestion: 'Where does the panel get its weekly usage?', text: 'The panel reads the weekly window in `src/usage.js`. It includes usage across all workspaces on the same account.' }] },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },

@@ -1,9 +1,12 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
 //   route   { step, profile, job, cfg }          may replace ctx.profile (model/effort) before a step runs
-//   prompt  { step, profile, job, cfg, text }    may rewrite ctx.text before it is sent
+//   answer  { cwd, store, job, profile, now }   set ctx.answer for a cached direct reply
+//   event   { step, job, cwd, type, data }      tool/command events, drained before step completion
+//   forget  { cwd, store }                      clear feature memory with the chat
+//   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result }       sees every finished step
-//   taskEnd { job, cwd, files, cost }            once per finished task
+//   taskEnd { job, cwd, files, cost, after, store, now }            once per finished task
 //   view    { view, job, cwd }                   may add fields to view.ext for the panel
 function createHooks() {
   const map = {};

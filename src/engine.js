@@ -238,10 +238,17 @@ function createEngine(deps) {
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
       const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts });
       const p = route.profile;
+      if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
+        const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
+        if (hit.answer) {
+          log(home, { kind: 'agent', id: 'a' + now() + Math.random().toString(36).slice(2, 8), profile: p.id, text: hit.answer, cachedQuestion: job.goal });
+          return { p, result: { answer: hit.answer, cached: true } };
+        }
+      }
       attempts++;
       if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);
       const prompt = await buildPrompt(runState, step, p, recovery, cwd);
-      prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, text: prompt.text })).text;
+      prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, home, store, text: prompt.text })).text;
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
@@ -250,12 +257,14 @@ function createEngine(deps) {
       runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
       const live = job.mode !== 'direct' && step.index != null;
       if (live) tailReset(step, p);
+      const events = [];
       let result;
       try {
         result = await run(p, prompt.text, {
           cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: controller.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
+            if (hooks.has('event') && (type === 'tool' || type === 'command')) events.push(hooks.run('event', { step, job, cwd, type, data }));
             if (live) {
               if (type === 'message') tailAppend(home, step, p, data.text);
               else if (type === 'command') tailAppend(home, step, p, '$ ' + data.command);
@@ -269,6 +278,7 @@ function createEngine(deps) {
         });
       } finally {
         if (live) tailFlush(home, step.index);
+        await Promise.all(events);
         const n = (runState.inUse.get(p.account) || 1) - 1;
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
@@ -314,7 +324,7 @@ function createEngine(deps) {
       return { text: directPrompt({ request: job.goal, handoff, projectRules, extraRules: cfg.extraRules, recovery: rec, playbook: cfg.playbook }), session, rolled };
     }
     const pkg = step.index != null ? job.workflow.packages[step.index] : null;
-    let text = workflowPrompt({ phase: step.phase, role: step.role, packet: workflowPacket(job, step, cfg.packetBudget), pkg,
+    let text = workflowPrompt({ phase: step.phase, eco: cfg.eco, role: step.role, packet: workflowPacket(job, step, cfg.packetBudget), pkg,
       projectRules, extraRules: cfg.extraRules, recovery: rec, playbook: cfg.playbook, roles: job.workflow.roles, custom: customRole(job, step) });
     if (job.strict?.[step.id]) text += '\nYour previous answer to this step was not valid JSON. Answer again with only the JSON object.';
     return { text };
@@ -355,6 +365,8 @@ function createEngine(deps) {
         }
         if (job.mode === 'direct') {
           job.result = result.answer;
+          job.answerProfile = p.id;
+          job.cached = !!result.cached;
           job.native = result.sessionId ? { profile: p.id, id: result.sessionId, contextTokens: result.contextTokens || 0 } : null;
           if (rolled) log(cwd, { kind: 'notice', profile: p.id, text: 'Started a fresh ' + p.label + ' session with a compact handoff; the old one had grown large.' });
           job.finished = true;
@@ -420,12 +432,12 @@ function createEngine(deps) {
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
     const cost = await costEnd(runState, job.mode !== 'direct'); // chat shows tokens only: no probe to wait for
     await save(runState);
-    const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
+    const after = job.cached ? job.baseline : await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
     // DualCode's own progress file is bookkeeping, not the task's work: never list or undo it.
     const own = String(config().progressFile || '').replace(/^\.\//, '');
     const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
-    await hooks.run('taskEnd', { job, cwd, files, cost });
+    await hooks.run('taskEnd', { job, cwd, files, cost, after, store, now: now() });
     const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
     if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined, cost });
     else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files, cost });
@@ -458,7 +470,7 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
+    const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
@@ -536,6 +548,7 @@ function createEngine(deps) {
 
   async function forget(cwd) {
     if (active?.cwd === cwd) return;
+    await hooks.run('forget', { cwd, store });
     await store.update(k.memory(cwd), {});
     await store.update(k.log(cwd), []);
     log(cwd, { kind: 'notice', text: 'Started a clean slate: the next task begins without earlier handoffs.' });

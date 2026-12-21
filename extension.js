@@ -191,6 +191,12 @@ async function onMessage(m) {
     case 'stop': engine.stop(); return;
     case 'close': if (cwd) await engine.close(cwd); return;
     case 'forget': if (cwd) await engine.forget(cwd); post('log', { entries: engine.log(cwd) }); pushState(); return;
+    case 'history': if (cwd) post('history', { items: engine.history(cwd) }); return;
+    case 'forgetHistory': {
+      if (!cwd) return;
+      if (await vscode.window.showWarningMessage('Clear the task history for this folder? The tasks and their files are not touched.', { modal: true }, 'Clear') === 'Clear') await engine.forgetHistory(cwd);
+      return;
+    }
     case 'signin': return signIn(m.profile);
     case 'install': return install(m.profile);
     case 'walkthrough': return vscode.commands.executeCommand('dualcode.walkthrough');
@@ -276,6 +282,7 @@ function activate(context) {
       if (type === 'entry-update') { if (data.cwd === root()) post('entry-update', { id: data.id, patch: data.patch }); return; }
       if (type === 'stream') { if (data.cwd === root()) post('stream', { index: data.index, phase: data.phase, profile: data.profile, text: data.text }); return; }
       if (type === 'running') { if (data.cwd === root()) post('running', data); return; }
+      if (type === 'history') { if (data.cwd === root() && view?.visible) post('history', { items: engine.history(data.cwd) }); pushState(); return; }
       if (type === 'probing') { post('probing', data); return; }
       pushState();
     }

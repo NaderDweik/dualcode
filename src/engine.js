@@ -4,7 +4,7 @@
 // so the whole loop (routing, limits, failover, checkpoints, resume) runs offline in tests.
 
 const { rank, nextCapacity } = require('./router');
-const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
+const { merge, streamWindows, liveWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
 const isolation = require('./isolation');
@@ -17,7 +17,7 @@ function createEngine(deps) {
   const { store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '', isolate = isolation,
     config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   let active = null, timer = null, probing = null;
-  const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd, undo: cwd => 'undo:v1:' + cwd };
+  const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd, undo: cwd => 'undo:v1:' + cwd, history: cwd => 'history:v1:' + cwd };
 
   const accounts = () => global.get('accounts:v2', {});
   const cooldowns = () => global.get('cooldowns:v2', {});
@@ -94,7 +94,7 @@ function createEngine(deps) {
   }
 
   // ——— stats (this workspace only; account usage is separate) ———
-  async function record(cwd, p, result) {
+  async function record(cwd, p, result, job) {
     const all = store.get(k.stats(cwd), {});
     const s = all[p.id] || { turns: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, durationMs: 0, commands: 0 };
     s.turns += result.ok ? 1 : 0;
@@ -105,7 +105,75 @@ function createEngine(deps) {
     s.lastRun = now();
     all[p.id] = s;
     await store.update(k.stats(cwd), all);
+    if (job?.cost) {
+      const t = job.cost.tokens[p.id] || (job.cost.tokens[p.id] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 });
+      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) t[key] += result.usage?.[key] || 0;
+      t.turns += result.ok ? 1 : 0;
+    }
     if (result.windows?.length) await setAccount(p.account, {}, streamWindows(p.cli, result.windows, new Date(now()).toISOString()));
+  }
+
+  // ——— cost per task: account-wide window change while the task ran, plus this task's own tokens ———
+  const PLAN_NAME = { claude: 'Claude', codex: 'Codex' };
+  function costStart() {
+    const cost = { start: {}, resets: {}, tokens: {}, ms: 0 };
+    const snaps = accounts();
+    for (const p of config().profiles) {
+      if (!p.enabled || p.account in cost.start || !snaps[p.account]) continue;
+      const ws = liveWindows(snaps[p.account], now()).filter(w => Number.isFinite(w.usedPercent) && !w.expired);
+      if (!ws.length) continue;
+      cost.start[p.account] = Object.fromEntries(ws.map(w => [w.id, w.usedPercent]));
+      cost.resets[p.account] = Object.fromEntries(ws.map(w => [w.id, w.resetsAt || null]));
+    }
+    return cost;
+  }
+  // Bounded: a slow usage probe must not hold the end of a task.
+  async function costEnd(runState, refresh) {
+    const { job } = runState;
+    if (!job.cost) return null;
+    if (refresh) {
+      let t;
+      await Promise.race([refreshUsage(true).catch(() => {}), new Promise(r => { t = setTimer(r, 8000); })]);
+      clearTimer(t);
+    }
+    const snaps = accounts(), out = [];
+    for (const p of config().profiles) {
+      const start = job.cost.start[p.account];
+      if (!p.enabled || !start || out.some(a => a.id === p.account)) continue;
+      const deltas = [];
+      for (const w of snaps[p.account]?.windows || []) {
+        if (!(w.id in start) || !Number.isFinite(w.usedPercent)) continue;
+        const was = job.cost.resets[p.account]?.[w.id];
+        if (was && w.resetsAt && Math.abs(Date.parse(w.resetsAt) - Date.parse(was)) > 60000) { deltas.push({ label: w.label, delta: 0, reset: true }); continue; }
+        const delta = Math.round(w.usedPercent - start[w.id]);
+        if (delta > 0) deltas.push({ label: w.label, delta, reset: false });
+      }
+      if (deltas.length) out.push({ id: p.account, account: PLAN_NAME[p.cli] || p.label, label: p.label, deltas });
+    }
+    const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
+    for (const v of Object.values(job.cost.tokens)) for (const key of Object.keys(t)) t[key] += v[key] || 0;
+    job.cost.ms = (job.cost.ms || 0) + now() - (runState.began || now());
+    runState.began = now();
+    const tokens = t.input + t.cacheRead + t.output ? { read: t.input + t.cacheRead + t.cacheWrite, cached: t.cacheRead, written: t.output, turns: t.turns } : null;
+    return { accounts: out.map(({ id, ...a }) => a), tokens, durationMs: job.cost.ms };
+  }
+
+  // ——— task history (newest first, one record per task even across resumes) ———
+  const HISTORY_LIMIT = 50;
+  async function remember(cwd, job, outcome, extra = {}) {
+    const list = store.get(k.history(cwd), []);
+    const startedAt = job.startedAt || now(), id = 'h' + startedAt;
+    const i = list.findIndex(h => h.id === id);
+    const prev = i >= 0 ? list.splice(i, 1)[0] : {};
+    const w = job.workflow;
+    list.unshift({ id, goal: job.goal, mode: job.mode, startedAt, endedAt: now(), outcome,
+      result: String(job.result || prev.result || '').slice(0, 4000),
+      firstLook: w ? w.firstLook || '' : prev.firstLook || '', deferred: w ? w.deferred || [] : prev.deferred || [],
+      files: extra.files ?? prev.files ?? [], cost: extra.cost ?? prev.cost ?? null,
+      packages: w ? w.packages.map(p => ({ goal: p.goal, by: p.by || '', status: p.status })) : [] });
+    list.length = Math.min(list.length, HISTORY_LIMIT);
+    await store.update(k.history(cwd), list);
+    emit('history', { cwd });
   }
 
   // ——— checkpoint ———
@@ -192,7 +260,7 @@ function createEngine(deps) {
         const n = (runState.inUse.get(p.account) || 1) - 1;
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
-      await record(home, p, result);
+      await record(home, p, result, job);
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
@@ -335,6 +403,7 @@ function createEngine(deps) {
     const blocked = job.workflow?.phase === 'blocked';
     job.reason = blocked ? 'Blocked · ' + (job.result || '').slice(0, 200) : '';
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
+    const cost = await costEnd(runState, true);
     await save(runState);
     const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
     // DualCode's own progress file is bookkeeping, not the task's work: never list or undo it.
@@ -342,8 +411,10 @@ function createEngine(deps) {
     const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
     const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
-    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined });
-    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files });
+    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined, cost });
+    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files, cost });
+    else if (job.mode === 'direct' && (cost?.accounts.length || cost?.tokens)) log(cwd, { kind: 'cost', cost });
+    await remember(cwd, job, blocked ? 'blocked' : job.mode === 'direct' ? 'answered' : 'done', { files, cost });
     if (files.length) await store.update(k.undo(cwd), record ? { ...record, entryId: id, used: false } : null);
     return blocked ? 'Blocked. The lead\'s report says what is needed.' : job.mode === 'direct' ? '' : 'Done. The final report is above.';
   }
@@ -371,7 +442,8 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null };
+    if (!job.cost) job.cost = costStart();
+    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
@@ -388,8 +460,11 @@ function createEngine(deps) {
       job.reason = String(error.message || error);
       job.next = job.wake ? 'Waiting for capacity; resumes automatically at ' + new Date(job.wake).toISOString() + '.' : 'Resume to continue from the last checkpoint.';
       text = job.reason;
+      const aborted = runState.controller.signal.aborted;
+      const cost = await costEnd(runState, false).catch(() => null);
       try { await save(runState); } catch { text += ' (The checkpoint could not be saved.)'; }
-      log(cwd, { kind: job.wake ? 'wait' : runState.controller.signal.aborted ? 'notice' : 'error', text, wake: job.wake || undefined });
+      log(cwd, { kind: job.wake ? 'wait' : aborted ? 'notice' : 'error', text, wake: job.wake || undefined });
+      if (!job.wake) await remember(cwd, job, aborted ? 'stopped' : 'error', { cost }).catch(() => {});
     } finally {
       for (const wt of [...runState.worktrees]) await isolate.remove(wt);
       runState.worktrees.clear();
@@ -436,6 +511,7 @@ function createEngine(deps) {
     if (active?.cwd === cwd || !job || job.finished) return;
     job.finished = true; job.wake = 0; job.reason = 'Closed'; job.next = '';
     await store.update(k.job(cwd), job);
+    await remember(cwd, job, 'closed');
     clearTimer(timer);
     log(cwd, { kind: 'notice', text: 'Closed the open task. Its handoff stays available to the next one.' });
     emit('state');
@@ -463,6 +539,11 @@ function createEngine(deps) {
     emit('state');
   }
 
+  async function forgetHistory(cwd) {
+    await store.update(k.history(cwd), []);
+    emit('history', { cwd });
+  }
+
   function view(cwd) {
     const cfg = config();
     const job = cwd ? getJob(cwd) : null;
@@ -485,13 +566,15 @@ function createEngine(deps) {
       stats: cwd ? store.get(k.stats(cwd), {}) : {},
       memory: cwd ? { hasHandoff: !!store.get(k.memory(cwd), {}).summary, native: store.get(k.memory(cwd), {}).native || null } : null,
       undo: (() => { const r = cwd ? store.get(k.undo(cwd), null) : null; return { available: !!r && !r.used && !active, entryId: r?.entryId || '', count: r?.files?.length || 0, done: !!r?.used }; })(),
+      historyCount: cwd ? store.get(k.history(cwd), []).length : 0,
       problems: cfg.problems || [],
       now: now()
     };
   }
 
   return {
-    launch, schedule, approve, revise, close, undo, forget, refreshUsage, view,
+    launch, schedule, approve, revise, close, undo, forget, refreshUsage, view, forgetHistory,
+    history: cwd => store.get(k.history(cwd), []),
     log: cwd => store.get(k.log(cwd), []),
     stop: () => active?.controller.abort(),
     isRunning: () => !!active,

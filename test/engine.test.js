@@ -41,13 +41,13 @@ function scripted(overrides = {}) {
   return { run, calls };
 }
 
-function setup({ run, emit, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
+function setup({ run, emit, probe, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
   const store = memoryStore(), global = memoryStore();
   global.m.set('accounts:v2', accounts);
   const timers = [];
   const engine = createEngine({
     store, global, run, now, emit,
-    probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli }),
+    probe: probe || (async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli })),
     git: async () => ['M src/p.js'], snapshot, ...(undoFiles ? { undoFiles } : {}),
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true,
       rolloverTokens: 0, extraRules: '', progressFile: '', idleMs: 0, packetBudget: 9000, handoffBudget: 6000, limitCooldownMs: 15 * 60000,
@@ -153,7 +153,8 @@ test('signed-out and missing CLIs are skipped; invalid JSON is retried once', as
   const s = scripted({
     plan: (n, p) => (p.id === 'opus' ? { ok: false, authError: true, usage: {}, windows: [], answer: '' } : n === 2 ? ok('sorry, no json') : null)
   });
-  const { engine, global } = setup({ run: s.run });
+  const probe = async p => ({ installed: true, connected: p.cli !== 'claude', windows: [], cli: p.cli });
+  const { engine, global } = setup({ run: s.run, probe });
   await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
   assert.equal(global.get('accounts:v2').claude.connected, false);
   assert.ok(s.calls.filter(c => c.phase === 'plan').at(-1).prompt.includes('not valid JSON'));
@@ -281,4 +282,98 @@ test('workflow streams a rolling tail per package, resets it per attempt and exp
   assert.equal(v[0].review, 'Check ran: pass.');
   assert.equal(v[0].phase, 'review');
   assert.ok(v[0].tail.includes('Checking the parser') && !v[0].tail.includes('npm test'));
+});
+
+// ——— cost per task and history ———
+const WIN = (id, label, usedPercent, resetsAt) => ({ id, label, usedPercent, resetsAt, appliesTo: 'all', order: id === 'five_hour' ? 0 : 1, observedAt: '2030-01-01T09:00:00.000Z' });
+const R1 = '2030-01-01T14:00:00.000Z', R2 = '2030-01-08T10:00:00.000Z';
+function costSetup(after, start, extra = {}) {
+  const s = scripted(extra.script);
+  let phase = 'start';
+  const probe = async p => ({ installed: true, connected: true, cli: p.cli, windows: phase === 'end' && after[p.cli] ? after[p.cli] : [] });
+  const accounts = Object.fromEntries(Object.entries(start).map(([id, windows]) => [id, { connected: true, windows }]));
+  const run = async (p, prompt, opts) => { const r = await s.run(p, prompt, opts); if (/Assignment: FINAL|Hello/.test(prompt) || !/Assignment/.test(prompt)) phase = 'end'; return r; };
+  return { ...setup({ run, probe, accounts, ...extra }), s, end: () => { phase = 'end'; } };
+}
+
+test('cost: positive deltas per window, unchanged skipped, reset reported, tokens summed across profiles', async () => {
+  const { engine, end } = costSetup({
+    claude: [WIN('five_hour', 'Current session', 46, R1), WIN('seven_day', 'Weekly · All models', 21, '2030-01-09T10:00:00.000Z')],
+    codex: [WIN('five_hour', 'Current session', 12, R1)]
+  }, {
+    claude: [WIN('five_hour', 'Current session', 40, R1), WIN('seven_day', 'Weekly · All models', 21, R2)],
+    codex: [WIN('five_hour', 'Current session', 12, R1)]
+  });
+  end();
+  await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  const entry = engine.log('/w').find(e => e.kind === 'result');
+  const claude = entry.cost.accounts.find(a => a.account === 'Claude');
+  assert.deepEqual(claude.deltas, [{ label: 'Current session', delta: 6, reset: false }, { label: 'Weekly · All models', delta: 0, reset: true }]);
+  assert.equal(entry.cost.accounts.find(a => a.account === 'Codex'), undefined, 'unchanged window is skipped');
+  assert.ok(entry.cost.tokens.read > 0 && entry.cost.tokens.written > 0);
+  const stats = engine.view('/w').stats;
+  const total = Object.values(stats).reduce((n, s) => n + s.output, 0);
+  assert.equal(entry.cost.tokens.written, total, 'tokens are the sum over every profile that worked');
+  assert.ok(Object.keys(stats).length > 1);
+  assert.equal(typeof entry.cost.durationMs, 'number');
+});
+
+test('cost: unknown windows give no accounts part; chat without files logs one quiet cost entry', async () => {
+  const { engine } = costSetup({}, {});
+  await engine.launch('/w', { type: 'run', prompt: 'Hi', mode: 'direct', preference: 'auto' });
+  const cost = engine.log('/w').find(e => e.kind === 'cost').cost;
+  assert.deepEqual(cost.accounts, []);
+  assert.ok(cost.tokens.read > 0);
+});
+
+test('history: done, answered and blocked each leave one record, newest first', async () => {
+  let tick = 0;
+  const t = setup({ run: scripted().run, now: () => Date.UTC(2030, 0, 1, 10) + tick++ });
+  await t.engine.launch('/w', { type: 'run', prompt: 'Done one', mode: 'workflow', preference: 'auto' });
+  const h = t.engine.history('/w')[0];
+  assert.equal(h.outcome, 'done');
+  assert.equal(h.firstLook, 'The panel.');
+  assert.deepEqual(h.deferred, ['Publish the VSIX']);
+  assert.deepEqual(h.packages.map(p => p.goal), ['Parser', 'Panel']);
+  assert.equal(t.engine.view('/w').historyCount, 1);
+  await t.engine.launch('/w', { type: 'run', prompt: 'Chat', mode: 'direct', preference: 'auto' });
+  assert.deepEqual(t.engine.history('/w').map(x => x.outcome), ['answered', 'done']);
+  const b = setup({ run: scripted({ plan: () => ok({ blocked: 'Needs a token.' }) }).run });
+  await b.engine.launch('/w', { type: 'run', prompt: 'Stuck', mode: 'workflow', preference: 'auto' });
+  assert.equal(b.engine.history('/w')[0].outcome, 'blocked');
+  assert.match(b.engine.history('/w')[0].result, /Needs a token/);
+});
+
+test('history: stopped is recorded and a resume updates the same record, then close updates it again', async () => {
+  let release;
+  const s = scripted({ work: (n, p, opts) => (n === 1 ? new Promise(res => { release = () => res({ ok: false, aborted: true, usage: {}, windows: [] }); opts.signal.addEventListener('abort', () => release()); }) : null) });
+  const { engine } = setup({ run: s.run });
+  const running = engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  while (!s.calls.some(c => c.phase === 'work')) await new Promise(r => setTimeout(r, 5));
+  engine.stop();
+  await running;
+  assert.deepEqual(engine.history('/w').map(h => h.outcome), ['stopped']);
+  const id = engine.history('/w')[0].id;
+  await engine.launch('/w', { type: 'resume' });
+  assert.equal(engine.history('/w').length, 1, 'no second record');
+  assert.equal(engine.history('/w')[0].id, id);
+  assert.equal(engine.history('/w')[0].outcome, 'done');
+  assert.ok(engine.history('/w')[0].cost.tokens.read > 0);
+});
+
+test('history: closing an open task records closed; cap is 50; forgetHistory clears', async () => {
+  const s = scripted({ plan: () => ({ ok: false, error: 'boom', usage: {}, windows: [], answer: '' }) });
+  const { engine } = setup({ run: s.run, cfg: { autoResume: false } });
+  await engine.launch('/w', { type: 'run', prompt: 'Open', mode: 'workflow', preference: 'auto' });
+  await engine.close('/w');
+  assert.equal(engine.history('/w').length, 1);
+  assert.equal(engine.history('/w')[0].outcome, 'closed');
+  const u = setup({ run: scripted().run });
+  await u.store.update('history:v1:/w', Array.from({ length: 60 }, (_, i) => ({ id: 'old' + i, goal: 'g' + i, outcome: 'done' })));
+  await u.engine.launch('/w', { type: 'run', prompt: 'Fresh', mode: 'workflow', preference: 'auto' });
+  assert.equal(u.engine.history('/w').length, 50);
+  assert.equal(u.engine.history('/w')[0].goal, 'Fresh');
+  await u.engine.forgetHistory('/w');
+  assert.deepEqual(u.engine.history('/w'), []);
+  assert.equal(u.engine.view('/w').historyCount, 0);
 });

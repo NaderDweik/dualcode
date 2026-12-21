@@ -474,6 +474,57 @@
   });
   teamEl().addEventListener('dragend', () => { team.drag = null; clearMarks(); teamEl().querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging')); if (state) renderTeam(); });
 
+  // ——— history ———
+  const hist = { items: null, open: '' };
+  const OUTCOME = { done: ['Done', 'ok'], blocked: ['Blocked', 'bad'], stopped: ['Stopped', 'wait'], closed: ['Closed', 'idle'], answered: ['Answered', 'run'], error: ['Stopped by an error', 'bad'] };
+  const PKG_STATUS = { done: 'Done', review: 'In review', work: 'Open', blocked: 'Blocked' };
+  function topCost(c) {
+    let best = null;
+    for (const a of c?.accounts || []) for (const d of a.deltas) if (!d.reset && (!best || d.delta > best.d)) best = { d: d.delta, a: a.account };
+    return best ? '≈ +' + best.d + '% ' + best.a : '';
+  }
+  function histAgo(t) {
+    const m = Math.round((now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago';
+  }
+  function histMeta(h) {
+    const [text, tone] = OUTCOME[h.outcome] || OUTCOME.closed;
+    const parts = ['<span class="od ' + tone + '"></span>' + text, histAgo(h.endedAt)];
+    if (h.endedAt && h.startedAt && h.endedAt - h.startedAt > 0) parts.push(duration(h.cost?.durationMs || h.endedAt - h.startedAt));
+    if (h.files?.length) parts.push(h.files.length + ' file' + (h.files.length === 1 ? '' : 's'));
+    const c = topCost(h.cost);
+    if (c) parts.push(c);
+    return parts.join(' · ');
+  }
+  function histText(h) {
+    return [h.goal, '', h.result || '', h.firstLook ? '\nLook at first: ' + h.firstLook : '', h.deferred?.length ? '\nLeft for you:\n' + h.deferred.map(d => '- ' + d).join('\n') : '',
+      h.files?.length ? '\nChanged files:\n' + h.files.map(f => '- ' + f.path + ' (' + f.status + ')').join('\n') : ''].join('\n').trim();
+  }
+  function renderHistory() {
+    const el = $('history');
+    if (!el) return;
+    const items = hist.items || [];
+    const h = items.find(x => x.id === hist.open);
+    if (!h) {
+      hist.open = '';
+      el.innerHTML = !items.length ? (hist.items || !state?.historyCount ? '<div class="h-empty">No finished tasks in this folder yet.</div>' : '')
+        : '<ul class="hist">' + items.map(x => '<li><button class="h-row" data-hopen="' + esc(x.id) + '"><span class="h-goal">' + esc(x.goal) + '</span><span class="h-meta">' + histMeta(x) + '</span></button></li>').join('') + '</ul>' +
+          '<div class="h-foot"><button class="link" data-act="forgetHistory">Clear history</button></div>';
+      return;
+    }
+    const tone = (OUTCOME[h.outcome] || OUTCOME.closed)[1];
+    el.innerHTML = '<button class="link h-back" data-hback="1">‹ History</button>' +
+      '<div class="h-title">' + esc(h.goal) + '</div><div class="h-meta h-meta-full">' + histMeta(h) + '</div>' +
+      '<div class="report h-report ' + tone + '"><div class="body">' + (h.result ? markdown(h.result) : '<p class="h-none">No report: the task ended before it finished.</p>') + '</div>' +
+      (h.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(h.firstLook) + '</div>' : '') +
+      (h.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + h.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') +
+      (h.packages?.length ? '<div class="h-pk"><strong>Packages</strong>' + h.packages.map(k => '<div class="h-p"><span class="g">' + esc(k.goal) + '</span><span class="by">' + esc([k.by ? label(k.by) : '', PKG_STATUS[k.status] || 'Open'].filter(Boolean).join(' · ')) + '</span></div>').join('') + '</div>' : '') +
+      changesHtml(h.files) + costHtml(h.cost) + '</div>' +
+      '<div class="h-actions"><button class="btn" data-hagain="1">Run again</button><button class="btn" data-hcopy="1">Copy report</button></div>';
+  }
+  function openHistory(id) { hist.open = id; renderHistory(); $('scroll').scrollTop = 0; }
+  function histItem() { return (hist.items || []).find(x => x.id === hist.open); }
+
   // ——— log ———
   function changesHtml(files, e) {
     if (!files?.length) return '';
@@ -482,6 +533,23 @@
     return '<div class="changes"><div class="ch-h">Changed files · ' + files.length + '</div><div class="fls">' + files.map(row).join('') + '</div>' +
       '<div class="ch-f">' + (files.length > 8 ? '<button class="link" data-all="1">Show all ' + files.length + '</button>' : '') + '<button class="link" data-act="openScm">Source Control</button>' +
       (e?.undone ? '<span class="undone">Undone</span>' : e?.id && state?.undo?.available && state.undo.entryId === e.id ? '<button class="link" data-act="undo" title="Restore these files to how they were before the task">Undo task</button>' : '') + '</div></div>';
+  }
+  // "Plan used": account-wide change while the task ran, then this task's own tokens. Empty when nothing is known.
+  const WIN_NAME = l => {
+    l = String(l || '');
+    if (/^Current session/.test(l)) return 'session';
+    const m = /^Weekly(?:\s*·\s*(.+))?$/.exec(l);
+    if (!m) return l.toLowerCase();
+    const x = (m[1] || '').replace(/ only$/, '');
+    return 'weekly' + (x && x !== 'All models' ? ' ' + x : '');
+  };
+  function costHtml(c) {
+    if (!c) return '';
+    const accts = (c.accounts || []).map(a => '<span class="u-a"><b>' + esc(a.account) + '</b> ' + a.deltas.map(d => esc(WIN_NAME(d.label)) + (d.reset ? ' reset during the task' : ' ≈+' + d.delta + '%')).join(' · ') + '</span>').join('');
+    const t = c.tokens;
+    const line2 = t ? [fmt(t.read) + ' read', t.read ? Math.round(t.cached / t.read * 100) + '% cached' : '', fmt(t.written) + ' written', c.durationMs ? duration(c.durationMs) : ''].filter(Boolean).join(' · ') : '';
+    if (!accts && !line2) return '';
+    return '<div class="used">' + (accts ? '<div class="u1" title="Account-wide change while the task ran; other use of the same plan counts too.">' + accts + '</div>' : '') + (line2 ? '<div class="u2">' + line2 + '</div>' : '') + '</div>';
   }
   function entryHtml(e, prev) {
     const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';
@@ -501,8 +569,9 @@
       case 'error': return '<li class="line e-error">' + ICON.x + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
         (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
-        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + '</div></li>';
-      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + '</div></li>';
+        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + costHtml(e.cost) + '</div></li>';
+      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + costHtml(e.cost) + '</div></li>';
+      case 'cost': return costHtml(e.cost) ? '<li class="quiet">' + costHtml(e.cost) + '</li>' : '';
       default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
     }
   }
@@ -550,15 +619,17 @@
     if (q.chat) { ui.mode = 'direct'; persist(); render(); }
     fillTask(text, true);
   }
+  const TABS = ['session', 'usage', 'team', 'history'];
   function selectTab(name) {
     ui.tab = name; persist();
-    for (const t of ['session', 'usage', 'team']) {
+    for (const t of TABS) {
       $('tab-' + t).setAttribute('aria-selected', String(t === name));
       $('tab-' + t).tabIndex = t === name ? 0 : -1;
       $('panel-' + t).hidden = t !== name;
     }
     $('composer').hidden = name !== 'session';
     if (name === 'usage') vscode.postMessage({ type: 'ready-usage' });
+    if (name === 'history') { if (hist.open) hist.open = hist.items?.some(x => x.id === hist.open) ? hist.open : ''; renderHistory(); vscode.postMessage({ type: 'history' }); }
   }
   function toast(text) {
     const el = $('toast');
@@ -578,6 +649,10 @@
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
     if (t.dataset.open) return vscode.postMessage({ type: 'openChange', path: t.dataset.open, status: t.dataset.status });
     if (t.dataset.all) { const box = t.closest('.changes'); const on = box.classList.toggle('all'); t.textContent = on ? 'Show fewer' : 'Show all ' + box.querySelectorAll('.fl').length; return; }
+    if (t.dataset.hopen) return openHistory(t.dataset.hopen);
+    if (t.dataset.hback) { hist.open = ''; renderHistory(); $('scroll').scrollTop = 0; return; }
+    if (t.dataset.hagain) { const h = histItem(); if (!h) return; if (h.mode === 'direct' || h.mode === 'workflow') { ui.mode = h.mode; persist(); render(); } return fillTask(h.goal, true); }
+    if (t.dataset.hcopy) { const h = histItem(); if (!h) return; return navigator.clipboard.writeText(histText(h)).then(() => toast('Copied'), () => toast('Could not copy')); }
     if (t.dataset.quick != null) return runQuick(QUICK[Number(t.dataset.quick)]);
     if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
     if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }
@@ -585,8 +660,7 @@
   });
   document.querySelector('.tabs').addEventListener('keydown', e => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    const order = ['session', 'usage', 'team'];
-    const next = order[(order.indexOf(ui.tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+    const next = TABS[(TABS.indexOf(ui.tab) + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
     selectTab(next); $('tab-' + next).focus();
   });
   $('btn-send').addEventListener('click', send);
@@ -604,7 +678,7 @@
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key === '.') { e.preventDefault(); vscode.postMessage({ type: 'stop' }); }
     if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); selectTab('session'); $('prompt').focus(); }
-    if (e.altKey && ['1', '2', '3'].includes(e.key)) { e.preventDefault(); selectTab(['session', 'usage', 'team'][Number(e.key) - 1]); }
+    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); selectTab(TABS[Number(e.key) - 1]); }
   });
 
   window.addEventListener('message', ({ data: m }) => {
@@ -623,6 +697,7 @@
       }
       case 'stream': streamTail(m); break;
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
+      case 'history': hist.items = m.items || []; renderHistory(); break;
       case 'toast': toast(m.text); break;
       case 'prefill': fillTask(m.text, false); break;
       case 'saved': break;
@@ -630,7 +705,7 @@
   });
 
   // Countdowns and "updated … ago" stay honest without new data.
-  setInterval(() => { if (state) { renderCapacity(); renderUsage(); renderTask(); } }, 30000);
+  setInterval(() => { if (state) { renderCapacity(); renderUsage(); renderTask(); if (ui.tab === 'history') renderHistory(); } }, 30000);
 
   $('prompt').value = ui.draft; grow();
   selectTab(ui.tab);

@@ -22,8 +22,8 @@ Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Eac
 | W1-F | Adapters: Cursor Agent, OpenCode, Copilot CLI, Qwen Code, Aider | Sonnet (research) | fake-stream tests per adapter; flags cited from docs | done |
 | W1-H | Quick actions + Getting Started walkthrough | Haiku → Sonnet check | walkthrough contributes valid; screenshot | done |
 | W2-D/G | Cost per task + task history tab | Sonnet | engine tests; screenshot | done |
-| W3-J | Demo GIF | Haiku + lead | GIF < 3 MB, smooth, readable | todo |
-| W3 | Version 0.6.0, README, CHANGELOG, final pass | Opus | tests, vsce ls, screenshots | todo |
+| W3-J | Demo GIF | Haiku + lead | GIF < 3 MB, smooth, readable | done |
+| W3 | Version 0.6.0, README, CHANGELOG, final pass | Opus | tests, vsce ls, screenshots | done |
 
 ## Wave 1 results
 - Real smoke run (claude haiku + codex, read-only one-liners, then a full orchestrated task in a temp repo: plan → build (Codex) → review → final, 38 s): all OK, resume works, usage probes work.
@@ -34,7 +34,10 @@ Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Eac
 ## Wave 2 results
 - Cost per task + History tab merged (83 tests). Polish merged: ellipsis on collapsed packages, live box top fade, quick actions aligned with Setup (hover bleeds 8px), compact "+" and a chevron between role choices so chains fit on one line.
 - Real run of two parallel packages with worktree isolation (Codex workers, Haiku lead/reviewer): both built in their own worktrees concurrently, merged, verified, no leftovers (39 s).
-- In progress: demo GIF (w-gif), independent review of the whole 0.6 diff.
+- Demo GIF merged: docs/demo.gif, 360x720, 12 fps, 2.2 MB, real panel driven by scripts/demo.js (`npm run demo`).
+- Independent review of the whole 0.6 diff: 10 findings, all fixed with failing-first tests (94 tests). Worst: removing a model on default settings wrote every uninstalled optional CLI into settings.
+- Final real run (Haiku lead/reviewer, Codex worker) found a bug the tests missed: the extension called snapshotTree(cwd, {extra}) but it took positional args, so Changed files and Undo were empty. Fixed (accepts both) and rerun: 2 files listed, history record done, real undo restored README.md with the user's own uncommitted line kept and removed hello.txt.
+- Packaged dualcode-0.6.0.vsix (482 KB, no tests/scripts/docs inside); copy in ~/Downloads.
 
 ## Left for the user
 - Push 0.6.0, publish to Open VSX and the Microsoft marketplace.

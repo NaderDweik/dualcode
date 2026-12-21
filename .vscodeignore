@@ -7,3 +7,4 @@ PROGRESS.md
 .vscode/**
 node_modules/**
 docs/**
+.gitignore

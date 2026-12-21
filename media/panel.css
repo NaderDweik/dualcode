@@ -477,3 +477,17 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 .lock { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 10px; font-style: normal; line-height: 14px; white-space: nowrap; color: var(--muted); vertical-align: 1px; }
 .lock svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .role > .confirm { grid-column: 1 / -1; margin-top: 0; }
+
+/* Composer chips from several features share one quiet row: same height, radius, type and states. */
+#dc-composer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+#dc-composer:empty { display: none; }
+#dc-composer > * { margin: 0; }
+#dc-composer .qc-row { display: contents; }
+#dc-composer .eco { order: 1; } #dc-composer .tm { order: 2; } #dc-composer .tk-wrap { order: 3; } #dc-composer .qc-chip { order: 4; }
+#dc-composer .eco-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#dc-composer .eco-o, #dc-composer .tm-chip, #dc-composer .qc-chip, #dc-composer .tk-chip {
+  height: 22px; padding: 0 8px; font-size: 11px; line-height: 20px; border: 1px solid var(--line); color: var(--muted); background: transparent; }
+#dc-composer .tm-chip, #dc-composer .qc-chip, #dc-composer .tk-chip { border-radius: var(--r-sm, 4px); }
+#dc-composer .qc-chip.on, #dc-composer .tk-chip.on { color: var(--fg); border-color: var(--vscode-focusBorder); background: var(--raise-2); }
+#dc-composer .eco-o[aria-checked="true"] { color: var(--fg); background: var(--raise-2); border-color: var(--vscode-focusBorder); }
+#dc-composer .eco-o:hover, #dc-composer .tm-chip:hover, #dc-composer .qc-chip:hover, #dc-composer .tk-chip:hover { color: var(--fg); background: var(--raise-2); }

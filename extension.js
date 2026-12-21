@@ -12,7 +12,7 @@ const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
 const { changedFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
-let view = null, engine = null, ctx = null, pollTimer = null;
+let view = null, engine = null, ctx = null, pollTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 
@@ -59,6 +59,31 @@ function html(webview) {
     .replaceAll('{{STYLE}}', uri('panel.css')).replaceAll('{{SCRIPT}}', uri('panel.js'));
 }
 
+// Opens the panel and puts text in the task box; kept until the webview is ready if it is not up yet.
+async function prefill(text) {
+  await vscode.commands.executeCommand('workbench.view.extension.dualcode');
+  if (view && viewReady) post('prefill', { text }); else pendingPrefill = text;
+}
+
+function askSelection() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) return;
+  const doc = editor.document, sel = editor.selection;
+  const rel = vscode.workspace.asRelativePath(doc.uri, false);
+  const a = sel.start.line + 1;
+  let b = sel.end.line + 1;
+  if (sel.end.character === 0 && b > a) b -= 1;
+  const raw = doc.getText(sel);
+  const code = raw.slice(0, 8000) + (raw.length > 8000 ? '\n…' : '');
+  return prefill('In `' + rel + (a === b ? ':' + a : ':' + a + '-' + b) + '`:\n\n```' + doc.languageId + '\n' + code + '\n```\n\n');
+}
+
+function addFile(uri) {
+  uri = uri || vscode.window.activeTextEditor?.document.uri;
+  if (!uri) return;
+  return prefill('File `' + vscode.workspace.asRelativePath(uri, false) + '`\n');
+}
+
 function signIn(profileId) {
   const p = settings().profiles.find(x => x.id === profileId);
   if (!p || p.cli === 'stdio' || !vscode.workspace.isTrusted) return;
@@ -74,7 +99,10 @@ function signIn(profileId) {
 async function onMessage(m) {
   const cwd = root();
   switch (m?.type) {
-    case 'ready': post('log', { entries: cwd ? engine.log(cwd) : [] }); pushState(); engine.refreshUsage(false).then(pushState); return;
+    case 'ready': viewReady = true;
+      post('log', { entries: cwd ? engine.log(cwd) : [] }); pushState(); engine.refreshUsage(false).then(pushState);
+      if (pendingPrefill) { post('prefill', { text: pendingPrefill }); pendingPrefill = ''; }
+      return;
     case 'refresh': await engine.refreshUsage(true); pushState(); return;
     case 'ready-usage': engine.refreshUsage(false).then(pushState); return;
     case 'run':
@@ -127,12 +155,12 @@ function activate(context) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('dualcode.panel', {
       resolveWebviewView(panel) {
-        view = panel;
+        view = panel; viewReady = false;
         panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, 'media'))] };
         panel.webview.html = html(panel.webview);
         panel.webview.onDidReceiveMessage(m => onMessage(m).catch(err => post('toast', { text: String(err.message || err) })));
         panel.onDidChangeVisibility(() => { if (panel.visible) { pushState(); engine.refreshUsage(false).then(pushState); } });
-        panel.onDidDispose(() => { if (view === panel) view = null; });
+        panel.onDidDispose(() => { if (view === panel) { view = null; viewReady = false; } });
         clearInterval(pollTimer);
         // Keep reset countdowns and account numbers current while the panel is open.
         pollTimer = setInterval(() => { if (view?.visible) engine.refreshUsage(false).then(pushState); }, 60000);
@@ -147,6 +175,8 @@ function activate(context) {
     vscode.commands.registerCommand('dualcode.refreshUsage', () => engine.refreshUsage(true).then(pushState)),
     vscode.commands.registerCommand('dualcode.openProgress', () => onMessage({ type: 'openProgress' })),
     vscode.commands.registerCommand('dualcode.editRules', () => onMessage({ type: 'openRules' })),
+    vscode.commands.registerCommand('dualcode.askSelection', askSelection),
+    vscode.commands.registerCommand('dualcode.addFile', addFile),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('dualcode')) { pushState(); engine.refreshUsage(false).then(pushState); } }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => { post('log', { entries: root() ? engine.log(root()) : [] }); pushState(); }),
     vscode.workspace.onDidGrantWorkspaceTrust(pushState),

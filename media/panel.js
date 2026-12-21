@@ -384,6 +384,12 @@
       }
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'toast': toast(m.text); break;
+      case 'prefill': {
+        const t = $('prompt');
+        t.value += (t.value && !t.value.endsWith('\n') ? '\n' : '') + m.text;
+        selectTab('session'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+        grow(); updateSend(); persist(); break;
+      }
     }
   });
 

@@ -31,6 +31,7 @@ function settings() {
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
     strictRoles: !!c.get('strictRoles'),
     maxParallel: Math.max(1, Math.min(4, c.get('maxParallel') ?? 3)),
+    isolateParallel: c.get('isolateParallel') !== false,
     approvePlan: !!c.get('approvePlan'),
     autoResume: c.get('autoResume') !== false,
     rolloverTokens: c.get('rolloverTokens') || 0,

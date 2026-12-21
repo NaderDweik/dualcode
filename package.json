@@ -288,6 +288,11 @@
           "maximum": 4,
           "description": "Packages that may run at the same time when their files do not overlap."
         },
+        "dualcode.isolateParallel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run parallel packages in separate git worktrees and merge each result back, so workers never edit the same working tree at once."
+        },
         "dualcode.approvePlan": {
           "type": "boolean",
           "default": false,

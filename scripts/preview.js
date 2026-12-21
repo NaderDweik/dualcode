@@ -16,6 +16,10 @@ const { THEMES, harness } = require('./panel-harness');
 const H = 36e5, now = Date.now();
 const at = ms => new Date(now + ms).toISOString();
 const state = {
+  ext: { overhead: { files: [
+    { name: 'CLAUDE.md', tokens: 2480 }, { name: 'AGENTS.md', tokens: 920 },
+    { name: 'GEMINI.md', tokens: 380 }, { name: '~/.claude/CLAUDE.md', tokens: 184 }, { name: '~/.codex/AGENTS.md', tokens: 240 }
+  ], project: 2, codex: 3 } },
   cwd: '/Users/you/projects/dualcode', folder: 'dualcode', trusted: true, activeFile: 'src/usage.js', running: true, busyElsewhere: false, now,
   profiles: [
     { id: 'opus', label: 'Claude Opus', cli: 'claude', model: 'opus', account: 'claude', enabled: true },
@@ -123,6 +127,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
     for (const [name, setup] of Object.entries({
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
+      overhead: { tab: 'usage', state, entries, width: 300, after: () => { document.querySelector('.overhead').scrollIntoView({ behavior: 'instant', block: 'end' }); } },
       team: { tab: 'team', state, entries },
       'team-form': { tab: 'team', state, entries, after: () => { document.querySelector('[data-addmodel]').click(); } },
       'team-picker': { tab: 'team', state, entries, scroll: '#mform', after: pickForm('codex', 'gpt-6.3-astra', 'xhigh') },
@@ -162,7 +167,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

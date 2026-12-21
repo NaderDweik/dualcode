@@ -1,0 +1,9 @@
+.section-head.oh-title { margin-top: var(--s5); }
+.overhead { border: 1px solid var(--line); border-radius: var(--r); background: var(--raise); font-size: 12px; }
+.oh-file { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s1) var(--s2); align-items: center; padding: var(--s2) var(--s3); }
+.overhead > * + * { border-top: 1px solid var(--line); }
+.oh-name { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+.oh-file .num { white-space: nowrap; }
+.oh-tip, .oh-mcp { color: var(--muted); font-size: 11px; }
+.oh-tip { grid-column: 1 / -1; }
+.oh-mcp { padding: var(--s2) var(--s3); }

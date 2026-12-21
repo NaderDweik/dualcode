@@ -36,6 +36,7 @@ const claude = {
     return ['-p', '--output-format', 'stream-json', '--verbose',
       '--permission-mode', readOnly ? 'plan' : 'acceptEdits', '--permission-prompts', 'none',
       ...(p.model ? ['--model', p.model] : []), ...(p.effort ? ['--effort', p.effort] : []),
+      ...(p.disableMcp ? ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'] : []),
       // Commands Claude may run without a prompt during build steps (for example "Bash(npm test:*)").
       ...(!readOnly && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
       ...(session ? ['--resume', session] : [])];
@@ -90,7 +91,9 @@ const codex = {
     // --sandbox belongs to `exec`; `exec resume` has no flag of its own, so it goes before the subcommand.
     // Headless runs have no one to approve an escalation; "never" keeps every command inside the sandbox
     // instead of Codex rejecting approval requests mid-turn (verified with codex-cli 0.179).
-    return ['exec', '--sandbox', readOnly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"', ...effort, ...(session ? ['resume'] : []),
+    return ['exec', '--sandbox', readOnly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"', ...effort,
+      ...(p.toolOutputLimit ? ['-c', 'tool_output_token_limit=' + p.toolOutputLimit] : []),
+      ...(p.disableMcp ? ['-c', 'mcp_servers={}'] : []), ...(session ? ['resume'] : []),
       '--skip-git-repo-check', '--json', ...model, ...(session ? [session] : []), '-'];
   },
   stdinPrompt: true,

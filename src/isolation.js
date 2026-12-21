@@ -37,9 +37,9 @@ async function withIndex(gitdir, cwd, from, fn) {
   } finally { try { fs.rmSync(file, { force: true }); } catch {} }
 }
 
-async function snapshot(root, gitdir, from) {
+async function snapshot(root, gitdir, from, prefix) {
   return withIndex(gitdir, root, from, async env => {
-    const add = await git(['add', '-A'], { cwd: root, env });
+    const add = await git(['add', '-A', '--', '.', ':(exclude,literal)' + prefix + '.dualcode/logs', ':(exclude,literal)' + prefix + '.dualcode/out'], { cwd: root, env });
     if (!add.ok) return fail(add.err);
     const wt = await git(['write-tree'], { cwd: root, env });
     return wt.ok ? { ok: true, tree: wt.out.trim() } : fail(wt.err);
@@ -54,7 +54,7 @@ async function baseCommit(cwd) {
     if (!root || !gitdir) return fail('not a git folder');
     const head = await git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root });
     const parent = head.ok ? head.out.trim() : '';
-    const snap = await snapshot(root, gitdir, parent ? 'HEAD' : '');
+    const snap = await snapshot(root, gitdir, parent ? 'HEAD' : '', prefix);
     if (!snap.ok) return snap;
     const c = await git(['commit-tree', snap.tree, ...(parent ? ['-p', parent] : []), '-m', 'dualcode base'], { cwd: root, env: IDENT });
     if (!c.ok) return fail(c.err);
@@ -104,7 +104,7 @@ async function create(info, label = 'pkg') {
 async function collect(wt) {
   try {
     const snap = await withIndex(wt.gitdir, wt.dir, wt.base, async env => {
-      const add = await git(['add', '-A'], { cwd: wt.dir, env });
+      const add = await git(['add', '-A', '--', '.', ':(exclude,literal)' + wt.prefix + '.dualcode'], { cwd: wt.dir, env });
       if (!add.ok) return fail(add.err);
       // A symlinked folder is not matched by a `node_modules/` ignore rule, so drop the links from the snapshot explicitly.
       if (wt.links.length) await git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...wt.links.map(l => ':(literal)' + l)], { cwd: wt.dir, env });

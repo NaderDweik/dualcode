@@ -273,7 +273,7 @@ function createEngine(deps) {
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
       await record(home, p, result, job);
-      await hooks.run('result', { step, profile: p, job, result, cwd: home });
+      await hooks.run('result', { step, profile: p, job, result, cfg, cwd: home, stepCwd: cwd, signal: controller.signal });
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
@@ -307,7 +307,7 @@ function createEngine(deps) {
     if (job.mode === 'direct') {
       let session, rolled = false;
       if (job.native?.profile === p.id && job.native.id && !recovery) {
-        if (shouldRollover(job.native, p, cfg.rolloverTokens)) rolled = true;
+        if (shouldRollover(job.native, p, cfg.rolloverTokens, cfg.eco)) rolled = true;
         else session = job.native.id;
       }
       const handoff = session ? '' : job.context;
@@ -360,7 +360,7 @@ function createEngine(deps) {
           job.finished = true;
         } else {
           try {
-            job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id });
+            job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id, checkResult: result.checkResult });
           } catch (err) {
             if (/Stale/.test(err.message)) throw err;
             job.strict = { ...job.strict, [step.id]: (job.strict?.[step.id] || 0) + 1 };
@@ -377,8 +377,8 @@ function createEngine(deps) {
             : step.phase === 'final' ? (w.phase === 'done' ? 'Final pass verified the result.' : w.phase === 'work' ? 'Final pass sent one package back for repair.' : 'Final pass found open items.')
             : step.phase === 'review' && step.check ? customRole(job, step).name + ' · ' + (pkg.verified ? 'Verified: ' + pkg.notes.at(-1)?.evidence : 'Review found problems: ' + pkg.review.replace(/^[^:]*: /, ''))
             : step.phase === 'review' ? (pkg.verified ? 'Verified: ' : 'Review found problems: ') + pkg.review
-            : 'Built: ' + pkg.report;
-          log(cwd, { kind: step.phase === 'review' && !pkg?.verified && pkg?.status !== 'done' ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
+            : result.checkResult?.exit ? pkg.review : 'Built: ' + pkg.report;
+          log(cwd, { kind: result.checkResult?.exit || (step.phase === 'review' && !pkg?.verified && pkg?.status !== 'done') ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
         }
         delete job.pending[step.id];
         if (job.strict) delete job.strict[step.id];
@@ -421,7 +421,7 @@ function createEngine(deps) {
     const cost = await costEnd(runState, job.mode !== 'direct'); // chat shows tokens only: no probe to wait for
     await save(runState);
     const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
-    // DualCode's own progress file is bookkeeping, not the task's work: never list or undo it.
+    // Also exclude progress files configured outside .dualcode/.
     const own = String(config().progressFile || '').replace(/^\.\//, '');
     const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;

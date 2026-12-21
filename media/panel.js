@@ -29,7 +29,7 @@
     { name: 'Review my uncommitted changes', note: 'Read-only review, ranked by severity',
       prompt: () => 'Review my uncommitted changes (git diff and new files). Report bugs, risky edits and missing tests, ranked by severity, with file:line. Do not change any files.' },
     { name: 'Write tests for the current file', note: 'Uses your current test setup', off: 'Open a file first',
-      prompt: file => file ? 'Write thorough tests for `' + file + '` using the project\'s existing test setup. Cover normal cases, edge cases and errors, and run them until they pass.' : '' },
+      prompt: file => { const f = file.replace(/`/g, ''); return f ? 'Write thorough tests for `' + f + '` using the project\'s existing test setup. Cover normal cases, edge cases and errors, and run them until they pass.' : ''; } },
     { name: 'Explain this project', note: 'Answers in chat, changes nothing', chat: true,
       prompt: () => 'Explain this project to a new developer: what it does, how it is structured, how to run and test it, and the three files to read first. Do not change any files.' }
   ];
@@ -239,8 +239,11 @@
       (pkgs ? '<ol class="pkgs">' + pkgs + '</ol>' : '') +
       (job.next && !state.running ? '<div class="task-next">' + esc(job.wake ? 'Resumes on its own ' + clock(job.wake) + ' when capacity returns.' : job.next) + '</div>' : '') +
       '<div class="task-actions">' + actions.join('') + '</div>';
-    el.querySelectorAll('.pk-tail').forEach(b => { const v = keep[b.dataset.i]; b.scrollTop = v == null || v < 0 ? b.scrollHeight : v; });
+    el.querySelectorAll('.pk-tail').forEach(b => { const v = keep[b.dataset.i]; b.scrollTop = v == null || v < 0 ? b.scrollHeight : v; fadeTail(b); });
+    if (!el.dataset.fadeBound) { el.dataset.fadeBound = '1'; el.addEventListener('scroll', e => { if (e.target.classList?.contains('pk-tail')) fadeTail(e.target); }, true); }
   }
+  // Soft top fade only when the live box is scrolled, so the clipped top line dissolves instead of looking cut in half.
+  function fadeTail(b) { b.classList.toggle('faded', b.scrollTop > 0); }
   const pkOpen = new Set(), pkSeen = new Set(), liveTail = {};
   function togglePkg(head) {
     const li = head.closest('.pk'), i = Number(li.dataset.i);
@@ -248,7 +251,7 @@
     if (on) pkOpen.add(i); else pkOpen.delete(i);
     li.classList.toggle('open', on); head.setAttribute('aria-expanded', on);
     const b = li.querySelector('.pk-tail');
-    if (on && b) b.scrollTop = b.scrollHeight;
+    if (on && b) { b.scrollTop = b.scrollHeight; fadeTail(b); }
   }
   function streamTail(m) {
     liveTail[m.index] = m.text;
@@ -257,6 +260,7 @@
     const stick = b.scrollHeight - b.scrollTop - b.clientHeight < 8;
     b.firstChild.textContent = m.text;
     if (stick) b.scrollTop = b.scrollHeight;
+    fadeTail(b);
   }
 
   function renderEmpty() {
@@ -342,7 +346,7 @@
         (chain.length > 1 ? '<button class="x" tabindex="-1" data-rm="' + r + '" data-id="' + esc(id) + '" aria-label="Remove ' + esc(label(id)) + ' from ' + ROLE_TEXT[r][0] + '">×</button>' : '') + '</span>').join('');
       const menu = team.menu === r ? '<div class="menu" role="menu">' + (free.length ? free.map(p => '<button role="menuitem" data-addto="' + r + '" data-id="' + esc(p.id) + '">' + dot(p.id) + esc(p.label) + '</button>').join('') : '<span class="none">Every model is already here</span>') + '</div>' : '';
       return '<div class="role"><div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div><div class="chain" data-role="' + r + '">' + chips +
-        '<span class="addwrap"><button class="chip add" data-menu="' + r + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '">+ Add</button>' + menu + '</span></div></div>';
+        '<span class="addwrap"><button class="chip add" data-menu="' + r + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '" aria-label="Add a model to ' + esc(ROLE_TEXT[r][0]) + '" title="Add a model"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' + menu + '</span></div></div>';
     }).join('');
     const rows = state.profiles.map(p => {
       const st = accountStatus(state.accounts[p.account]);

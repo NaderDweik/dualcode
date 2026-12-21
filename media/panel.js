@@ -902,15 +902,16 @@
 
   // ——— input ———
   function updateSend() {
-    const v = $('prompt').value.trim();
+    const v = $('prompt').value.trim() || DC.html('attachments', state).trim();
     $('btn-send').disabled = !v || !state?.cwd || !state?.trusted || state?.running || state?.busyElsewhere;
   }
   function grow() { const t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
   function send() {
-    const text = $('prompt').value.trim();
+    // Features may attach context (dropped files) that is sent after the typed text.
+    const text = [$('prompt').value.trim(), DC.html('attachments', state).trim()].filter(Boolean).join('\n\n');
     if (!text || $('btn-send').disabled) return;
     vscode.postMessage(state.job?.awaitingApproval ? { type: 'revise', text } : { type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
-    $('prompt').value = ''; grow(); persist(); updateSend();
+    $('prompt').value = ''; DC.emit('sent'); grow(); persist(); updateSend();
   }
   // Puts text in the task box and focuses it with the caret at the end. Never sends.
   function fillTask(text, replace) {
@@ -990,7 +991,7 @@
     if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); selectTab(TABS[Number(e.key) - 1]); }
   });
 
-  DC.api = { post: m => vscode.postMessage(m), esc, markdown, duration, ago, clock, toast, render, fillTask, selectTab, ui, persist, label,
+  DC.api = { post: m => vscode.postMessage(m), updateSend: () => updateSend(), esc, markdown, duration, ago, clock, toast, render, fillTask, selectTab, ui, persist, label,
     get state() { return state; }, get entries() { return entries; } };
   window.addEventListener('message', ({ data: m }) => {
     if (DC.emit('message', m)) return;

@@ -36,32 +36,35 @@ async function describe(vscode, s) {
   return { rel, abs: uri.scheme === 'file' ? uri.fsPath : uri.toString(), inside: !!folder && !!rel && rel !== uri.fsPath, dir };
 }
 
-async function insertText(vscode, m, root) {
+const base = p => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+
+// Dropped items as chips: { token, label, title }. The token is what the task text gets on send.
+async function attach(vscode, m, root) {
   const parts = [];
-  for (const s of uris(m.uris)) { try { const d = await describe(vscode, s); const t = d && token(d); if (t) parts.push(t); } catch {} }
+  for (const s of uris(m.uris)) { try { const d = await describe(vscode, s); const t = d && token(d); if (t) parts.push({ token: t, label: base(d.inside ? d.rel : d.abs) + (d.dir ? '/' : ''), title: d.inside ? d.rel : d.abs }); } catch {} }
   const fs = require('node:fs/promises'), path = require('node:path');
   for (const f of [].concat(m.files || []).slice(0, 5)) {
     if (f.tooBig || typeof f.text !== 'string' || !root) continue;
     const rel = '.dualcode/drops/' + safeName(f.name);
     await fs.mkdir(path.join(root, '.dualcode/drops'), { recursive: true });
     await fs.writeFile(path.join(root, rel), f.text);
-    parts.push('@' + rel);
+    parts.push({ token: '@' + rel, label: f.name, title: 'Dropped file, saved as ' + rel });
   }
-  return parts.join(' ');
+  return parts;
 }
 
 const messages = {
   'drop:files': async (m, ctx) => {
-    const text = await insertText(ctx.vscode, m, ctx.root());
+    const items = await attach(ctx.vscode, m, ctx.root());
     const kinds = [].concat(m.types || []).join(', ') || 'none';
-    ctx.post('drop:insert', { text, note: text ? '' : 'Nothing to attach came through (drag data: ' + kinds + '). Right-click the file in the Explorer and pick Add to DualCode Task.' });
+    ctx.post('drop:insert', { items, note: items.length ? '' : 'Nothing to attach came through (drag data: ' + kinds + '). Right-click the file in the Explorer and pick Add to DualCode Task.' });
   }
 };
 
 // Explorer → right-click → Add to DualCode Task, with multi-select.
 async function addFiles(vscode, uri, all) {
   const list = (all?.length ? all : [uri || vscode.window.activeTextEditor?.document.uri]).filter(Boolean).map(u => u.toString());
-  return insertText(vscode, { uris: list });
+  return attach(vscode, { uris: list });
 }
 
 module.exports = { token, uris, messages, addFiles, safeName, MAX };

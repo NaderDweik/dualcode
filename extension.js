@@ -198,10 +198,10 @@ function askSelection() {
 }
 
 async function addFile(uri, all) {
-  const text = await require('./src/features/dropfiles').addFiles(vscode, uri, all);
-  if (!text) return;
+  const items = await require('./src/features/dropfiles').addFiles(vscode, uri, all);
+  if (!items.length) return;
   await vscode.commands.executeCommand('workbench.view.extension.dualcode');
-  if (view && viewReady) post('drop:insert', { text }); else pendingPrefill = text + ' ';
+  if (view && viewReady) post('drop:insert', { items }); else pendingPrefill = items.map(i => i.token).join(' ') + ' ';
 }
 
 function signIn(profileId) {

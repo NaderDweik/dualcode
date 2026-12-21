@@ -26,7 +26,7 @@ test('dropped content without a path is saved under .dualcode/drops and attached
   const sent = [];
   await messages['drop:files']({ uris: [], files: [{ name: '../evil name.txt', text: 'hi' }, { name: 'big.bin', tooBig: true }], types: ['Files'] }, { vscode: {}, root: () => root, post: (t, d) => sent.push(d) });
   assert.strictEqual(safeName('../evil name.txt'), '_evil_name.txt');
-  assert.strictEqual(sent[0].text, '@.dualcode/drops/_evil_name.txt');
+  assert.strictEqual(sent[0].items[0].token, '@.dualcode/drops/_evil_name.txt');
   assert.strictEqual(fs.readFileSync(path.join(root, '.dualcode/drops/_evil_name.txt'), 'utf8'), 'hi');
   await messages['drop:files']({ uris: [], files: [], types: [] }, { vscode: {}, root: () => root, post: (t, d) => sent.push(d) });
   assert.match(sent[1].note, /drag data: none/);

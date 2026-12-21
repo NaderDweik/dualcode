@@ -91,8 +91,34 @@
         "command": "dualcode.editRules",
         "title": "Edit Project Rules",
         "category": "DualCode"
+      },
+      {
+        "command": "dualcode.askSelection",
+        "title": "Ask DualCode About Selection",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.addFile",
+        "title": "Add File to DualCode Task",
+        "category": "DualCode"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "dualcode.askSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@90"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "dualcode.addFile",
+          "when": "!explorerResourceIsFolder",
+          "group": "navigation@90"
+        }
+      ]
+    },
     "configuration": {
       "title": "DualCode",
       "properties": {

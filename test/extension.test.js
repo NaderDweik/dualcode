@@ -16,13 +16,14 @@ const fake = {
   Uri: { file: p => ({ fsPath: p, toString: () => 'file://' + p }) },
   workspace: {
     workspaceFolders: [{ uri: { fsPath: folder } }], isTrusted: true,
+    asRelativePath: (u, inc) => path.relative(folder, u.fsPath || u),
     getConfiguration: () => ({ get: k => settings[k] }),
     onDidChangeConfiguration: event(), onDidChangeWorkspaceFolders: event(), onDidGrantWorkspaceTrust: event(),
     fs: { stat: async () => { throw new Error('missing'); }, writeFile: async () => {} }
   },
   window: {
     registerWebviewViewProvider: (id, p) => { provider = p; return { dispose() {} }; },
-    createTerminal: () => ({ show() {} }), showWarningMessage() {}, showTextDocument: async () => {}
+    createTerminal: () => ({ show() {} }), showWarningMessage() {}, showTextDocument: async () => {}, activeTextEditor: undefined
   },
   commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, executeCommand: async () => {} }
 };
@@ -56,4 +57,12 @@ test('activates, renders the webview and runs a task end to end', async () => {
   const after = posted.filter(m => m.type === 'state').at(-1).state;
   assert.equal(after.stats.fake.turns, 1, 'workspace stats recorded');
   ext.deactivate();
+});
+
+test('registers the editor and explorer "ask DualCode" commands', () => {
+  const ext = require('../extension.js');
+  test.after(() => ext.deactivate());
+  ext.activate({ extensionPath: path.join(__dirname, '..'), workspaceState: memento(), globalState: memento(), subscriptions: [] });
+  assert.equal(typeof commands['dualcode.askSelection'], 'function');
+  assert.equal(typeof commands['dualcode.addFile'], 'function');
 });

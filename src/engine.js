@@ -71,6 +71,7 @@ function createEngine(deps) {
     const all = accounts();
     all[id] = merge(all[id], windows, patch);
     await global.update('accounts:v2', all);
+    await hooks.run('usage', { account: id, windows: all[id].windows || [], now: now() });
   }
   async function refreshUsage(force = false, only = null) {
     // A forced refresh waits for a probe already in flight, then starts a fresh one: its numbers must not predate the call.
@@ -238,7 +239,7 @@ function createEngine(deps) {
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
       // pool: every profile that could take this step right now, in any role (a feature may pin one of them).
       const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude), strictRoles: false }).ranked.map(r => r.profile);
-      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool });
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool, cwd: home });
       const p = route.profile;
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });

@@ -825,7 +825,7 @@
       (h.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(h.firstLook) + '</div>' : '') +
       (h.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + h.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') +
       (h.packages?.length ? '<div class="h-pk"><strong>Packages</strong>' + h.packages.map(k => '<div class="h-p"><span class="g">' + esc(k.goal) + '</span><span class="by">' + esc([k.by ? label(k.by) : '', PKG_STATUS[k.status] || 'Open'].filter(Boolean).join(' · ')) + '</span></div>').join('') + '</div>' : '') +
-      changesHtml(h.files) + costHtml(h.cost) + '</div>' +
+      changesHtml(h.files) + costHtml(h.cost) + DC.html('history', h, state) + '</div>' +
       '<div class="h-actions"><button class="btn" data-hagain="1">Run again</button><button class="btn" data-hcopy="1">Copy report</button></div>';
   }
   function openHistory(id) { hist.open = id; renderHistory(); $('scroll').scrollTop = 0; }

@@ -90,7 +90,7 @@ Reload the window and click the DualCode icon in the Activity Bar.
 | Qwen Code (`qwen`) | `npm install -g @qwen-code/qwen-code@latest` | From docs |
 | Aider (`aider`) | `python -m pip install aider-install && aider-install` | From docs |
 | Ollama (`ollama`) | [ollama.com](https://ollama.com) | From docs, never builds |
-| LM Studio (`lms`) | [lmstudio.ai](https://lmstudio.ai) | From docs, never builds |
+| LM Studio (local server) | [lmstudio.ai](https://lmstudio.ai), start its server; add a profile with `"cli": "lmstudio"` | From docs, never builds |
 
 "From docs" means the adapter follows the CLI's documented headless mode but has not been run against a live install. Cursor, OpenCode, Copilot, Qwen and Aider appear as profiles only when their binary is found. Aider has no read-only mode, so it never takes plan or review steps.
 

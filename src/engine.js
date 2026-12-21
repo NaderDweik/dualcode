@@ -7,16 +7,16 @@ const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
-const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots } = require('./continuity');
+const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {
-  const { store, global, run, probe, git = async () => [], snapshot = async () => null, progress = async () => {}, rules = async () => '',
+  const { store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '',
     config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   let active = null, timer = null, probing = null;
-  const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd };
+  const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd, undo: cwd => 'undo:v1:' + cwd };
 
   const accounts = () => global.get('accounts:v2', {});
   const cooldowns = () => global.get('cooldowns:v2', {});
@@ -267,9 +267,13 @@ function createEngine(deps) {
     job.reason = blocked ? 'Blocked · ' + (job.result || '').slice(0, 200) : '';
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
     await save(runState);
-    const files = diffSnapshots(job.baseline, await snapshot(cwd));
-    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined });
-    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', files });
+    const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
+    const files = diffSnapshots(job.baseline, after);
+    const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
+    const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
+    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined });
+    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files });
+    if (files.length) await store.update(k.undo(cwd), record ? { ...record, entryId: id, used: false } : null);
     return blocked ? 'Blocked. The lead\'s report says what is needed.' : job.mode === 'direct' ? '' : 'Done. The final report is above.';
   }
 
@@ -370,6 +374,20 @@ function createEngine(deps) {
     emit('state');
   }
 
+  // Restore every file the last task changed, unless it was edited since. Refuses while a task runs.
+  async function undo(cwd) {
+    const rec = store.get(k.undo(cwd), null);
+    if (active) { log(cwd, { kind: 'notice', text: 'A task is running. Stop it before undoing.' }); return; }
+    if (!rec || rec.used) { log(cwd, { kind: 'notice', text: 'Nothing to undo.' }); return; }
+    const res = await undoFiles(cwd, rec);
+    const done = res.filter(r => r.outcome === 'restored'), skipped = res.filter(r => r.outcome !== 'restored');
+    await store.update(k.undo(cwd), { ...rec, used: true });
+    log(cwd, { kind: 'notice', text: 'Undid the last task: restored ' + done.length + ' file' + (done.length === 1 ? '' : 's') + '.' +
+      (skipped.length ? ' Left ' + skipped.length + ' alone because they changed after the task: ' + skipped.map(r => r.path).join(', ') + '.' : '') });
+    updateEntry(cwd, rec.entryId, { undone: true });
+    emit('state');
+  }
+
   function view(cwd) {
     const cfg = config();
     const job = cwd ? getJob(cwd) : null;
@@ -390,13 +408,14 @@ function createEngine(deps) {
       accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
       stats: cwd ? store.get(k.stats(cwd), {}) : {},
       memory: cwd ? { hasHandoff: !!store.get(k.memory(cwd), {}).summary, native: store.get(k.memory(cwd), {}).native || null } : null,
+      undo: (() => { const r = cwd ? store.get(k.undo(cwd), null) : null; return { available: !!r && !r.used && !active, entryId: r?.entryId || '', count: r?.files?.length || 0, done: !!r?.used }; })(),
       problems: cfg.problems || [],
       now: now()
     };
   }
 
   return {
-    launch, schedule, approve, revise, close, forget, refreshUsage, view,
+    launch, schedule, approve, revise, close, undo, forget, refreshUsage, view,
     log: cwd => store.get(k.log(cwd), []),
     stop: () => active?.controller.abort(),
     isRunning: () => !!active,

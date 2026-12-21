@@ -70,7 +70,7 @@ const entries = [
   { kind: 'route', profile: 'codex', phase: 'work', index: 2, text: '#2 for worker · 61% of Current session' },
   { kind: 'command', id: 'b', profile: 'codex', text: 'npm test -- --grep router', status: 'running' },
   { kind: 'notice', profile: 'opus', text: 'Claude Opus hit its plan limit until 14:05. Handing the step to the next account.' },
-  { kind: 'result', text: 'All four packages verified.', firstLook: 'The usage tab.', deferred: ['Publish the VSIX'], files: [
+  { kind: 'result', id: 'r1', text: 'All four packages verified.', firstLook: 'The usage tab.', deferred: ['Publish the VSIX'], files: [
     { path: 'src/usage.js', status: 'modified' }, { path: 'src/router.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' },
     { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'src/very/deeply/nested/folder/structure/accountCardsWithResetCountdowns.js', status: 'added' },
     { path: 'README.md', status: 'modified' }, { path: 'docs/old-notes.md', status: 'deleted' }, { path: 'scripts/legacy-usage-probe.js', status: 'deleted' }, { path: 'package.json', status: 'modified' }] }
@@ -94,7 +94,7 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       session: { tab: 'session', state, entries },
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
-      report: { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', files: report.files.slice(0, 3) }] },
+      report: { tab: 'session', state: { ...state, running: false, undo: { available: true, entryId: 'r1', count: 10 }, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', id: 'c1', undone: true, files: report.files.slice(0, 3) }] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
       approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
         awaitingApproval: true, workflow: { phase: 'approve', packages: [

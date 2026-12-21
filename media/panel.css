@@ -197,6 +197,7 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .ch-f { display: flex; gap: var(--s3); margin-top: var(--s1); }
 .changes .link { padding: 2px var(--s1); border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
 .changes .link:hover { text-decoration: underline; }
+.undone { padding: 2px var(--s1); color: var(--muted); opacity: .7; }
 
 /* ——— Empty state ——— */
 .empty { padding: var(--s5) var(--s1) var(--s4); }
@@ -293,3 +294,5 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .scroll { scroll-behavior: auto; }
 }
+.changes .link[data-act="undo"] { color: var(--muted); }
+.changes .link[data-act="undo"]:hover { color: var(--vscode-textLink-foreground); }

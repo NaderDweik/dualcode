@@ -290,12 +290,13 @@
   }
 
   // ——— log ———
-  function changesHtml(files) {
+  function changesHtml(files, e) {
     if (!files?.length) return '';
     const row = (f, i) => { const at = f.path.lastIndexOf('/'), name = f.path.slice(at + 1), dir = at > 0 ? f.path.slice(0, at) : '';
       return '<button class="fl' + (i >= 8 ? ' more' : '') + '" data-open="' + esc(f.path) + '" data-status="' + esc(f.status) + '" title="' + esc(f.path) + '"><span class="st ' + esc(f.status) + '">' + (f.status === 'added' ? 'A' : f.status === 'deleted' ? 'D' : 'M') + '</span><span class="fn">' + esc(name) + '</span>' + (dir ? '<span class="fd">' + esc(dir) + '</span>' : '') + '</button>'; };
     return '<div class="changes"><div class="ch-h">Changed files · ' + files.length + '</div><div class="fls">' + files.map(row).join('') + '</div>' +
-      '<div class="ch-f">' + (files.length > 8 ? '<button class="link" data-all="1">Show all ' + files.length + '</button>' : '') + '<button class="link" data-act="openScm">Source Control</button></div></div>';
+      '<div class="ch-f">' + (files.length > 8 ? '<button class="link" data-all="1">Show all ' + files.length + '</button>' : '') + '<button class="link" data-act="openScm">Source Control</button>' +
+      (e?.undone ? '<span class="undone">Undone</span>' : e?.id && state?.undo?.available && state.undo.entryId === e.id ? '<button class="link" data-act="undo" title="Restore these files to how they were before the task">Undo task</button>' : '') + '</div></div>';
   }
   function entryHtml(e, prev) {
     const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';
@@ -315,8 +316,8 @@
       case 'error': return '<li class="line e-error">' + ICON.x + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
         (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
-        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files) + '</div></li>';
-      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files) + '</div></li>';
+        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + '</div></li>';
+      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + '</div></li>';
       default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
     }
   }
@@ -405,13 +406,14 @@
 
   window.addEventListener('message', ({ data: m }) => {
     switch (m.type) {
-      case 'state': { const first = !state; state = m.state; render(); if (first && entries.length) renderLog(); } if (probing) { probing = false; $('btn-refresh').classList.remove('spin'); } break;
+      case 'state': { const first = !state, u = state?.undo?.available + state?.undo?.entryId; state = m.state; render(); if (first && entries.length || u !== state.undo?.available + state.undo?.entryId) renderLog(); } if (probing) { probing = false; $('btn-refresh').classList.remove('spin'); } break;
       case 'log': entries = m.entries || []; renderLog(); toBottom(); break;
       case 'entry': appendEntry(m.entry); break;
       case 'entry-update': {
         const e = entries.find(x => x.id === m.id);
         if (!e) break;
         Object.assign(e, m.patch);
+        if (m.patch.undone) { renderLog(); break; }
         const el = document.querySelector('.cmd[data-id="' + CSS.escape(m.id) + '"]');
         if (el) { el.dataset.status = e.status; el.querySelector('.x').textContent = e.exitCode != null ? 'exit ' + e.exitCode : ''; el.querySelector('pre').textContent = e.output || ''; }
         break;

@@ -76,19 +76,52 @@ function changedFiles(cwd, timeout = 4000) {
     (err, out) => resolve(err ? [] : String(out).split('\n').filter(Boolean).slice(0, 60).map(l => l.trim()))));
 }
 
-// Working-tree snapshot: path -> {s: added|modified|deleted, h: sha1 of bytes | 'deleted'}. null outside git. Never throws.
-// git runs from the repo root; porcelain paths are repo-relative. Resolve to cwd: keep only paths under cwd's prefix, strip it.
+// Working-tree snapshot: {head, files: {path: {s: added|modified|deleted, h: compare key, b: blob id | 'deleted' | null}}, clean: {path: blob|'deleted'}}.
+// head = HEAD commit (null on an empty repo). b keeps the content in git's object store so a task can be undone; null = too big / not a plain file.
+// null outside git. Never throws. git runs from the repo root; porcelain paths are repo-relative: keep only paths under cwd's prefix, strip it.
+const BIG = 32 << 20;
+
 function gitOut(args, cwd, timeout, maxBuffer) {
   return new Promise(resolve => cp.execFile('git', args, { cwd, timeout, maxBuffer }, (err, out) => resolve(err ? null : String(out))));
 }
+function gitBuf(args, cwd, timeout = 15000) {
+  return new Promise(resolve => cp.execFile('git', args, { cwd, timeout, maxBuffer: 1 << 28, encoding: 'buffer' }, (err, out) => resolve(err ? null : out)));
+}
+function gitIn(args, input, cwd, timeout) {
+  return new Promise(resolve => {
+    try {
+      const c = cp.execFile('git', args, { cwd, timeout, maxBuffer: 1 << 24 }, (err, out) => resolve(err ? null : String(out)));
+      c.stdin.on('error', () => {});
+      c.stdin.end(input);
+    } catch { resolve(null); }
+  });
+}
 
-async function snapshotTree(cwd, timeout = 8000, cap = 2000) {
+// Blob ids for files that exist (one batched call). -w stores the bytes; path -> blob | 'deleted' | null (not restorable).
+async function blobsFor(cwd, files, timeout, write) {
+  const out = {}, todo = [];
+  for (const f of files) {
+    try {
+      const st = await fs.promises.lstat(path.join(cwd, f));
+      if (st.isFile() && st.size <= BIG && !/[\r\n]/.test(f)) todo.push(f); else out[f] = null;
+    } catch (e) { out[f] = e.code === 'ENOENT' ? 'deleted' : null; }
+  }
+  if (todo.length) {
+    const res = await gitIn(['hash-object', '--no-filters', ...(write ? ['-w'] : []), '--stdin-paths'], todo.join('\n') + '\n', cwd, Math.max(timeout, 15000));
+    const ids = res ? res.split('\n').filter(Boolean) : [];
+    todo.forEach((f, i) => { out[f] = ids.length === todo.length && /^[0-9a-f]{40,64}$/.test(ids[i]) ? ids[i] : null; });
+  }
+  return out;
+}
+
+async function snapshotTree(cwd, timeout = 8000, cap = 2000, extra = []) {
   try {
     const top = await gitOut(['rev-parse', '--show-prefix'], cwd, timeout, 1 << 16);
     if (top === null) return null;
     const prefix = top.replace(/\r?\n$/, '');
     const out = await gitOut(['status', '--porcelain=v1', '-z', '--untracked-files=all'], cwd, timeout, 1 << 24);
     if (out === null) return null;
+    const head = (await gitOut(['rev-parse', '--verify', 'HEAD'], cwd, timeout, 1 << 16))?.trim() || null;
     const parts = out.split('\0'), found = [];
     const add = (p, status) => { if (p.startsWith(prefix)) found.push([p.slice(prefix.length), status]); };
     for (let i = 0; i < parts.length && found.length < cap; i++) {
@@ -99,9 +132,11 @@ async function snapshotTree(cwd, timeout = 8000, cap = 2000) {
       if (/[RC]/.test(xy)) { add(file, 'added'); const old = parts[++i]; if (old && xy[0] === 'R') add(old, 'deleted'); continue; }
       add(file, xy === '??' || /A/.test(xy) ? 'added' : /D/.test(xy) ? 'deleted' : 'modified');
     }
-    const snap = {};
-    for (const [file, status] of found) snap[file] = { s: status, h: await fileHash(path.join(cwd, file)) };
-    return snap;
+    const blobs = await blobsFor(cwd, found.map(f => f[0]), timeout, true);
+    const files = {};
+    for (const [file, status] of found) files[file] = { s: status, h: blobs[file] || await fileHash(path.join(cwd, file)), b: blobs[file] ?? null };
+    const clean = extra.filter(f => !files[f]);
+    return { head, files, clean: clean.length ? await blobsFor(cwd, clean, timeout, false) : {} };
   } catch { return null; }
 }
 
@@ -109,7 +144,7 @@ async function fileHash(file) {
   try {
     const st = await fs.promises.stat(file);
     if (!st.isFile()) return 'dir';
-    if (st.size > 32 << 20) return 'big:' + st.size + ':' + Math.round(st.mtimeMs);
+    if (st.size > BIG) return 'big:' + st.size + ':' + Math.round(st.mtimeMs);
     return crypto.createHash('sha1').update(await fs.promises.readFile(file)).digest('hex').slice(0, 16);
   } catch (e) { return e.code === 'ENOENT' ? 'deleted' : 'unreadable'; }
 }
@@ -118,12 +153,59 @@ async function fileHash(file) {
 function diffSnapshots(before, after, cap = 200) {
   if (!before || !after) return [];
   const out = [];
-  for (const [file, now] of Object.entries(after)) {
-    if (before[file]?.h === now.h) continue;
+  for (const [file, now] of Object.entries(after.files)) {
+    if (before.files[file]?.h === now.h) continue;
     out.push({ path: file, status: now.h === 'deleted' ? 'deleted' : now.s });
   }
-  for (const file of Object.keys(before)) if (!after[file]) out.push({ path: file, status: 'modified' });
+  for (const file of Object.keys(before.files)) if (!after.files[file]) out.push({ path: file, status: 'modified' });
   return out.sort((a, b) => a.path.localeCompare(b.path)).slice(0, cap);
+}
+
+// What it takes to undo the task: per changed file the blob before and after. Files without stored bytes are left out (not restorable).
+function undoRecord(before, after, files) {
+  const list = [];
+  for (const f of files) {
+    const was = before.files[f.path], now = after.files[f.path];
+    const b = was ? was.b : null, a = now ? now.b : after.clean?.[f.path];
+    if (was && !b || !a) continue;
+    list.push({ path: f.path, status: f.status, before: b, after: a });
+  }
+  return list.length ? { head: before.head, files: list } : null;
+}
+
+const inside = (cwd, rel) => typeof rel === 'string' && rel && !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..') && path.resolve(cwd, rel).startsWith(path.resolve(cwd) + path.sep);
+
+// Put each file back as it was before the task. Skips files edited since (current blob != after). Never throws:
+// returns [{path, outcome: 'restored' | 'skipped' | 'failed'}].
+async function undoFiles(cwd, undo, timeout = 15000) {
+  const res = [];
+  const paths = (undo?.files || []).filter(f => inside(cwd, f.path));
+  const now = await blobsFor(cwd, paths.map(f => f.path), timeout, false);
+  for (const f of undo?.files || []) {
+    const r = { path: f.path, outcome: 'failed' };
+    res.push(r);
+    try {
+      if (!inside(cwd, f.path)) continue;
+      if (now[f.path] !== f.after) { r.outcome = 'skipped'; continue; }
+      const file = path.resolve(cwd, f.path);
+      let bytes = null;
+      if (f.before && f.before !== 'deleted') { bytes = await gitBuf(['cat-file', 'blob', f.before], cwd, timeout); if (!bytes) continue; }
+      else if (f.before === null && undo.head && await gitOut(['cat-file', '-e', undo.head + ':' + (await repoPath(cwd, f.path))], cwd, timeout, 1 << 16) !== null) {
+        bytes = await gitBuf(['show', undo.head + ':' + (await repoPath(cwd, f.path))], cwd, timeout);
+        if (!bytes) continue;
+      }
+      if (bytes) { await fs.promises.mkdir(path.dirname(file), { recursive: true }); await fs.promises.writeFile(file, bytes); }
+      else await fs.promises.rm(file, { force: true });
+      r.outcome = 'restored';
+    } catch { /* stays failed */ }
+  }
+  return res;
+}
+
+const prefixes = new Map();
+async function repoPath(cwd, rel) {
+  if (!prefixes.has(cwd)) prefixes.set(cwd, ((await gitOut(['rev-parse', '--show-prefix'], cwd, 8000, 1 << 16)) || '').replace(/\r?\n$/, ''));
+  return prefixes.get(cwd) + rel.split(path.sep).join('/');
 }
 
 function renderProgress(job, now = new Date()) {
@@ -185,4 +267,4 @@ async function readProjectRules(root) {
   try { return (await fs.promises.readFile(path.join(root, '.dualcode', 'RULES.md'), 'utf8')).slice(0, 6000); } catch { return ''; }
 }
 
-module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };
+module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, undoRecord, undoFiles, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };

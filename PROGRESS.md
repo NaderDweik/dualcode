@@ -10,6 +10,12 @@ Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26
 - Not building LLMLingua-style prompt compression (research: hurts coding-agent accuracy).
 - Budget at start: Claude session 36% / weekly 9%; Codex session 13% / weekly 19%.
 
+## Status: 0.8.0 done (2026-12-22)
+- All 48 features merged; 297 tests pass; VSIX built and installed in Cursor. Not pushed, not published.
+- Cross-package review: 12 findings, all fixed (test/seams.test.js).
+- Real runs: Claude-only bug fix with Eco + checks, 34 s, DualCode ran `npm test` itself. Codex was out of session (resets 04:17), so no mixed real run this time.
+- Open: guard allow-list is per rule (allowing one push allows all); background runs show an empty task card until import; Ollama/LM Studio, gh flows, vscode.diff, edit colors and Ask… untested against real installs.
+
 ## Notes so far
 - Wave 1 merged (200 tests). Verified with free local commands that Codex accepts `tool_output_token_limit` and `mcp_servers={}` (it rejects a wrong value type for them).
 - Decision: Eco savings in reports are measured against this folder's own Max tasks (≥ 3), never assumed factors.
@@ -24,13 +30,13 @@ Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26
 | 1 | W3 tokens | 17 18 19 28 29 | Sonnet | merged |
 | 1 | W4 control | 21 22 25 | Sonnet | merged |
 | 1 | W5 context | 4 5 9 16 | Codex | merged |
-| 2 | W6 diffs | 23 24 | Sonnet | running |
-| 2 | W7 memory | 30 32 33 34 35 | Sonnet | running |
-| 2 | W8 integrations | 36 37 38 39 40 41 | Codex | running |
-| 2 | W9 delight | 42 43 44 45 46 | Sonnet | running |
-| 3 | W10 plans | 26 27 31 | Codex | running |
-| 3 | W11 safety | 47 48 | Codex | todo |
-| 3 | final | version 0.8.0, changelog, README, review, real run, taste pass | Opus | todo |
+| 2 | W6 diffs | 23 24 | Sonnet | merged |
+| 2 | W7 memory | 30 32 33 34 35 | Sonnet | merged |
+| 2 | W8 integrations | 36 37 38 39 40 41 | Codex | merged |
+| 2 | W9 delight | 42 43 44 45 46 | Sonnet | merged |
+| 3 | W10 plans | 26 27 31 | Codex | merged |
+| 3 | W11 safety | 47 48 | Codex | merged |
+| 3 | final | version 0.8.0, changelog, README, review, real run, taste pass | Opus | merged |
 
 # DualCode 0.6 — progress
 

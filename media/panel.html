@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP}}; script-src 'nonce-{{NONCE}}';">
+  <link rel="stylesheet" href="{{STYLE}}">
+  <title>DualCode</title>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><div class="brand-icon" aria-hidden="true">✦</div><div><strong>DualCode <em>0.3</em></strong><span>YOUR AI WORKSPACE</span></div></div>
+      <button class="icon-button" id="refresh" type="button" title="Refresh account status" aria-label="Refresh account status">↻</button>
+    </header>
+
+    <section class="project-card" aria-label="Current project">
+      <div class="project-icon" aria-hidden="true">⌁</div>
+      <div class="project-copy"><span>WORKSPACE</span><strong id="project-name">Open a project</strong><small id="project">No folder selected</small></div>
+      <button class="icon-button" id="open-folder" type="button" title="Open a project folder" aria-label="Open a project folder">↗</button>
+    </section>
+
+    <section class="connections" aria-label="Connected models">
+      <div class="section-heading"><span>CONNECTED MODELS</span><span class="section-caption">LOCAL CLI SESSIONS</span></div>
+      <div class="account claude-card">
+        <div class="account-top"><div class="model-symbol claude-symbol" aria-hidden="true">✳</div><div class="account-title"><strong>Claude Code</strong><small id="claude-detail">Checking connection…</small></div><span class="connection-dot" id="claude-dot" role="img" aria-label="Disconnected"></span></div>
+        <div class="account-bottom"><span class="account-note" id="claude-note">Subscription usage available in Claude Code</span><button data-login="claude" type="button">Connect</button></div>
+      </div>
+      <div class="account codex-card">
+        <div class="account-top"><div class="model-symbol codex-symbol" aria-hidden="true">◈</div><div class="account-title"><strong>Codex</strong><small id="codex-detail">Checking connection…</small></div><span class="connection-dot" id="codex-dot" role="img" aria-label="Disconnected"></span></div>
+        <div class="usage-track" role="progressbar" aria-label="Codex primary usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="codex-usage"><div id="codex-usage-fill"></div></div>
+        <div class="account-bottom"><span class="account-note" id="codex-note">Usage updates when available</span><button data-login="codex" type="button">Connect</button></div>
+      </div>
+    </section>
+
+    <nav class="tabs" aria-label="DualCode views" role="tablist">
+      <button id="tab-chat" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="chat-pane" data-tab="chat">Chat</button>
+      <button id="tab-terminal" class="tab" type="button" role="tab" aria-selected="false" aria-controls="terminal-pane" data-tab="terminal">Terminal <span id="command-count" class="tab-count">0</span></button>
+      <button id="tab-stats" class="tab" type="button" role="tab" aria-selected="false" aria-controls="stats-pane" data-tab="stats">Stats</button>
+    </nav>
+
+    <section id="chat-pane" class="tab-pane active" role="tabpanel" aria-labelledby="tab-chat">
+      <main class="conversation" id="conversation" role="log" aria-live="polite" aria-label="Agent conversation">
+        <div class="welcome" id="welcome"><div class="welcome-orb" aria-hidden="true">✦</div><div class="welcome-label">ONE WORKSPACE. TWO AGENTS.</div><h1>What are we building?</h1><p>Describe a task and let Claude Code or Codex work in your open project.</p><div class="suggestions"><button type="button" data-suggestion="Review this project and suggest the three most useful improvements.">Review my project <span>↗</span></button><button type="button" data-suggestion="Find and fix the most important bug in this project. Explain the change and run relevant tests.">Fix a bug <span>↗</span></button></div></div>
+      </main>
+    </section>
+
+    <section id="terminal-pane" class="tab-pane" role="tabpanel" aria-labelledby="tab-terminal" hidden>
+      <div class="pane-heading"><div><strong>Terminal activity</strong><small>Commands run by Claude Code and Codex</small></div><button id="open-terminal" type="button">Open terminal ↗</button></div>
+      <div id="terminal-empty" class="empty-state">Agent commands will appear here with their output and exit status.</div>
+      <div id="terminal-list" class="terminal-list" aria-live="polite"></div>
+    </section>
+
+    <section id="stats-pane" class="tab-pane" role="tabpanel" aria-labelledby="tab-stats" hidden>
+      <div class="pane-heading"><div><strong>Session stats</strong><small>Recorded for this workspace</small></div></div>
+      <div id="stats-list" class="stats-list"></div>
+      <p class="stats-disclaimer">Token counts come from completed CLI turns. They may omit background agents or usage outside DualCode. Claude subscription quota is not available here.</p>
+    </section>
+
+    <footer class="composer-wrap">
+      <div class="composer"><label class="sr-only" for="prompt">Message to agent</label><textarea id="prompt" rows="3" placeholder="Ask anything about your code…" aria-describedby="keyboard-hint"></textarea><div class="composer-actions"><label class="provider-select"><span class="sr-only">Choose provider</span><select id="provider" aria-label="Choose provider"><option value="auto">✦ Auto</option><option value="claude">✳ Claude</option><option value="codex">◈ Codex</option></select></label><div class="action-group"><button id="stop" class="stop-button" type="button" disabled title="Stop task (Ctrl+.)">Stop</button><button id="send" class="send-button" type="button" title="Send message (Enter)">Send <span aria-hidden="true">↗</span></button></div></div></div>
+      <div class="keyboard-hint" id="keyboard-hint">Enter send <span>·</span> Shift+Enter new line <span>·</span> Ctrl+L focus</div>
+      <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+    </footer>
+  </div>
+  <script nonce="{{NONCE}}" src="{{SCRIPT}}"></script>
+</body>
+</html>

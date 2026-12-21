@@ -1,0 +1,16 @@
+{
+  "name": "dualcode",
+  "displayName": "DualCode",
+  "description": "Claude Code and Codex subscriptions in Cursor and VSCodium",
+  "version": "0.3.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onView:dualcode.panel", "onStartupFinished"],
+  "contributes": {
+    "viewsContainers": { "activitybar": [{ "id": "dualcode", "title": "DualCode", "icon": "media/icon.svg" }] },
+    "views": { "dualcode": [{ "id": "dualcode.panel", "name": "Claude + Codex", "type": "webview" }] },
+    "commands": [{ "command": "dualcode.open", "title": "DualCode: Open Panel" }]
+  }
+}

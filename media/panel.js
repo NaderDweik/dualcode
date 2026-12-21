@@ -22,6 +22,17 @@
     clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.25l2 1.25"/></svg>',
     tool: '<svg viewBox="0 0 16 16"><path d="M5.5 3.5h-2v9h2M10.5 3.5h2v9h-2"/></svg>'
   };
+  // Empty-state shortcuts. prompt(file) returns the task text, or '' when the row cannot run yet.
+  const QUICK = [
+    { name: 'Fix the failing tests', note: 'Runs tests, fixes the cause',
+      prompt: () => 'Run the test suite, find why the failing tests fail, fix the root cause in the code (not the tests unless a test is wrong), and run the suite again until it passes.' },
+    { name: 'Review my uncommitted changes', note: 'Read-only review, ranked by severity',
+      prompt: () => 'Review my uncommitted changes (git diff and new files). Report bugs, risky edits and missing tests, ranked by severity, with file:line. Do not change any files.' },
+    { name: 'Write tests for the current file', note: 'Uses your current test setup', off: 'Open a file first',
+      prompt: file => file ? 'Write thorough tests for `' + file + '` using the project\'s existing test setup. Cover normal cases, edge cases and errors, and run them until they pass.' : '' },
+    { name: 'Explain this project', note: 'Answers in chat, changes nothing', chat: true,
+      prompt: () => 'Explain this project to a new developer: what it does, how it is structured, how to run and test it, and the three files to read first. Do not change any files.' }
+  ];
 
   // ——— formatting ———
   const escRaw = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -261,7 +272,15 @@
     el.innerHTML = setup + (ui.mode === 'direct'
       ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
       : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
-        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>');
+        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>') + quickHtml();
+  }
+
+  function quickHtml() {
+    const file = state.activeFile || '';
+    return '<div class="quick"><h2>Start with</h2>' + QUICK.map((q, i) => {
+      const ok = !!q.prompt(file);
+      return '<button class="quick-row" data-quick="' + i + '"' + (ok ? '' : ' disabled') + '><b>' + esc(q.name) + '</b><small>' + esc(!ok && q.off ? q.off : q.note) + '</small></button>';
+    }).join('') + '</div>';
   }
 
   function renderUsage() {
@@ -314,7 +333,8 @@
       '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div><ul class="rules">' +
       rules.map(([k, v]) => '<li><b>' + k + '</b><span>' + v + '</span></li>').join('') + '</ul>' +
       '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
-      '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>';
+      '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>' +
+      '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>';
   }
 
   // ——— log ———
@@ -380,6 +400,19 @@
     vscode.postMessage(state.job?.awaitingApproval ? { type: 'revise', text } : { type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
     $('prompt').value = ''; grow(); persist(); updateSend();
   }
+  // Puts text in the task box and focuses it with the caret at the end. Never sends.
+  function fillTask(text, replace) {
+    const t = $('prompt');
+    t.value = replace ? text : t.value + (t.value && !t.value.endsWith('\n') ? '\n' : '') + text;
+    selectTab('session'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    grow(); updateSend(); persist();
+  }
+  function runQuick(q) {
+    const text = q.prompt(state.activeFile || '');
+    if (!text) return;
+    if (q.chat) { ui.mode = 'direct'; persist(); render(); }
+    fillTask(text, true);
+  }
   function selectTab(name) {
     ui.tab = name; persist();
     for (const t of ['session', 'usage', 'team']) {
@@ -408,6 +441,7 @@
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
     if (t.dataset.open) return vscode.postMessage({ type: 'openChange', path: t.dataset.open, status: t.dataset.status });
     if (t.dataset.all) { const box = t.closest('.changes'); const on = box.classList.toggle('all'); t.textContent = on ? 'Show fewer' : 'Show all ' + box.querySelectorAll('.fl').length; return; }
+    if (t.dataset.quick != null) return runQuick(QUICK[Number(t.dataset.quick)]);
     if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
     if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }
     if (t.getAttribute('role') === 'tab') return selectTab(t.id.slice(4));
@@ -453,12 +487,7 @@
       case 'stream': streamTail(m); break;
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'toast': toast(m.text); break;
-      case 'prefill': {
-        const t = $('prompt');
-        t.value += (t.value && !t.value.endsWith('\n') ? '\n' : '') + m.text;
-        selectTab('session'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
-        grow(); updateSend(); persist(); break;
-      }
+      case 'prefill': fillTask(m.text, false); break;
     }
   });
 

@@ -126,6 +126,11 @@
         "command": "dualcode.addFile",
         "title": "Add File to DualCode Task",
         "category": "DualCode"
+      },
+      {
+        "command": "dualcode.walkthrough",
+        "title": "Open Getting Started",
+        "category": "DualCode"
       }
     ],
     "menus": {
@@ -350,6 +355,56 @@
           "description": "Show a notification when a task finishes, blocks or starts waiting while the DualCode panel is hidden."
         }
       }
-    }
+    },
+    "walkthroughs": [
+      {
+        "id": "dualcode.start",
+        "title": "Get started with DualCode",
+        "description": "Run Claude Code, Codex and other coding CLIs as one team.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install a coding CLI",
+            "description": "DualCode drives the CLIs you already pay for. Install at least one, for example Claude Code or Codex.\n[Check my setup](command:dualcode.open)",
+            "media": {
+              "markdown": "media/walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onCommand:dualcode.open"
+            ]
+          },
+          {
+            "id": "signin",
+            "title": "Sign in once",
+            "description": "Each CLI keeps its own subscription sign-in. DualCode never asks for API keys.\n[Open the Usage tab](command:dualcode.open)",
+            "media": {
+              "image": "media/walkthrough/dark-usage.png",
+              "altText": "Plan usage per account"
+            }
+          },
+          {
+            "id": "task",
+            "title": "Run your first task",
+            "description": "Describe the outcome you want. The lead plans, workers build, reviewers verify, and you get a final report with every changed file.\n[Open DualCode](command:dualcode.open)",
+            "media": {
+              "image": "media/walkthrough/dark-session.png",
+              "altText": "A task moving through plan, build and review"
+            }
+          },
+          {
+            "id": "selection",
+            "title": "Ask about code",
+            "description": "Select code in the editor, right-click, and choose Ask DualCode About Selection.",
+            "media": {
+              "image": "media/walkthrough/dark-report.png",
+              "altText": "The final report of a finished task"
+            },
+            "completionEvents": [
+              "onCommand:dualcode.askSelection"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

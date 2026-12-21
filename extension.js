@@ -51,10 +51,16 @@ function scoped(memento) {
   return { get: (k, d) => memento.get(k, d), update: (k, v) => memento.update(k, v) };
 }
 
+// The file open in the editor, workspace-relative, for the quick actions in the empty state.
+function activeFile() {
+  const uri = vscode.window.activeTextEditor?.document?.uri, cwd = root();
+  return uri?.scheme === 'file' && cwd && uri.fsPath.startsWith(cwd + path.sep) ? path.relative(cwd, uri.fsPath).split(path.sep).join('/') : '';
+}
+
 function pushState() {
   updateStatus();
   if (!view) return;
-  post('state', { state: { ...engine.view(root()), trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '' } });
+  post('state', { state: { ...engine.view(root()), trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '', activeFile: activeFile() } });
 }
 
 // Status bar: what DualCode is doing right now, with plan usage in the tooltip.
@@ -184,6 +190,7 @@ async function onMessage(m) {
     case 'forget': if (cwd) await engine.forget(cwd); post('log', { entries: engine.log(cwd) }); pushState(); return;
     case 'signin': return signIn(m.profile);
     case 'install': return install(m.profile);
+    case 'walkthrough': return vscode.commands.executeCommand('dualcode.walkthrough');
     case 'settings': return vscode.commands.executeCommand('workbench.action.openSettings', '@ext:naderdweik.dualcode');
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder');
     case 'openProgress': {
@@ -278,12 +285,19 @@ function activate(context) {
     vscode.commands.registerCommand('dualcode.askSelection', askSelection),
     vscode.commands.registerCommand('dualcode.addFile', addFile),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('dualcode')) { pushState(); engine.refreshUsage(false).then(pushState); } }),
+    vscode.window.onDidChangeActiveTextEditor(pushState),
+    vscode.commands.registerCommand('dualcode.walkthrough', () => vscode.commands.executeCommand('workbench.action.openWalkthrough', 'naderdweik.dualcode#dualcode.start', false)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => { post('log', { entries: root() ? engine.log(root()) : [] }); pushState(); }),
     vscode.workspace.onDidGrantWorkspaceTrust(pushState),
     { dispose: () => { clearInterval(pollTimer); clearInterval(statusTimer); } }
   );
   // A task waiting for capacity resumes even if the panel is never opened again.
   if (root()) engine.schedule(root());
+  // The walkthrough opens once, on the first activation after install.
+  if (!context.globalState.get('walkthroughShown')) {
+    context.globalState.update('walkthroughShown', true);
+    vscode.commands.executeCommand('workbench.action.openWalkthrough', 'naderdweik.dualcode#dualcode.start', false);
+  }
 }
 
 function deactivate() { clearInterval(pollTimer); clearInterval(statusTimer); engine?.dispose(); }

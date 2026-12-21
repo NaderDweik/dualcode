@@ -173,10 +173,10 @@ test('usage refresh probes each account once and keeps last known numbers', asyn
 test('result and chat entries list only the files this task changed', async () => {
   const flat = o => ({ head: 'h0', files: o, clean: {} });
   const states = [{ 'a.js': { s: 'modified', h: '1' }, 'keep.js': { s: 'modified', h: '9' }, 'gone.js': { s: 'modified', h: '3' }, 'del.js': { s: 'modified', h: '4' } },
-    { 'a.js': { s: 'modified', h: '2' }, 'keep.js': { s: 'modified', h: '9' }, 'new.js': { s: 'added', h: '5' }, 'del.js': { s: 'deleted', h: 'deleted' } }];
+    { 'a.js': { s: 'modified', h: '2' }, 'keep.js': { s: 'modified', h: '9' }, 'new.js': { s: 'added', h: '5' }, 'del.js': { s: 'deleted', h: 'deleted' }, '.dualcode/PROGRESS.md': { s: 'added', h: '7' } }];
   for (const mode of ['workflow', 'direct']) {
     let n = 0;
-    const { engine } = setup({ run: scripted().run, snapshot: async () => flat(states[Math.min(n++, 1)]) });
+    const { engine } = setup({ run: scripted().run, cfg: { progressFile: '.dualcode/PROGRESS.md' }, snapshot: async () => flat(states[Math.min(n++, 1)]) });
     await engine.launch('/w', { type: 'run', prompt: 'Go', mode, preference: 'auto' });
     const want = [{ path: 'a.js', status: 'modified' }, { path: 'del.js', status: 'deleted' }, { path: 'gone.js', status: 'modified' }, { path: 'new.js', status: 'added' }];
     const e = engine.log('/w').find(x => x.kind === (mode === 'workflow' ? 'result' : 'changes'));

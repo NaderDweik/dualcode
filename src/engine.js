@@ -300,7 +300,9 @@ function createEngine(deps) {
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
     await save(runState);
     const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
-    const files = diffSnapshots(job.baseline, after);
+    // DualCode's own progress file is bookkeeping, not the task's work: never list or undo it.
+    const own = String(config().progressFile || '').replace(/^\.\//, '');
+    const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
     const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
     if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined });

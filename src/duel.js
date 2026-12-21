@@ -37,7 +37,7 @@ function reviewPrompt(pkg, a, b) {
 }
 
 function createDuel(d) {
-  const { perform, rank, routeOptions, config, isolate, run, record, log, save, emit, now } = d;
+  const { perform, rank, routeOptions, config, isolate, run, record, log, save, emit, now, hooks } = d;
 
   // Two profiles from different providers, in worker-chain order.
   function pair(runState, step) {
@@ -117,7 +117,14 @@ function createDuel(d) {
       const win = chosen.s;
       const duel = { a: info2.a, b: info2.b, winner: win.tag, why: chosen.why, by: chosen.by, sides: [side(sides[0].ok ? sides[0] : null), side(sides[1].ok ? sides[1] : null)] };
       log(cwd, { kind: 'step', profile: win.p.id, phase: 'work', index: step.index, text: 'Best of two · Winner: ' + win.tag + ' (' + win.label + ')' + (chosen.why ? ' — ' + chosen.why : '') });
-      const landed = await (runState.merging = runState.merging.then(() => isolate.apply(info, win.patch, win.files)));
+      // The winner lands through the same before/after hooks as an isolated worker, so review-before-apply sees it.
+      const landed = await (runState.merging = runState.merging.then(async () => {
+        const ctx = { step, job, cwd, cfg: config(), when: 'before' };
+        await hooks?.run('land', ctx);
+        const put = await isolate.apply(info, win.patch, win.files);
+        if (put.ok) await hooks?.run('land', { ...ctx, when: 'after' });
+        return put;
+      }));
       if (!landed.ok) runState.noDuel.add(step.id);
       return { p: win.p, result: win.result, landed, duel };
     } finally {

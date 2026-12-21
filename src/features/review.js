@@ -12,7 +12,8 @@ const HOLD = 'Waiting for your review';
 const MAX_PATCH = 1 << 20;
 let engine = null;
 const key = cwd => 'review:v1:' + cwd;
-const trees = new Map(); // step id -> tree taken before an in-place build, or both trees around a merged one
+const trees = new Map(); // job + step id -> tree taken before an in-place build, or both trees around a merged one
+const tk = (job, step) => (job?.startedAt || '') + ':' + step.id;
 
 // Splits a git patch into files and hunks. A file without text hunks (binary, mode change) is one block.
 function parsePatch(patch) {
@@ -50,21 +51,23 @@ const write = (cwd, r) => engine.store.update(key(cwd), r);
 
 async function prompt({ step, job, cfg, cwd, home }) {
   if (!cfg.reviewBeforeApply || step.phase !== 'work' || cwd !== home || job.mode === 'direct') return;
+  // A retry or steer restart of the same step keeps the first starting point, so edits of a killed attempt still reach the review.
+  if (trees.has(tk(job, step))) return;
   const t = await iso.tree(cwd);
-  if (t.ok) trees.set(step.id, { info: t, before: t.tree });
+  if (t.ok) trees.set(tk(job, step), { info: t, before: t.tree });
 }
 async function land({ step, job, cwd, cfg, when }) {
   if (!cfg.reviewBeforeApply || step.phase !== 'work') return;
   const t = await iso.tree(cwd);
   if (!t.ok) return;
-  if (when === 'before') trees.set(step.id, { info: t, before: t.tree });
-  else if (trees.get(step.id)) trees.get(step.id).after = t.tree;
+  if (when === 'before') trees.set(tk(job, step), { info: t, before: trees.get(tk(job, step))?.before || t.tree });
+  else if (trees.get(tk(job, step))) trees.get(tk(job, step)).after = t.tree;
 }
 
 async function stepEnd({ step, job, cwd, cfg, isolated }) {
   if (!cfg.reviewBeforeApply || step.phase !== 'work') return;
-  const got = trees.get(step.id);
-  trees.delete(step.id);
+  const got = trees.get(tk(job, step));
+  trees.delete(tk(job, step));
   if (!got) return;
   if (!got.after) { const t = await iso.tree(cwd); if (!t.ok) return; got.after = t.tree; }
   const rec = read(cwd);
@@ -120,6 +123,7 @@ async function decide({ index, file, hunk, decision }, ctx) {
   if (!item) return;
   if (decision === 'accept') for (const f of item.files) for (const [i, h] of f.hunks.entries()) { if ((file == null || f.path === file) && (hunk == null || i === hunk) && h.state === 'pending') h.state = 'accepted'; }
   else if (decision === 'reject') {
+    if (engine.isRunning()) { ctx.notify('A step is building right now. Reject changes after it finishes.'); return; }
     const n = await revertHunks(item, (f, h, i) => (file == null || f.path === file) && (hunk == null || i === hunk));
     if (n) ctx.notify(n + ' change' + (n === 1 ? '' : 's') + ' could not be taken out: the file changed since. Edit it by hand.');
   } else return;
@@ -132,13 +136,16 @@ const messages = {
   'review:decide': (m, ctx) => decide({ index: Number(m.index), file: m.file ?? null, hunk: m.hunk == null ? null : Number(m.hunk), decision: m.decision }, ctx),
   // Accept every package at once.
   'review:acceptAll': async (m, ctx) => {
-    const cwd = ctx.root(), rec = read(cwd);
+    const cwd = ctx.root();
+    if (!cwd) return;
+    const rec = read(cwd);
     for (const item of Object.values(rec.items)) { for (const f of item.files) for (const h of f.hunks) if (h.state === 'pending') h.state = 'accepted'; item.v++; }
     await write(cwd, rec);
     await settle(cwd, ctx.pushState);
   },
   'review:load': (m, ctx) => {
-    const item = read(ctx.root()).items[Number(m.index)];
+    const cwd = ctx.root();
+    const item = cwd && read(cwd).items[Number(m.index)];
     if (item) ctx.post('review:data', { index: item.index, v: item.v, files: item.files.map(f => ({ path: f.path, status: f.status, add: f.add, del: f.del, hunks: f.hunks.map(h => ({ header: h.header || 'Binary or mode change', lines: h.lines.slice(0, 400), more: Math.max(0, h.lines.length - 400), state: h.state })) })) });
   },
   'review:diff': async (m, ctx) => {

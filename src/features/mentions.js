@@ -159,10 +159,13 @@ async function expand(prompt, cwd, deps = editorDeps(), cap = CAP) {
       const m = /^(.*?):(\d+)$/.exec(t), rel = m ? m[1] : t, line = m ? +m[2] : 0;
       const full = path.resolve(root, rel);
       if (!full.startsWith(root + path.sep) || full.split(path.sep).includes('.git')) continue;
-      const st = await fs.stat(full);
-      if (st.isDirectory()) { parts.push(block('@' + rel + ' (folder)', await tree(full, root))); continue; }
+      // A symlink inside the folder may point anywhere (~/.ssh): judge the real location, not the typed one.
+      const real = await fs.realpath(full), realRoot = await fs.realpath(root);
+      if (!real.startsWith(realRoot + path.sep) || path.relative(realRoot, real).split(path.sep).includes('.git')) continue;
+      const st = await fs.stat(real);
+      if (st.isDirectory()) { parts.push(block('@' + rel + ' (folder)', await tree(real, realRoot))); continue; }
       if (!st.isFile() || st.size > 2e6) continue;
-      const raw = await fs.readFile(full, 'utf8');
+      const raw = await fs.readFile(real, 'utf8');
       if (raw.includes('\0')) continue;
       const lines = raw.split('\n');
       if (line) {

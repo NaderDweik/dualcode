@@ -122,7 +122,7 @@ test('memory section keeps the newest facts inside the budget, in order', () => 
   assert.equal(memory.section([]), '');
 });
 
-test('memory goes in after the stable prefix of every step and the final pass may add facts that are saved', async t => {
+test('memory goes in after the stable prefix of every step and the final pass may suggest facts that are kept on request', async t => {
   const r = tmp(t);
   r.write('.dualcode/memory.md', '- Tests: npm test\n');
   const ctx = { step: { phase: 'work' }, home: r.cwd, cwd: r.cwd, text: 'RULES\n\nCheckpoint data (JSON):\n{}\n\nAssignment' };
@@ -135,12 +135,20 @@ test('memory goes in after the stable prefix of every step and the final pass ma
   assert.equal(w.phase, 'done');
   assert.equal(w.memory.length, 2);
   assert.ok(w.memory[1].length <= 200);
-  memory.hooks.taskEnd({ job: { mode: 'workflow', workflow: { phase: 'done', memory: ['Lint: npm run check', 'New: thing'] } }, cwd: r.cwd });
-  assert.deepEqual(memory.parse(fs.readFileSync(path.join(r.cwd, '.dualcode/memory.md'), 'utf8')), ['Tests: npm test', 'Lint: npm run check', 'New: thing']);
-  memory.hooks.taskEnd({ job: { mode: 'workflow', workflow: { phase: 'blocked', memory: ['Nope'] } }, cwd: r.cwd });
+  // Model-proposed facts are suggestions only: nothing is written or injected until the user keeps one.
+  const store = { m: new Map(), get(k, d) { return this.m.has(k) ? this.m.get(k) : d; }, async update(k, v) { this.m.set(k, v); } };
+  await memory.hooks.taskEnd({ job: { mode: 'workflow', workflow: { phase: 'done', memory: ['Lint: npm run check', 'New: thing'] } }, cwd: r.cwd, store });
+  assert.deepEqual(memory.parse(fs.readFileSync(path.join(r.cwd, '.dualcode/memory.md'), 'utf8')), ['Tests: npm test']);
+  const ctxm = { root: () => r.cwd, pushState() {}, engine: { store }, vscode: { workspace: { isTrusted: true } } };
+  memory.activate({ engine: { store }, post() {} });
+  await memory.messages['memory:keep']({ i: 0 }, ctxm);
+  await memory.messages['memory:dismiss']({ i: 0 }, ctxm);
+  assert.deepEqual(memory.parse(fs.readFileSync(path.join(r.cwd, '.dualcode/memory.md'), 'utf8')), ['Tests: npm test', 'Lint: npm run check']);
+  await memory.hooks.taskEnd({ job: { mode: 'workflow', workflow: { phase: 'blocked', memory: ['Nope'] } }, cwd: r.cwd, store });
   assert.ok(!fs.readFileSync(path.join(r.cwd, '.dualcode/memory.md'), 'utf8').includes('Nope'));
+  assert.deepEqual(store.get('memory:pending:v1:' + r.cwd, []), []);
   const view = { ext: {} }; memory.hooks.view({ view, cwd: r.cwd });
-  assert.equal(view.ext.memory.facts.length, 3);
+  assert.equal(view.ext.memory.facts.length, 2);
 });
 
 // ——— recipes ———

@@ -1,6 +1,6 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
-//   request { message, cwd, cfg }             enrich a new launch before the checkpoint, throw to cancel
+//   request { message, cwd, cfg }             enrich a new launch before the checkpoint, throw to cancel; push to ctx.notices to show a notice in the log
 //   route   { step, profile, job, cfg, attempts, ranked, pool, cwd }  may replace ctx.profile (model/effort) before a step runs; ranked = router order;
 //                                                pool = every profile able to take the step now, in any role
 //                                                (eligible only: [{profile, score, reason}]); set ctx.note to add text to the route line
@@ -11,8 +11,8 @@
 //   land    { step, job, cwd, cfg, when }       around merging an isolated package into the folder (when = 'before' | 'after')
 //   stepEnd { step, profile, job, cwd, cfg, isolated, result } after a workflow step was accepted, before the next one starts
 //   gate    { steps, job, cwd, cfg, hold }      before the final pass; set ctx.hold = 'reason' to pause the task (resume when ready)
-//   goal    { cwd, text, message }                     a new task's text; may replace ctx.text (e.g. expand @ mentions). The log keeps the original
-//   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
+//   goal    { cwd, text, message }  (message may carry onAccepted(), run once the launch is accepted, and duel)                     a new task's text; may replace ctx.text (e.g. expand @ mentions). The log keeps the original
+//   prompt  { step, profile, job, cfg, cwd, home, store, text, base }    may rewrite ctx.text before it is sent (base = the engine's own text, as it was before any hook)
 //   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
 //   taskEnd { job, cwd, files, cost, after, store, now, report }  once per finished task; add fields to the final log entry via report
 //   settled { cwd, job, now }                   after a task run ends for any reason (finished, blocked, waiting for capacity, stopped, failed); the engine is idle again

@@ -69,18 +69,30 @@ function save(cwd, text) {
   fs.writeFileSync(file(cwd), text);
 }
 
-function taskEnd({ job, cwd }) {
+// Facts a model proposes are only suggestions: they wait in the Team tab until the user keeps them, because memory is injected into every prompt.
+const PENDING_MAX = 10;
+const pkey = cwd => 'memory:pending:v1:' + cwd;
+const pending = (store, cwd) => (store?.get(pkey(cwd), []) || []).filter(f => typeof f === 'string');
+
+async function taskEnd({ job, cwd, store }) {
   const w = job.workflow;
-  if (job.mode !== 'workflow' || w?.phase !== 'done' || !w.memory?.length) return;
-  const { text, added } = append(read(cwd), w.memory);
-  if (added.length) save(cwd, text);
-  if (added.length && host) host.post('toast', { text: added.length === 1 ? 'Added 1 fact to project memory.' : 'Added ' + added.length + ' facts to project memory.' });
+  if (job.mode !== 'workflow' || w?.phase !== 'done' || !w.memory?.length || !store) return;
+  const have = pending(store, cwd), seen = new Set(parse(read(cwd)).concat(have).map(norm)), fresh = [];
+  for (const raw of w.memory) {
+    const f = one(raw);
+    if (!f || seen.has(norm(f)) || fresh.length >= PER_TASK) continue;
+    seen.add(norm(f)); fresh.push(f);
+  }
+  if (!fresh.length) return;
+  await store.update(pkey(cwd), have.concat(fresh).slice(-PENDING_MAX));
+  if (host) host.post('toast', { text: fresh.length === 1 ? '1 suggested fact is waiting in the Team tab.' : fresh.length + ' suggested facts are waiting in the Team tab.' });
 }
+const forget = ({ cwd, store }) => store?.update(pkey(cwd), undefined);
 
 function view({ view, cwd }) {
   if (!cwd) return;
   const text = read(cwd);
-  (view.ext ||= {}).memory = { facts: parse(text), exists: !!text, file: REL.split(path.sep).join('/') };
+  (view.ext ||= {}).memory = { facts: parse(text), pending: host ? pending(host.engine?.store, cwd) : [], exists: !!text, file: REL.split(path.sep).join('/') };
 }
 
 const ok = ctx => !!ctx.root() && ctx.vscode.workspace.isTrusted;
@@ -88,6 +100,21 @@ const messages = {
   'memory:add': async (m, ctx) => { if (!ok(ctx)) return; const { text, added } = append(read(ctx.root()), [m.text]); if (added.length) save(ctx.root(), text); ctx.pushState(); },
   'memory:edit': async (m, ctx) => { if (ok(ctx) && Number.isInteger(m.i)) { save(ctx.root(), change(read(ctx.root()), m.i, String(m.text || ''))); ctx.pushState(); } },
   'memory:remove': async (m, ctx) => { if (ok(ctx) && Number.isInteger(m.i)) { save(ctx.root(), change(read(ctx.root()), m.i, null)); ctx.pushState(); } },
+  'memory:keep': async (m, ctx) => {
+    if (!ok(ctx) || !Number.isInteger(m.i)) return;
+    const cwd = ctx.root(), list = pending(ctx.engine.store, cwd), f = list[m.i];
+    if (f === undefined) return;
+    const { text, added } = append(read(cwd), [f]);
+    if (added.length) save(cwd, text);
+    await ctx.engine.store.update(pkey(cwd), list.filter((_, i) => i !== m.i));
+    ctx.pushState();
+  },
+  'memory:dismiss': async (m, ctx) => {
+    if (!ok(ctx) || !Number.isInteger(m.i)) return;
+    const cwd = ctx.root();
+    await ctx.engine.store.update(pkey(cwd), pending(ctx.engine.store, cwd).filter((_, i) => i !== m.i));
+    ctx.pushState();
+  },
   'memory:open': async (m, ctx) => {
     if (!ok(ctx)) return;
     const cwd = ctx.root();
@@ -96,4 +123,4 @@ const messages = {
   }
 };
 
-module.exports = { parse, append, change, section, PROMPT_CHARS, FINAL_ASK, activate: ctx => { host = ctx; }, hooks: { prompt, taskEnd, view }, messages };
+module.exports = { parse, append, change, section, PROMPT_CHARS, FINAL_ASK, activate: ctx => { host = ctx; }, hooks: { prompt, taskEnd, view, forget }, messages };

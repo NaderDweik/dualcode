@@ -7,6 +7,13 @@ const { rank, nextCapacity } = require('../router');
 const key = cwd => 'queue:v1:' + cwd;
 const MAX = 40, MAX_TIMER = 2147483647;
 const empty = () => ({ items: [], running: false, paused: false, current: '', waitUntil: 0, started: 0 });
+// A task that is parked for the user, not failed: its plan waits for approval or its final pass waits for the review.
+function waitingFor(job) {
+  if (!job) return null;
+  if (job.workflow?.phase === 'approve') return { kind: 'approve', note: 'Waiting for you: approve the plan' };
+  if (!job.finished && job.reason === require('./review').HOLD) return { kind: 'review', note: 'Waiting for you: review the changes' };
+  return null;
+}
 const uid = now => 'q' + now + Math.random().toString(36).slice(2, 6);
 
 function createQueue({ engine, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, notify = () => {} }) {
@@ -54,7 +61,8 @@ function createQueue({ engine, now = () => Date.now(), setTimer = setTimeout, cl
     if (item) {
       if (job && !job.finished) {
         // An open task of ours: continue it (a reload, a stop or a capacity wait left it half way).
-        if (job.workflow?.phase === 'approve') { q.paused = true; item.note = 'The plan is waiting for you.'; await save(cwd, q); return; }
+        const waiting = waitingFor(job);
+        if (waiting) { q.paused = true; item.held = waiting.kind; item.note = waiting.note; await save(cwd, q); return; }
         if (job.wake && job.wake > now()) { q.waitUntil = job.wake; await save(cwd, q); wake(cwd, job.wake); return; }
         q.waitUntil = 0; await save(cwd, q);
         engine.launch(cwd, { type: 'resume', quiet: true }, true).catch(() => {});
@@ -68,9 +76,8 @@ function createQueue({ engine, now = () => Date.now(), setTimer = setTimeout, cl
     const cap = capacity();
     if (!cap.ok && cap.until > now()) { q.waitUntil = cap.until; await save(cwd, q); wake(cwd, cap.until); return; }
     next.status = 'running'; next.note = ''; next.startedAt = now(); q.current = next.id; q.waitUntil = 0;
-    if (next.duel) await engine.store.update(require('./bestof').flagKey(cwd), true);
     await save(cwd, q);
-    engine.launch(cwd, { type: 'run', prompt: next.prompt, mode: next.mode, preference: next.preference }).catch(() => {});
+    engine.launch(cwd, { type: 'run', prompt: next.prompt, mode: next.mode, preference: next.preference, duel: !!next.duel, queued: true }).catch(() => {});
   }
 
   // After every run: record how the current task ended, then go on. A task the user stopped pauses the queue.
@@ -79,6 +86,14 @@ function createQueue({ engine, now = () => Date.now(), setTimer = setTimeout, cl
     if (!q.running || !q.current) return;
     const item = q.items.find(i => i.id === q.current);
     if (!item) return;
+    const waiting = waitingFor(job);
+    if (waiting) {
+      // Parked for the user (plan approval or the review hold): not a failure. Pause and carry on when the task finishes.
+      q.paused = true; item.held = waiting.kind; item.note = waiting.note;
+      await save(cwd, q);
+      return;
+    }
+    if (item.held) { item.held = ''; item.note = ''; q.paused = false; await save(cwd, q); }
     if (job && !job.finished) {
       const stopped = /^Stopped\./.test(String(job.reason || ''));
       if (job.wake) { q.waitUntil = job.wake; await save(cwd, q); wake(cwd, job.wake); return; }

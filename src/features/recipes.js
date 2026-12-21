@@ -84,8 +84,9 @@ const messages = {
     if (!r) return ctx.post('toast', { text: 'That recipe is gone.' });
     const missing = r.inputs.filter(k => !String(m.values?.[k] ?? '').trim());
     if (missing.length) return ctx.post('toast', { text: 'Fill in ' + missing.join(', ') + ' first.' });
-    if (r.team) { const presets = require('./presets'); if (!(await presets.applyByName(r.team, ctx))) ctx.post('toast', { text: 'Team preset “' + r.team + '” was not found. Running with your current team.' }); }
-    return ctx.engine.launch(cwd, { type: 'run', mode: r.mode, prompt: fill(r.body, m.values), preference: 'auto' });
+    // The repo-supplied team is applied only once the launch is accepted (not when a task is still open or the request is refused).
+    const onAccepted = r.team ? async () => { const presets = require('./presets'); if (!(await presets.applyByName(r.team, ctx))) ctx.post('toast', { text: 'Team preset “' + r.team + '” was not found. Running with your current team.' }); } : undefined;
+    return ctx.engine.launch(cwd, { type: 'run', mode: r.mode, prompt: fill(r.body, m.values), preference: 'auto', ...(onAccepted && { onAccepted }) });
   }
 };
 

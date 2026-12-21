@@ -21,7 +21,11 @@
     if (!m) return '';
     const rows = m.facts.map((f, i) => [f, i]), shown = all ? rows : rows.slice(-SHOW);
     if (edit === 'new') shown.push(['', 'new']);
-    return '<div class="section-head"><h2>Project memory</h2><span class="hint">' + m.facts.length + (m.facts.length === 1 ? ' fact' : ' facts') + '</span></div>' +
+    const sugg = (m.pending || []).map((f, i) => '<div class="kit-fact"><span class="kit-t">' + esc(f) + '</span><span class="kit-btns">' +
+      '<button class="btn primary" data-dc="mem-keep" data-i="' + i + '" aria-label="Keep suggested fact: ' + esc(f.slice(0, 40)) + '">Keep</button>' +
+      '<button class="btn" data-dc="mem-dismiss" data-i="' + i + '" aria-label="Dismiss suggested fact: ' + esc(f.slice(0, 40)) + '">Dismiss</button></span></div>').join('');
+    return (sugg ? '<div class="section-head"><h2>Suggested memory</h2><span class="hint">not used until you keep it</span></div><div class="kit-card">' + sugg + '</div>' : '') +
+      '<div class="section-head"><h2>Project memory</h2><span class="hint">' + m.facts.length + (m.facts.length === 1 ? ' fact' : ' facts') + '</span></div>' +
       '<div class="kit-card">' +
       (shown.length ? shown.map(([f, i]) => fact(f, i)).join('') : '<div class="kit-empty">No facts yet. The lead adds new ones after each finished task. You can add your own.</div>') +
       (!all && rows.length > SHOW ? '<button class="link kit-more" data-dc="mem-all">Show all ' + rows.length + '</button>' : '') +
@@ -35,6 +39,8 @@
 
   DC.on('action:mem-add', () => { edit = 'new'; draft = ''; go('[data-mem-input]'); return true; });
   DC.on('action:mem-all', () => { all = true; DC.api.render(); return true; });
+  DC.on('action:mem-keep', el => { post('memory:keep', { i: +el.dataset.i }); return true; });
+  DC.on('action:mem-dismiss', el => { post('memory:dismiss', { i: +el.dataset.i }); return true; });
   DC.on('action:mem-open', () => { post('memory:open'); return true; });
   DC.on('action:mem-edit', el => { edit = +el.dataset.i; draft = mem(DC.api.state).facts[edit] || ''; go('[data-mem-input]'); return true; });
   DC.on('action:mem-del', el => { post('memory:remove', { i: +el.dataset.i }); return true; });

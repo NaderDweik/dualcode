@@ -558,7 +558,8 @@ test('DualCode sends a failed check straight to the worker and gives the reviewe
   assert.match(s.calls[1].prompt, /DualCode will run `pytest -q`/);
   assert.match(s.calls[2].prompt, /missing delimiter/);
   const job = engine.job(cwd), pkg = job.workflow.packages[0];
-  const log = '.dualcode/logs/' + job.startedAt + '-1.log';
+  const log = pkg.checkResult.log;
+  assert.match(log, new RegExp('^\\.dualcode/logs/' + job.startedAt + '-1-[\\w.-]+\\.log$'));
   assert.equal(pkg.failures, 1);
   assert.equal(pkg.checkResult.exit, 0);
   assert.ok(s.calls[3].prompt.includes('DualCode ran `' + command + '`: passed (exit 0). Full log: ' + log));

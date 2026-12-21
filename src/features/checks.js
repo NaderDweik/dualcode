@@ -16,7 +16,8 @@ function commandArgs(command) {
   return WITH_ARGS.test(line) || EXACT.test(line) ? line.split(' ') : null;
 }
 
-const logPath = (job, step) => '.dualcode/logs/' + job.startedAt + '-' + (step.index + 1) + '.log';
+// The profile id is part of the name: the two sides of a best-of-two package run the same step index.
+const logPath = (job, step, profile) => '.dualcode/logs/' + job.startedAt + '-' + (step.index + 1) + (profile ? '-' + String(profile.id || profile).replace(/[^\w.-]+|\.{2,}/g, '_').slice(0, 60) : '') + '.log';
 
 function tailOf(output, exit) {
   const lines = output.replace(/\x1b\[[0-9;]*m/g, '').trimEnd().split(/\r?\n/).slice(-60);
@@ -76,7 +77,9 @@ async function result({ step, profile, job, result, cfg, cwd, stepCwd, signal })
   try { data = parse(result.answer); } catch { return; }
   if (Object.hasOwn(data, 'blocked') || typeof data.report !== 'string' || !data.report.trim()) return;
   try {
-    result.checkResult = await runCheck(args, path.join(cwd, logPath(job, step)), { cwd: stepCwd || cwd, env: envFor(profile), signal });
+    const log = logPath(job, step, profile);
+    result.checkResult = await runCheck(args, path.join(cwd, log), { cwd: stepCwd || cwd, env: envFor(profile), signal });
+    result.checkResult.log = log;
   } catch (e) { result.checkResult = { exit: 1, tail: 'Could not run check: ' + e.message }; }
 }
 
@@ -91,8 +94,8 @@ function prompt(ctx) {
     ctx.text += '\n\nDualCode will run `' + pkg.checkCommand + '` after your report. Leave that check to DualCode.';
   }
   if (step.phase === 'review' && pkg.checkResult?.exit === 0) {
-    ctx.text += '\n\nDualCode ran `' + pkg.checkCommand + '`: passed (exit 0). Full log: ' + logPath(job, step) + '\nUse this result for the done-check unless you need to investigate further.';
+    ctx.text += '\n\nDualCode ran `' + pkg.checkCommand + '`: passed (exit 0). Full log: ' + (pkg.checkResult.log || logPath(job, step)) + '\nUse this result for the done-check unless you need to investigate further.';
   }
 }
 
-module.exports = { hooks: { result, prompt }, commandArgs, runCheck, tailOf };
+module.exports = { hooks: { result, prompt }, logPath, commandArgs, runCheck, tailOf };

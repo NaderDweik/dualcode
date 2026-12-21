@@ -146,7 +146,7 @@ test('parallel done-checks run in the worker folders and leave their logs in the
   for (const [index, pkg] of job.workflow.packages.entries()) {
     const cwd = workCwds.find(w => w.file === pkg.files).cwd;
     assert.notEqual(cwd, dir);
-    assert.deepEqual(pkg.checkResult, { exit: 0, tail: cwd });
-    assert.equal(fs.readFileSync(path.join(dir, '.dualcode/logs', job.startedAt + '-' + (index + 1) + '.log'), 'utf8').trim(), cwd);
+    assert.deepEqual({ exit: pkg.checkResult.exit, tail: pkg.checkResult.tail }, { exit: 0, tail: cwd });
+    assert.equal(fs.readFileSync(path.join(dir, pkg.checkResult.log), 'utf8').trim(), cwd);
   }
 });

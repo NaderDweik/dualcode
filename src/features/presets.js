@@ -62,18 +62,22 @@ const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, 
 async function setRoles(roles, ctx) {
   await ctx.vscode.workspace.getConfiguration('dualcode').update('roles', cleanRoles(roles, ctx.settings().profiles), ctx.vscode.ConfigurationTarget.Global);
 }
-async function restore(ctx) {
+// Puts the old chains back. Unless forced, only when the roles are still what we applied: a change the user made meanwhile stays.
+async function restore(ctx, force = false) {
   const r = ctx.context.globalState.get(KEY_RESTORE);
   if (!r) return;
   await ctx.context.globalState.update(KEY_RESTORE, undefined);
-  await ctx.vscode.workspace.getConfiguration('dualcode').update('roles', r.prev ?? undefined, ctx.vscode.ConfigurationTarget.Global);
+  const c = ctx.vscode.workspace.getConfiguration('dualcode');
+  if (!force && r.applied !== undefined && JSON.stringify(c.inspect('roles')?.globalValue ?? null) !== r.applied) return;
+  await c.update('roles', r.prev ?? undefined, ctx.vscode.ConfigurationTarget.Global);
 }
 // mode "next": until the task ends, then the old chains return. mode "default": written for good.
 async function apply(preset, mode, ctx) {
   const c = ctx.vscode.workspace.getConfiguration('dualcode'), gs = ctx.context.globalState;
+  const applied = JSON.stringify(cleanRoles(preset.roles, ctx.settings().profiles) ?? null);
   if (mode === 'next') {
-    if (!gs.get(KEY_RESTORE)) await gs.update(KEY_RESTORE, { prev: c.inspect('roles')?.globalValue ?? null, name: preset.name });
-    else await gs.update(KEY_RESTORE, { ...gs.get(KEY_RESTORE), name: preset.name });
+    if (!gs.get(KEY_RESTORE)) await gs.update(KEY_RESTORE, { prev: c.inspect('roles')?.globalValue ?? null, name: preset.name, applied });
+    else await gs.update(KEY_RESTORE, { ...gs.get(KEY_RESTORE), name: preset.name, applied });
   } else await gs.update(KEY_RESTORE, undefined);
   await setRoles(preset.roles, ctx);
   ctx.pushState();
@@ -187,7 +191,7 @@ async function taskEnd() { if (host) await restore(host); }
 const ok = ctx => !!ctx.root() && ctx.vscode.workspace.isTrusted;
 const messages = {
   'team:apply': async (m, ctx) => { const p = allPresets(ctx.settings()).find(x => x.id === m.id); if (p) await apply(p, m.mode === 'default' ? 'default' : 'next', ctx); },
-  'team:clear': async (m, ctx) => { await restore(ctx); ctx.pushState(); },
+  'team:clear': async (m, ctx) => { await restore(ctx, true); ctx.pushState(); },
   'team:save': async (m, ctx) => {
     const name = String(m.name || '').replace(/\s+/g, ' ').trim().slice(0, 30);
     if (!name) return;

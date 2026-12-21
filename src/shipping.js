@@ -52,11 +52,16 @@ function operations(run = exec, snapshot = snapshotTree) {
       throw Error((auth ? install + '\n' : '') + output);
     }
   }
-  async function request({ message, cwd }) {
-    const ref = reference(message.prompt, 'issues');
+  // Only a prompt that is just the reference ("#12", "Fix #12", an issue URL) is an issue; "#2 priority: …" is an ordinary task.
+  async function request(ctx) {
+    const { message, cwd } = ctx;
+    const whole = /^(?:(?:fix(?:es)?|resolve[sd]?|close[sd]?)\s+)?(#[1-9]\d*|https:\/\/github\.com\/\S+)$/i.exec(String(message.prompt || '').trim());
+    const ref = whole && reference(whole[1], 'issues', true);
     if (!ref) return;
     const { number, repo, rest } = ref;
-    const info = JSON.parse(await call(cwd, 'gh', ['issue', 'view', number, '--json', 'title,body,comments,labels,url', ...repo]));
+    let info;
+    try { info = JSON.parse(await call(cwd, 'gh', ['issue', 'view', number, '--json', 'title,body,comments,labels,url', ...repo])); }
+    catch (e) { (ctx.notices ||= []).push('Could not read issue #' + number + ' from GitHub (' + String(e.message).replace(/\s+/g, ' ').trim().slice(0, 200) + '). Running the task as typed.'); return; }
     message.source = { number, title: info.title, url: info.url, body: info.body, labels: info.labels?.map(l => l.name), comments: info.comments?.map(c => c.body) };
     message.prompt = 'Fix #' + number + ': ' + info.title + (rest ? '\n' + rest : '');
     message.mode = 'workflow';

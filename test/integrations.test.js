@@ -39,10 +39,10 @@ test('issue references are anchored, keep user instructions and preserve the URL
     await ops.request({ message: { prompt }, cwd: '/repo' });
   }
   assert.equal(calls.length, 0);
-  const message = { prompt: 'https://github.com/team/app/issues/123#issuecomment-2 keep the tests' };
+  const message = { prompt: 'https://github.com/team/app/issues/123#issuecomment-2' };
   await ops.request({ message, cwd: '/repo' });
   assert.deepEqual(calls[0], ['gh', 'issue', 'view', '123', '--json', 'title,body,comments,labels,url', '--repo', 'team/app']);
-  assert.equal(message.prompt, 'Fix #123: Blank totals\nkeep the tests');
+  assert.equal(message.prompt, 'Fix #123: Blank totals');
   assert.deepEqual(message.source.comments, ['Firefox only']);
   assert.equal(reference('9', 'pull', true).number, '9');
   assert.equal(reference('--help', 'pull', true), null);
@@ -51,7 +51,12 @@ test('issue references are anchored, keep user instructions and preserve the URL
 test('missing and signed-out gh include install and sign-in guidance', async () => {
   for (const code of ['ENOENT', 4]) {
     const ops = operations(async () => { throw Object.assign(Error('failed'), { code }); });
-    await assert.rejects(ops.request({ message: { prompt: '#123' } }), /https:\/\/cli.github.com\/.*gh auth login/);
+    const ctx = { message: { prompt: '#123' } };
+    await ops.request(ctx);
+    assert.equal(ctx.message.prompt, '#123', 'the task runs as typed');
+    assert.match(ctx.notices[0], /Running the task as typed/);
+    assert.match(ctx.notices[0], /Could not read issue #123/);
+    assert.match(ctx.notices[0], /cli\.github\.com/);
   }
 });
 

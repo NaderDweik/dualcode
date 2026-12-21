@@ -241,7 +241,7 @@ function createEngine(deps) {
       // pool: every profile that could take this step right now, in any role (a feature may pin one of them).
       const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude, options.pin), strictRoles: false }).ranked.map(r => r.profile);
       const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool, cwd: home });
-      const p = options.pin ? (effort ? { ...chosen, effort } : chosen) : route.profile; // a pinned step (best of two) keeps its model
+      const p = options.pin ? (route.profile?.id === chosen.id ? route.profile : effort ? { ...chosen, effort } : chosen) : route.profile; // a pinned step (best of two) keeps its profile id; route changes to that profile (tool servers, effort) still apply
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
         if (hit.answer) {
@@ -255,7 +255,7 @@ function createEngine(deps) {
       // A step restarted to take a note continues its own CLI session when the same profile has one; otherwise it starts over with the full prompt.
       if (resume?.session && resume.profile === p.id) { prompt.session = resume.session; prompt.text = 'Continue the same assignment from where you stopped. The user added a note, below. End with the same JSON answer the assignment asked for.'; }
       resume = null;
-      prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, home, store, text: prompt.text })).text;
+      prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, home, store, text: prompt.text, base: prompt.text })).text;
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
@@ -324,7 +324,7 @@ function createEngine(deps) {
     }
   }
 
-  const duel = createDuel({ perform: (...a) => perform(...a), rank, routeOptions, config, isolate, run, record, log, save, emit, now, accounts, markLimit: (...a) => markLimit(...a) });
+  const duel = createDuel({ hooks, perform: (...a) => perform(...a), rank, routeOptions, config, isolate, run, record, log, save, emit, now, accounts, markLimit: (...a) => markLimit(...a) });
 
   async function buildPrompt(runState, step, p, recovery, cwd = runState.cwd) {
     const { job } = runState;
@@ -505,8 +505,9 @@ function createEngine(deps) {
       if (active || getJob(cwd)?.startedAt !== previous?.startedAt) { log(cwd, { kind: 'notice', text: 'Another task started. Please try again.' }); return; }
       job = { baseline, source: message.source, goal: sent, preference, mode: direct ? 'direct' : 'workflow',
         workflow: direct ? null : message.workflow || createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
-        context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
+        duel: !!message.duel, context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
+      for (const n of request.notices || []) log(cwd, { kind: 'notice', text: n });
     }
     job.reason = ''; job.wake = 0; job.next = '';
     const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), steps: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, noDuel: new Set(), began: now() };
@@ -516,6 +517,7 @@ function createEngine(deps) {
     emit('state');
     let text = '';
     try {
+      if (message.onAccepted) await message.onAccepted();
       // A fresh baseline for a new workflow task (not chat, not resume), bounded like the end.
       if (!job.cost) { if (message.type !== 'resume' && job.mode !== 'direct') await boundedRefresh(); job.cost = costStart(); }
       await save(runState);

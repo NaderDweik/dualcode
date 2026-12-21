@@ -5,11 +5,17 @@
 let E = null;
 const flagKey = cwd => 'duel:v1:' + cwd;
 
+// The chip applies to the next task the user launches from the composer: it moves onto the launch message (and from there onto the job),
+// so direct mode, a blocked plan or a queued item never leaves it armed for, or takes it from, another task.
+async function goal({ cwd, message }) {
+  if (!message || message.type !== 'run' || message.queued || !E || !cwd || !E.store.get(flagKey(cwd), false)) return;
+  await E.store.update(flagKey(cwd), false);
+  if (message.mode !== 'direct') message.duel = true;
+}
+
 async function plan(ctx) {
-  const { workflow: w, job, cfg, cwd } = ctx;
+  const { workflow: w, job, cfg } = ctx;
   if (!w?.packages) return;
-  // The chip applies to one task: the first accepted plan takes it, and it stays on the job from then on.
-  if (!job.duel && E && cwd && E.store.get(flagKey(cwd), false)) { job.duel = true; await E.store.update(flagKey(cwd), false); }
   for (const p of w.packages) {
     if (job.duel) { if (p.kind === 'code' || p.kind === 'visual') p.duel = true; }
     else if (p.duel && !(cfg.eco === 'max' && p.complexity === 'hard')) delete p.duel; // a lead's pick counts only at "max", for hard packages
@@ -25,7 +31,7 @@ function view(ctx) {
 }
 
 module.exports = {
-  hooks: { plan, view },
+  hooks: { goal, plan, view },
   messages: {
     'duel:set': async (m, ctx) => {
       const cwd = ctx.root();

@@ -186,7 +186,7 @@ function createEngine(deps) {
     runState.writes = runState.writes.then(async () => {
       await store.update(k.job(runState.cwd), copy);
       const rel = config().progressFile;
-      if (rel && copy.mode === 'workflow') await progress(runState.cwd, rel, copy);
+      if (rel && copy.mode === 'workflow' && !copy.workflow?.readOnly) await progress(runState.cwd, rel, copy);
     });
     return runState.writes;
   }
@@ -213,7 +213,7 @@ function createEngine(deps) {
   function routeOptions(runState, step, exclude) {
     const cfg = config();
     const job = runState.job;
-    return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
+    return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: job.workflow?.packages[step.index]?.reviewer || job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
       inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
   }
@@ -301,7 +301,7 @@ function createEngine(deps) {
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
-      const auto = job.preference === 'auto';
+      const auto = job.preference === 'auto' && !job.workflow?.packages[step.index]?.reviewer;
       if (result.limit) {
         const until = await markLimit(p, result);
         exclude.add(p.account);
@@ -447,15 +447,16 @@ function createEngine(deps) {
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
     const cost = await costEnd(runState, job.mode !== 'direct'); // chat shows tokens only: no probe to wait for
     await save(runState);
-    const after = job.cached ? job.baseline : await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
+    const after = job.cached || job.workflow?.readOnly ? job.baseline : await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
     // Also exclude progress files configured outside .dualcode/.
     const own = String(config().progressFile || '').replace(/^\.\//, '');
     const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
-    await hooks.run('taskEnd', { job, cwd, files, cost, after, store, now: now() });
+    const report = {};
+    await hooks.run('taskEnd', { report, job, cwd, files, cost, after, store, now: now() });
     const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
-    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined, cost });
-    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files, cost });
+    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, ...report, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined, cost });
+    else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, ...report, files, cost });
     else if (job.mode === 'direct' && (cost?.accounts.length || cost?.tokens)) log(cwd, { kind: 'cost', cost });
     await remember(cwd, job, blocked ? 'blocked' : job.mode === 'direct' ? 'answered' : 'done', { files, cost });
     if (files.length) await store.update(k.undo(cwd), record ? { ...record, entryId: id, used: false } : null);
@@ -475,12 +476,17 @@ function createEngine(deps) {
       if (!message.quiet) log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
     } else {
       if (previous && !previous.finished) { log(cwd, { kind: 'notice', text: 'A task is still open here. Resume it or close it first.' }); return; }
+      const request = await hooks.run('request', { message, cwd, cfg });
+      if (request.errors?.length) { log(cwd, { kind: 'error', text: request.errors.join('\n') }); return; }
       const goal = String(message.prompt || '').trim();
       if (!goal || goal.length > 24000) { log(cwd, { kind: 'notice', text: 'Write a task of up to 24,000 characters.' }); return; }
       const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
       const memory = store.get(k.memory(cwd), {});
       const direct = message.mode === 'direct';
-      job = { baseline: await snapshot(cwd), goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
+      const baseline = message.workflow?.readOnly ? null : await snapshot(cwd);
+      if (active || getJob(cwd)?.startedAt !== previous?.startedAt) { log(cwd, { kind: 'notice', text: 'Another task started. Please try again.' }); return; }
+      job = { baseline, source: message.source, goal, preference, mode: direct ? 'direct' : 'workflow',
+        workflow: direct ? null : message.workflow || createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
         context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
@@ -496,7 +502,7 @@ function createEngine(deps) {
       if (!job.cost) { if (message.type !== 'resume' && job.mode !== 'direct') await boundedRefresh(); job.cost = costStart(); }
       await save(runState);
       if (automatic) await refreshUsage(true);
-      await isolate.prune(cwd);
+      if (!job.workflow?.readOnly) await isolate.prune(cwd);
       text = await execute(runState);
     } catch (error) {
       const capacity = error.capacity && !runState.controller.signal.aborted;

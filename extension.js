@@ -35,6 +35,7 @@ function settings() {
   const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
   return {
     profiles: list, problems,
+    mcpServers: c.get('mcpServers'), mcpForRoles: c.get('mcpForRoles'),
     customRoles, playbook: cleanPlaybook(c.get('playbook'), problems),
     chains: roleChains(list, c.get('roles') || {}, customRoles),
     efforts: roleEfforts(c.get('roles') || {}, customRoles),
@@ -75,7 +76,7 @@ function activeFile() {
 
 // What a feature module gets: the engine, the panel and VS Code.
 function featureCtx() {
-  return { engine, post, pushState, root, vscode, context: ctx, settings, notify: msg => vscode.window.showInformationMessage(msg) };
+  return { engine, post, prefill, pushState, root, vscode, context: ctx, settings, notify: msg => vscode.window.showInformationMessage(msg) };
 }
 
 function pushState() {

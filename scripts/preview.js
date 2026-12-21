@@ -82,6 +82,12 @@ const entries = [
 
 const report = entries.at(-1);
 report.t = now - 2 * H;
+const ship = { ...report, text: 'Fixed the usage totals after a refresh. Parser and routing tests pass.', files: report.files.slice(0, 2),
+  firstLook: 'Usage tab', deferred: [], issue: { number: '123', title: 'Usage resets on refresh' } };
+ship.shipping = { draft: true, message: require('../src/shipping').commitMessage({
+  goal: 'Fix usage totals after a refresh', workflow: { packages: [{ goal: 'Keep the last complete plan window' }, { goal: 'Route using the refreshed totals' }] }
+}, ship.files) };
+const shipPreview = { tab: 'session', width: 300, state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [ship] };
 const COST = { accounts: [{ account: 'Claude', label: 'Claude Opus', deltas: [{ label: 'Current session', delta: 6, reset: false }, { label: 'Weekly · All models', delta: 1, reset: false }, { label: 'Weekly · Opus only', delta: 3, reset: false }] },
   { account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 2, reset: false }] }], tokens: { read: 182000, cached: 165600, written: 6400 }, durationMs: 4 * 60000 };
 
@@ -138,6 +144,11 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
     fs.writeFileSync(file, harness(theme));
     for (const [name, setup] of Object.entries({
       session: { tab: 'session', state, entries },
+      'shipping': shipPreview,
+      'draft-pr': { ...shipPreview, after: () => document.querySelector('[data-dc="draftPR"]').click() },
+      'tools': { tab: 'team', width: 300, state: { ...state, ext: { tools: [
+        { name: 'project-docs', roles: ['lead', 'worker'] }, { name: 'browser', roles: ['worker'] }
+      ] } }, entries, scroll: '.mcp-tools' },
       usage: { tab: 'usage', state, entries },
       overhead: { tab: 'usage', state, entries, width: 300, after: () => { document.querySelector('.overhead').scrollIntoView({ behavior: 'instant', block: 'end' }); } },
       team: { tab: 'team', state, entries },

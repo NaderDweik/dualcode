@@ -1,5 +1,6 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
+//   request { message, cwd, cfg }             enrich a new launch before the checkpoint, throw to cancel
 //   route   { step, profile, job, cfg, attempts, ranked, pool, cwd }  may replace ctx.profile (model/effort) before a step runs; ranked = router order;
 //                                                pool = every profile able to take the step now, in any role
 //                                                (eligible only: [{profile, score, reason}]); set ctx.note to add text to the route line
@@ -9,7 +10,7 @@
 //   forget  { cwd, store }                      clear feature memory with the chat
 //   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
-//   taskEnd { job, cwd, files, cost, after, store, now }            once per finished task
+//   taskEnd { job, cwd, files, cost, after, store, now, report }  once per finished task; add fields to the final log entry via report
 //   usage   { account, windows, now }           after every account usage update (probe or stream)
 //   view    { view, job, cwd, cfg, history }     may add fields to view.ext for the panel
 function createHooks() {

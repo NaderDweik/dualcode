@@ -24,7 +24,7 @@
   };
   // Empty-state shortcuts. prompt(file) returns the task text, or '' when the row cannot run yet.
   const QUICK = [
-    { name: 'Fix the failing tests', note: 'Runs tests, fixes the cause',
+    { id: 'tests', name: 'Fix the failing tests', note: 'Runs tests, fixes the cause',
       prompt: () => 'Run the test suite, find why the failing tests fail, fix the root cause in the code (not the tests unless a test is wrong), and run the suite again until it passes.' },
     { name: 'Review my uncommitted changes', note: 'Read-only review, ranked by severity',
       prompt: () => 'Review my uncommitted changes (git diff and new files). Report bugs, risky edits and missing tests, ranked by severity, with file:line. Do not change any files.' },
@@ -876,7 +876,7 @@
       case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
         (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
         (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + costHtml(e.cost) + DC.html('report', e, state) + '</div></li>';
-      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + costHtml(e.cost) + '</div></li>';
+      case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + costHtml(e.cost) + DC.html('report', e, state) + '</div></li>';
       case 'cost': return costHtml(e.cost) ? '<li class="quiet">' + costHtml(e.cost) + '</li>' : '';
       default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
     }
@@ -1011,7 +1011,7 @@
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'history': hist.items = m.items || []; renderHistory(); break;
       case 'toast': toast(m.text); break;
-      case 'prefill': fillTask(m.text, false); break;
+      case 'prefill': if (m.text?.quick === 'tests') runQuick(QUICK.find(q => q.id === 'tests')); else fillTask(m.text, false); break;
       case 'saved': break;
       case 'models': cats[catKey(m.cli, m.configDir)] = m.catalog || null; if (state) { if (team.form) { team.form = { ...(readForm() || team.form), focus: '' }; renderTeam(); } else if (!teamBusy()) renderTeam(); } break;
     }

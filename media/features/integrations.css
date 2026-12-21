@@ -1,0 +1,12 @@
+.issue-chip { display: inline-block; max-width: 100%; padding: 3px 8px; border-radius: var(--r); border: 1px solid var(--line-strong); background: var(--raise); overflow-wrap: anywhere; font-size: 11px; }
+.mcp-list { border: 1px solid var(--line); border-radius: var(--r); padding: var(--s3); color: var(--muted); font-size: 12px; }
+.mcp-server { display: grid; gap: 2px; margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.mcp-server b { color: var(--fg); font-weight: 600; }
+.ship { margin-top: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s3); }
+.ship pre, .ship-dialog pre { margin: 0; padding: var(--s2); max-height: 15em; overflow: auto; background: var(--raise); border-radius: var(--r-sm); white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--mono); }
+.ship-dialog { width: min(440px, calc(100% - 16px)); max-height: calc(100% - 24px); max-width: none; padding: 0; border-radius: var(--r); border: 1px solid var(--line-strong); background: var(--vscode-editor-background); color: var(--fg); }
+.ship-dialog::backdrop { background: color-mix(in srgb, var(--vscode-sideBar-background) 76%, transparent); }
+.ship-dialog .mform { margin: 0; font-size: 12px; overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); }
+.ship-dialog input, .ship-dialog textarea { min-width: 0; }
+.ship-dialog .ship-error { color: var(--bad); }
+.ship-warning { color: var(--warn); }

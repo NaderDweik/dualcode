@@ -167,7 +167,7 @@
     renderTask();
     renderEmpty();
     renderUsage();
-    renderTeam();
+    if (!teamBusy()) renderTeam();
   }
 
   function renderPicker() {
@@ -317,25 +317,158 @@
       (rows.length > 1 ? '<tfoot><tr><td>Total</td><td>' + tot.turns + '</td><td>' + fmt(read) + '<small>' + (read ? Math.round(tot.cacheRead / read * 100) : 0) + '% cached</small></td><td>' + fmt(tot.output) + '</td></tr></tfoot>' : '') + '</table>';
   }
 
+  // ——— team editing ———
+  const T = window.DualTeam;
+  const MODEL_HINT = { claude: 'opus', codex: 'gpt-5-codex', gemini: 'gemini-2.5-pro' };
+  const team = { form: null, menu: null, rename: null, drag: null, say: '' };
+  const teamBusy = () => !!(team.form || team.menu || team.rename || team.drag);
+  const chainsOf = () => JSON.parse(JSON.stringify(state.chains));
+  function setRoles(chains, focus) {
+    state.chains = chains; team.say = focus?.say || '';
+    vscode.postMessage({ type: 'setRoles', roles: chains });
+    renderTeam();
+    if (focus) { const el = document.querySelector('.chip[data-role="' + focus.role + '"][data-id="' + CSS.escape(focus.id) + '"]'); if (el) el.focus(); }
+  }
+  const profileEdit = p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, configDir: p.configDir || '', roles: p.roles || [], enabled: p.enabled });
+  const saveProfiles = list => vscode.postMessage({ type: 'saveProfiles', profiles: list });
+
   function renderTeam() {
-    const dot = id => {
-      const p = profileById(id), st = accountStatus(state.accounts[p?.account]);
-      return '<span class="d ' + st.tone + '"></span>';
-    };
-    const roles = Object.keys(ROLE_TEXT).map(r => '<div class="role"><div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div><div class="chain">' +
-      (state.chains[r] || []).map((id, i) => (i ? '<span class="sep">then</span>' : '') + '<span class="chip">' + dot(id) + esc(label(id)) + '</span>').join('') + '</div></div>').join('');
+    const dot = id => '<span class="d ' + accountStatus(state.accounts[profileById(id)?.account]).tone + '"></span>';
+    const roles = Object.keys(ROLE_TEXT).map(r => {
+      const chain = state.chains[r] || [];
+      const free = state.profiles.filter(p => p.enabled && !chain.includes(p.id));
+      const chips = chain.map((id, i) => (i ? '<span class="sep">then</span>' : '') +
+        '<span class="chip" draggable="true" tabindex="0" data-role="' + r + '" data-i="' + i + '" data-id="' + esc(id) + '" title="Drag, or Alt+←/→ to reorder">' + dot(id) + '<span class="cl">' + esc(label(id)) + '</span>' +
+        (chain.length > 1 ? '<button class="x" tabindex="-1" data-rm="' + r + '" data-id="' + esc(id) + '" aria-label="Remove ' + esc(label(id)) + ' from ' + ROLE_TEXT[r][0] + '">×</button>' : '') + '</span>').join('');
+      const menu = team.menu === r ? '<div class="menu" role="menu">' + (free.length ? free.map(p => '<button role="menuitem" data-addto="' + r + '" data-id="' + esc(p.id) + '">' + dot(p.id) + esc(p.label) + '</button>').join('') : '<span class="none">Every model is already here</span>') + '</div>' : '';
+      return '<div class="role"><div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div><div class="chain" data-role="' + r + '">' + chips +
+        '<span class="addwrap"><button class="chip add" data-menu="' + r + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '">+ Add</button>' + menu + '</span></div></div>';
+    }).join('');
+    const rows = state.profiles.map(p => {
+      const st = accountStatus(state.accounts[p.account]);
+      const name = team.rename === p.id ? '<input class="in rename" data-rename="' + esc(p.id) + '" value="' + esc(p.label) + '" maxlength="40" aria-label="Model name">'
+        : '<span class="mn">' + esc(p.label) + '</span>';
+      const sub = esc(p.cli + (p.model ? ' · ' + p.model : '')) + (p.configDir ? '<span class="dir"> · ' + esc(p.configDir) + '</span>' : '');
+      return '<li class="mrow' + (p.enabled ? '' : ' off') + '"><span class="d ' + st.tone + '" title="' + esc(st.text) + '"></span><div class="mt">' + name + '<span class="ms" title="' + esc(p.configDir || '') + '">' + sub + '</span></div>' +
+        '<button class="switch" role="switch" aria-checked="' + p.enabled + '" data-toggle="' + esc(p.id) + '" aria-label="' + esc(p.label) + ' enabled"><i></i></button>' +
+        '<span class="addwrap"><button class="icon-btn more-btn" data-more="' + esc(p.id) + '" aria-haspopup="menu" aria-label="More for ' + esc(p.label) + '">…</button>' +
+        (team.menu === 'm:' + p.id ? '<div class="menu right" role="menu"><button role="menuitem" data-rename-go="' + esc(p.id) + '">Rename</button><button role="menuitem" data-remove="' + esc(p.id) + '">Remove…</button></div>' : '') + '</span></li>';
+    }).join('');
+    const f = team.form;
+    const form = !f ? '<div class="row-actions"><button class="btn" data-addmodel="1">+ Add model</button></div>' :
+      '<form class="mform" id="mform" novalidate>' +
+      '<label>Name<input class="in" name="label" value="' + esc(f.label) + '" maxlength="40" placeholder="Claude Opus (work)" autocomplete="off"></label>' +
+      '<label>CLI<select class="in" name="cli">' + state.clis.map(c => '<option value="' + esc(c.id) + '"' + (c.id === f.cli ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></label>' +
+      '<label>Model<input class="in" name="model" value="' + esc(f.model) + '" placeholder="' + esc(MODEL_HINT[f.cli] || 'CLI default') + '" autocomplete="off" spellcheck="false"></label>' +
+      '<label><span>Config folder <em>optional</em></span><input class="in" name="configDir" value="' + esc(f.configDir) + '" placeholder="~/.claude-work" autocomplete="off" spellcheck="false"><small>Use a different folder to add a second subscription of the same CLI.</small></label>' +
+      '<fieldset><legend>Roles</legend>' + Object.keys(ROLE_TEXT).map(r => '<label class="ck"><input type="checkbox" name="role" value="' + r + '"' + (f.roles.includes(r) ? ' checked' : '') + '>' + ROLE_TEXT[r][0] + '</label>').join('') + '</fieldset>' +
+      '<div class="ferr" role="alert">' + esc(f.error || '') + '</div>' +
+      '<div class="row-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancelform="1">Cancel</button></div></form>';
     const rules = [['Quality', 'Holds up next to the best real product; nothing generic.'], ['Evidence', 'Done means a check that actually ran and passed.'],
       ['Escalation', 'Retry with review notes, then one tier up, then the lead.'], ['Tokens', 'Bounded handoffs, no transcripts, cached sessions reused.'],
       ['Autonomy', 'No questions mid-run; decisions are logged.'], ['Boundaries', 'No spending, accounts, publishing, commits or deletes. Listed for you instead.']];
-    $('team').innerHTML = '<div class="section-head"><h2>Roles</h2><span class="hint">First choice first</span></div><div class="roles">' + roles + '</div>' +
+    $('team').innerHTML = '<div class="section-head"><h2>Roles</h2><span class="hint">First choice first</span></div><div class="roles">' + roles + '</div><div class="sr" aria-live="polite">' + esc(team.say) + '</div>' +
       (state.problems.length ? '<div class="problems">' + state.problems.map(esc).join('<br>') + '</div>' : '') +
-      '<div class="row-actions"><button class="btn" data-act="settings">Edit profiles and roles</button></div>' +
+      '<div class="section-head"><h2>Models</h2><button class="link" data-act="settings">Open settings JSON</button></div><ul class="models">' + rows + '</ul>' + form +
       '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div><ul class="rules">' +
       rules.map(([k, v]) => '<li><b>' + k + '</b><span>' + v + '</span></li>').join('') + '</ul>' +
       '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
       '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>' +
       '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>';
+    const m = $('team').querySelector('.menu');
+    if (m) { const r = m.getBoundingClientRect(); if (r.right > window.innerWidth - 8) m.style.left = Math.min(0, window.innerWidth - 8 - r.right) + 'px'; const first = m.querySelector('button'); if (first) first.focus(); }
+    const ri = $('team').querySelector('.rename'); if (ri) { ri.focus(); ri.select(); }
+    if (f && f.focus) { const el = $('team').querySelector('[name="' + f.focus + '"]'); if (el) el.focus(); f.focus = ''; }
   }
+  const closeMenu = () => { if (team.menu) { const o = team.menu; team.menu = null; renderTeam(); const b = $('team').querySelector(o.startsWith('m:') ? '[data-more="' + CSS.escape(o.slice(2)) + '"]' : '[data-menu="' + o + '"]'); if (b) b.focus(); } };
+  function readForm() {
+    const fm = $('mform'); if (!fm) return null;
+    return { label: fm.label.value, cli: fm.cli.value, model: fm.model.value.trim(), configDir: fm.configDir.value.trim(), roles: [...fm.querySelectorAll('[name="role"]:checked')].map(c => c.value) };
+  }
+  function submitForm() {
+    const f = readForm(); if (!f) return;
+    const err = T.validate(f, state.profiles, state.clis);
+    if (err) { team.form = { ...f, error: err, focus: 'label' }; renderTeam(); return; }
+    const id = T.uniqueId(f.label, state.profiles.map(p => p.id));
+    team.form = null;
+    // Ticked roles also join the chains, so what the panel shows is what runs.
+    const chains = chainsOf(); for (const r of f.roles) if (!chains[r].includes(id)) chains[r].push(id);
+    vscode.postMessage({ type: 'saveProfiles', roles: chains, profiles: state.profiles.map(profileEdit).concat({ id, label: f.label.trim(), cli: f.cli, model: f.model, configDir: f.configDir, roles: f.roles, enabled: true }) });
+    renderTeam();
+  }
+
+  const teamEl = () => $('team');
+  teamEl().addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) { return; }
+    const d = t.dataset;
+    if (d.rm) { const c = chainsOf(); c[d.rm] = c[d.rm].filter(id => id !== d.id); return setRoles(c, { say: label(d.id) + ' removed from ' + ROLE_TEXT[d.rm][0] }); }
+    if (d.menu) { team.menu = team.menu === d.menu ? null : d.menu; return renderTeam(); }
+    if (d.addto) { const c = chainsOf(); c[d.addto].push(d.id); team.menu = null; return setRoles(c, { role: d.addto, id: d.id, say: label(d.id) + ' added to ' + ROLE_TEXT[d.addto][0] }); }
+    if (d.more) { team.menu = team.menu === 'm:' + d.more ? null : 'm:' + d.more; return renderTeam(); }
+    if (d.renameGo) { team.menu = null; team.rename = d.renameGo; return renderTeam(); }
+    if (d.remove) { team.menu = null; renderTeam(); return vscode.postMessage({ type: 'removeProfile', id: d.remove }); }
+    if (d.toggle) { return saveProfiles(state.profiles.map(p => ({ ...profileEdit(p), enabled: p.id === d.toggle ? !p.enabled : p.enabled }))); }
+    if (d.addmodel) { const cli = state.clis[0]?.id || 'claude'; team.form = { label: '', cli, model: '', configDir: '', roles: ['worker'], error: '', focus: 'label' }; return renderTeam(); }
+    if (d.cancelform) { team.form = null; return renderTeam(); }
+  });
+  teamEl().addEventListener('submit', e => { e.preventDefault(); submitForm(); });
+  teamEl().addEventListener('change', e => { if (e.target.name === 'cli') { team.form = { ...readForm(), error: '', focus: 'model' }; renderTeam(); } });
+  teamEl().addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (team.menu) { e.preventDefault(); return closeMenu(); }
+      if (team.rename) { team.rename = null; return renderTeam(); }
+      if (team.form) { team.form = null; return renderTeam(); }
+    }
+    const ri = e.target.closest?.('.rename');
+    if (ri && e.key === 'Enter') { e.preventDefault(); const v = ri.value.trim(), id = ri.dataset.rename; team.rename = null; if (v) return saveProfiles(state.profiles.map(p => ({ ...profileEdit(p), label: p.id === id ? v : p.label }))); return renderTeam(); }
+    const menu = e.target.closest?.('.menu');
+    if (menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault(); const items = [...menu.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); return;
+    }
+    const chip = e.target.closest?.('.chip[data-id]');
+    if (!chip || e.target !== chip) return;
+    const r = chip.dataset.role, i = Number(chip.dataset.i), c = chainsOf();
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const to = e.key === 'ArrowLeft' ? i - 1 : i + 1;
+      if (to < 0 || to >= c[r].length) return;
+      c[r] = T.move(c[r], i, e.key === 'ArrowLeft' ? i - 1 : i + 2);
+      return setRoles(c, { role: r, id: chip.dataset.id, say: label(chip.dataset.id) + ' moved to position ' + (to + 1) + ' of ' + c[r].length + ' in ' + ROLE_TEXT[r][0] });
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && c[r].length > 1) { e.preventDefault(); c[r].splice(i, 1); setRoles(c, { say: label(chip.dataset.id) + ' removed from ' + ROLE_TEXT[r][0] }); }
+  });
+  document.addEventListener('click', e => { if (team.menu && !e.target.closest('.menu, [data-menu], [data-more]')) { team.menu = null; renderTeam(); } });
+  // Drag and drop inside one chain; the marker shows the line where the chip will land.
+  const dropAt = e => {
+    if (!team.drag) return null;
+    const box = e.target.closest('.chain');
+    let chip = e.target.closest('.chip[data-id]');
+    if (!chip && box && box.dataset.role === team.drag.role) { const all = box.querySelectorAll('.chip[data-id]'); chip = all[all.length - 1]; if (chip) return { chip, at: all.length, after: true }; }
+    if (!chip || chip.dataset.role !== team.drag.role) return null;
+    const rc = chip.getBoundingClientRect(), after = e.clientX > rc.left + rc.width / 2;
+    return { chip, at: Number(chip.dataset.i) + (after ? 1 : 0), after };
+  };
+  const clearMarks = () => teamEl().querySelectorAll('.drop-before, .drop-after').forEach(n => n.classList.remove('drop-before', 'drop-after'));
+  teamEl().addEventListener('dragstart', e => {
+    const chip = e.target.closest?.('.chip[data-id]'); if (!chip) return;
+    team.drag = { role: chip.dataset.role, i: Number(chip.dataset.i) };
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', chip.dataset.id);
+    requestAnimationFrame(() => chip.classList.add('dragging'));
+  });
+  teamEl().addEventListener('dragover', e => {
+    const d = dropAt(e); if (!d) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move'; clearMarks();
+    if (d.at !== team.drag.i && d.at !== team.drag.i + 1) d.chip.classList.add(d.after ? 'drop-after' : 'drop-before');
+  });
+  teamEl().addEventListener('drop', e => {
+    const d = dropAt(e), from = team.drag; if (!d || !from) return;
+    e.preventDefault(); team.drag = null; clearMarks();
+    const c = chainsOf(), id = c[from.role][from.i];
+    c[from.role] = T.move(c[from.role], from.i, d.at);
+    setRoles(c, { say: label(id) + ' moved in ' + ROLE_TEXT[from.role][0] });
+  });
+  teamEl().addEventListener('dragend', () => { team.drag = null; clearMarks(); teamEl().querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging')); if (state) renderTeam(); });
 
   // ——— log ———
   function changesHtml(files, e) {
@@ -488,6 +621,7 @@
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'toast': toast(m.text); break;
       case 'prefill': fillTask(m.text, false); break;
+      case 'saved': break;
     }
   });
 

@@ -281,8 +281,8 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .role-name { font-size: 12px; font-weight: 600; padding-top: 3px; }
 .role-name small { display: block; font-weight: 400; font-size: 10.5px; color: var(--faint); line-height: 1.35; }
 .chain { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 11px; font-size: 11.5px; white-space: nowrap; }
-.chip:first-child { border-color: var(--fg); }
+.chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 11px; font-size: 11.5px; white-space: nowrap; }
+.chain > .chip:first-child { border-color: var(--fg); }
 .chip .d { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .chip .d.ok { background: var(--ok); } .chip .d.bad { background: var(--bad); } .chip .d.wait { background: var(--warn); }
 .chain .sep { color: var(--faint); font-size: 11px; }
@@ -324,3 +324,55 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 }
 .changes .link[data-act="undo"] { color: var(--muted); }
 .changes .link[data-act="undo"]:hover { color: var(--vscode-textLink-foreground); }
+
+/* ——— team editing ——— */
+.chip[draggable] { cursor: grab; user-select: none; background: transparent; color: inherit; font: inherit; font-size: 11.5px; }
+.chip[draggable]:hover { background: var(--raise); }
+.chip .cl { overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.chip.dragging { opacity: .4; }
+.chip .x { display: none; width: 14px; height: 14px; margin: 0 -4px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 13px; line-height: 14px; cursor: pointer; }
+.chip:hover .x, .chip:focus-within .x, .chip:focus .x { display: block; }
+.chip .x:hover { background: var(--raise-2); color: var(--fg); }
+.chip.drop-before::before, .chip.drop-after::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 2px; border-radius: 1px; background: var(--accent); }
+.chip.drop-before::before { left: -4px; } .chip.drop-after::after { right: -4px; }
+.chip.add { padding: 0 8px; border-style: dashed; color: var(--muted); cursor: pointer; background: transparent; font: inherit; font-size: 11.5px; }
+.chip.add:hover, .chip.add[aria-expanded="true"] { color: var(--fg); background: var(--raise); }
+.addwrap { position: relative; display: inline-flex; }
+.menu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 150px; max-width: 240px; padding: 4px; display: grid; gap: 1px; border-radius: var(--r); background: var(--vscode-dropdown-background, var(--vscode-editor-background)); color: var(--vscode-dropdown-foreground, var(--fg)); box-shadow: 0 2px 10px color-mix(in srgb, #000 35%, transparent), 0 0 0 1px var(--line); }
+.menu.right { left: auto; right: 0; }
+.menu button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
+.menu button:hover, .menu button:focus-visible { background: var(--vscode-list-hoverBackground, var(--raise-2)); outline: 1px solid var(--focus); outline-offset: -1px; }
+.menu .none { padding: 4px 8px; font-size: 11px; color: var(--faint); }
+.menu .d { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.menu .d.ok { background: var(--ok); } .menu .d.bad { background: var(--bad); } .menu .d.wait { background: var(--warn); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.section-head .link { font-size: 11px; }
+.models { list-style: none; margin: 0; padding: 0; display: grid; }
+.mrow { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 24px; align-items: center; gap: var(--s2); min-height: 36px; padding: 2px 0; border-radius: var(--r-sm); }
+.mrow:hover { background: var(--raise); }
+.mrow.off .mt { opacity: .55; }
+.mrow .d { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); margin-left: 2px; }
+.mrow .d.ok { background: var(--ok); } .mrow .d.bad { background: var(--bad); } .mrow .d.wait { background: var(--warn); }
+.mt { display: grid; min-width: 0; line-height: 1.35; }
+.mn { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-btn { font-size: 14px; line-height: 1; letter-spacing: 1px; cursor: pointer; opacity: .55; }
+.mrow:hover .more-btn, .more-btn:focus-visible, .more-btn[aria-expanded] { opacity: 1; }
+.switch { position: relative; width: 26px; height: 14px; padding: 0; border: 1px solid var(--vscode-checkbox-border, var(--line-strong)); border-radius: 8px; background: transparent; cursor: pointer; transition: background .15s, border-color .15s; }
+.switch i { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: transform .15s var(--ease), background .15s; }
+.switch[aria-checked="true"] { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+.switch[aria-checked="true"] i { transform: translateX(12px); background: var(--vscode-button-foreground, #fff); }
+.in { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--vscode-input-border, var(--line-strong)); border-radius: var(--r-sm); background: var(--vscode-input-background, var(--raise)); color: var(--vscode-input-foreground, var(--fg)); font-size: 12px; }
+.in::placeholder { color: var(--vscode-input-placeholderForeground, var(--faint)); }
+.in:focus { outline: 1px solid var(--focus); outline-offset: -1px; border-color: var(--focus); }
+.rename { height: 22px; }
+.mform { display: grid; gap: var(--s2); margin-top: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--raise); }
+.mform label { display: grid; gap: 3px; font-size: 11px; color: var(--muted); }
+.mform label em { font-style: normal; color: var(--faint); }
+.mform small { font-size: 10.5px; color: var(--faint); line-height: 1.35; }
+.mform fieldset { display: flex; flex-wrap: wrap; gap: 4px var(--s3); margin: 0; padding: 0; border: 0; }
+.mform legend { padding: 0; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
+.mform label.ck { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); font-size: 12px; }
+.mform .row-actions { margin-top: var(--s1); }
+.ferr { min-height: 0; font-size: 11px; color: var(--bad); }
+.ferr:empty { display: none; }

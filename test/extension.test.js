@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dualcode-ext-'));
-const posted = [], commands = {}, statusBars = [], notices = [], settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
+const writes = [], posted = [], commands = {}, statusBars = [], notices = [], settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
 let provider, onMessage;
 const memento = () => { const m = new Map(); return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => { m.set(k, v); } }; };
 const event = () => () => ({ dispose() {} });
@@ -17,7 +17,7 @@ const fake = {
   workspace: {
     workspaceFolders: [{ uri: { fsPath: folder } }], isTrusted: true,
     asRelativePath: (u, inc) => path.relative(folder, u.fsPath || u),
-    getConfiguration: () => ({ get: k => settings[k] }),
+    getConfiguration: () => ({ get: k => settings[k], update: async (k, v, target) => { writes.push([k, v, target]); settings[k] = v; } }),
     onDidChangeConfiguration: event(), onDidChangeWorkspaceFolders: event(), onDidGrantWorkspaceTrust: event(),
     fs: { stat: async () => { throw new Error('missing'); }, writeFile: async () => {} }
   },
@@ -27,6 +27,7 @@ const fake = {
     onDidChangeActiveTextEditor: event(),
     createStatusBarItem: (align, priority) => { const item = { alignment: align, priority, text: '', tooltip: '', command: '', name: '', show() { item.shown = true; }, hide() {}, dispose() {} }; statusBars.push(item); return item; }
   },
+  ConfigurationTarget: { Global: 1 },
   StatusBarAlignment: { Left: 1, Right: 2 },
   MarkdownString: class { constructor(value = '') { this.value = value; } appendMarkdown(s) { this.value += s; return this; } },
   commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, executeCommand: async () => {} }
@@ -179,4 +180,50 @@ test('Getting Started: every walkthrough media file ships in the package', () =>
   assert.equal(media.length, 4);
   for (const rel of media) assert.ok(fs.existsSync(path.join(__dirname, '..', rel)), rel + ' is missing');
   assert.ok(!media.some(rel => rel.startsWith('docs/')), 'docs/ is excluded from the package');
+});
+
+test('setRoles and saveProfiles write settings, materializing defaults', async () => {
+  const keep = settings.profiles;
+  writes.length = 0;
+  await onMessage({ type: 'setRoles', roles: { lead: ['fake', 'ghost'], supervisor: ['fake'], worker: ['fake'], reviewer: [] } });
+  assert.deepEqual(writes[0], ['roles', { lead: ['fake'], supervisor: ['fake'], worker: ['fake'], reviewer: [] }, 1]);
+  assert.equal(posted.filter(m => m.type === 'state').at(-1).state.clis.some(c => c.id === 'claude'), true);
+  // No custom profiles: defaults are materialized before the change.
+  settings.profiles = [];
+  writes.length = 0;
+  const defaults = require('../src/profiles').DEFAULT_PROFILES;
+  await onMessage({ type: 'saveProfiles', profiles: defaults.map(p => ({ id: p.id, label: p.id === 'haiku' ? 'Fast' : p.label, enabled: p.id !== 'gemini' })) });
+  const saved = writes.find(w => w[0] === 'profiles')[1];
+  assert.equal(saved.length, defaults.length);
+  assert.equal(saved.find(p => p.id === 'haiku').label, 'Fast');
+  assert.equal(saved.find(p => p.id === 'haiku').model, 'haiku', 'untouched fields kept');
+  assert.equal(saved.find(p => p.id === 'gemini').enabled, false);
+  // A new model with its own config folder, joining the worker chain.
+  writes.length = 0;
+  await onMessage({ type: 'saveProfiles', roles: { worker: ['claude2'] }, profiles: [...saved, { id: 'claude2', label: 'Claude 2', cli: 'claude', model: 'opus', configDir: '~/.c2', roles: ['worker'], enabled: true }] });
+  assert.equal(writes.find(w => w[0] === 'profiles')[1].at(-1).configDir, '~/.c2');
+  assert.deepEqual(writes.find(w => w[0] === 'roles')[1].worker, ['claude2']);
+  // Invalid input is refused with a toast and nothing is written.
+  writes.length = 0;
+  await onMessage({ type: 'saveProfiles', profiles: [{ id: 'Bad Id', label: 'x', cli: 'claude' }] });
+  assert.equal(writes.length, 0);
+  assert.ok(posted.filter(m => m.type === 'toast').length);
+  settings.profiles = keep;
+});
+
+test('removeProfile asks first and drops the profile from chains', async () => {
+  const keep = settings.profiles, keepRoles = settings.roles;
+  settings.profiles = [{ id: 'a', label: 'A', cli: 'claude' }, { id: 'b', label: 'B', cli: 'codex' }];
+  settings.roles = { lead: ['a', 'b'] };
+  writes.length = 0; notices.length = 0;
+  await onMessage({ type: 'removeProfile', id: 'b' });
+  assert.equal(writes.length, 0, 'declined');
+  assert.equal(notices.at(-1).args[1].modal, true);
+  const ask = fake.window.showWarningMessage;
+  fake.window.showWarningMessage = async () => 'Remove';
+  await onMessage({ type: 'removeProfile', id: 'b' });
+  fake.window.showWarningMessage = ask;
+  assert.deepEqual(writes.find(w => w[0] === 'profiles')[1].map(p => p.id), ['a']);
+  assert.deepEqual(writes.find(w => w[0] === 'roles')[1].lead, ['a']);
+  settings.profiles = keep; settings.roles = keepRoles;
 });

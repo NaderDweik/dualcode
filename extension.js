@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { profiles, roleChains, findCli, envFor, CLI_INFO } = require('./src/profiles');
+const { profiles, roleChains, findCli, envFor, CLI_INFO, DEFAULT_PROFILES } = require('./src/profiles');
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
@@ -14,6 +14,7 @@ const { changedFiles, snapshotTree, undoFiles, writeProgress, readProjectRules }
 
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+const { mergeProfiles, validateList, cleanRoles } = require('./src/teamedit');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 const PHASES = { plan: 'Plan', work: 'Build', review: 'Review', final: 'Final' };
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -60,7 +61,10 @@ function activeFile() {
 function pushState() {
   updateStatus();
   if (!view) return;
-  post('state', { state: { ...engine.view(root()), trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '', activeFile: activeFile() } });
+  const v = engine.view(root()), cfg = settings();
+  const dirs = Object.fromEntries(cfg.profiles.map(p => [p.id, p.configDir]));
+  const clis = Object.entries(CLI_INFO).filter(([id]) => id !== 'stdio').map(([id, i]) => ({ id, label: i.label }));
+  post('state', { state: { ...v, profiles: (v.profiles || []).map(p => ({ ...p, configDir: dirs[p.id] || '' })), clis, trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '', activeFile: activeFile() } });
 }
 
 // Status bar: what DualCode is doing right now, with plan usage in the tooltip.
@@ -121,7 +125,7 @@ function html(webview) {
   const nonce = randomBytes(16).toString('base64');
   return fs.readFileSync(path.join(ctx.extensionPath, 'media', 'panel.html'), 'utf8')
     .replaceAll('{{CSP}}', webview.cspSource).replaceAll('{{NONCE}}', nonce)
-    .replaceAll('{{STYLE}}', uri('panel.css')).replaceAll('{{SCRIPT}}', uri('panel.js'));
+    .replaceAll('{{TEAM}}', uri('team.js')).replaceAll('{{STYLE}}', uri('panel.css')).replaceAll('{{SCRIPT}}', uri('panel.js'));
 }
 
 // Opens the panel and puts text in the task box; kept until the webview is ready if it is not up yet.
@@ -191,6 +195,33 @@ async function onMessage(m) {
     case 'signin': return signIn(m.profile);
     case 'install': return install(m.profile);
     case 'walkthrough': return vscode.commands.executeCommand('dualcode.walkthrough');
+    case 'setRoles': {
+      const c = vscode.workspace.getConfiguration('dualcode');
+      await c.update('roles', cleanRoles(m.roles, settings().profiles), vscode.ConfigurationTarget.Global);
+      pushState(); return;
+    }
+    case 'saveProfiles': case 'removeProfile': {
+      const c = vscode.workspace.getConfiguration('dualcode');
+      const raw = c.get('profiles');
+      const current = Array.isArray(raw) && raw.length ? raw : DEFAULT_PROFILES;
+      let incoming = m.profiles, roles = m.roles && typeof m.roles === 'object' ? m.roles : undefined;
+      if (m.type === 'removeProfile') {
+        const gone = current.find(p => p?.id === m.id);
+        if (!gone) return;
+        const ok = await vscode.window.showWarningMessage('Remove “' + (gone.label || gone.id) + '” from DualCode?', { modal: true, detail: 'It leaves every role chain. Your CLI sign-in is not touched.' }, 'Remove');
+        if (ok !== 'Remove') return;
+        incoming = current.filter(p => p?.id !== m.id);
+        const chains = c.get('roles');
+        if (chains && typeof chains === 'object') roles = chains;
+      }
+      const list = mergeProfiles(raw, incoming);
+      const problems = validateList(list);
+      if (problems.length) { post('toast', { text: problems[0] }); vscode.window.showWarningMessage('DualCode: ' + problems.join(' ')); pushState(); return; }
+      await c.update('profiles', list, vscode.ConfigurationTarget.Global);
+      if (roles) await c.update('roles', cleanRoles(roles, list), vscode.ConfigurationTarget.Global);
+      post('saved', { ok: true });
+      pushState(); return;
+    }
     case 'settings': return vscode.commands.executeCommand('workbench.action.openSettings', '@ext:naderdweik.dualcode');
     case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder');
     case 'openProgress': {

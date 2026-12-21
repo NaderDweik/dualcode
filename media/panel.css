@@ -390,6 +390,9 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .sel::after { content: ""; position: absolute; right: 9px; top: 50%; width: 5px; height: 5px; margin-top: -4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
 .sel select.in:disabled { opacity: .6; cursor: default; }
 .sel select.in option { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
+/* Provider headings in native menus: without this Chromium paints them white with the inherited light text. */
+select optgroup { color: var(--vscode-dropdown-foreground, var(--fg)); background: var(--vscode-dropdown-background, var(--raise)); font-weight: 600; font-style: normal; }
+select option { color: var(--vscode-dropdown-foreground, var(--fg)); background: var(--vscode-dropdown-background, var(--raise)); font-weight: 400; }
 .mform .mnote { min-height: 14px; margin-top: -1px; }
 .mform .row-actions { margin-top: var(--s1); }
 .ferr { min-height: 0; font-size: 11px; color: var(--bad); }

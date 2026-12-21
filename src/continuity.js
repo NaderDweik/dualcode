@@ -76,23 +76,32 @@ function changedFiles(cwd, timeout = 4000) {
 }
 
 // Working-tree snapshot: path -> {s: added|modified|deleted, h: sha1 of bytes | 'deleted'}. null outside git. Never throws.
-function snapshotTree(cwd, timeout = 8000, cap = 2000) {
-  return new Promise(resolve => cp.execFile('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, timeout, maxBuffer: 1 << 24 }, async (err, out) => {
-    if (err) return resolve(null);
-    try {
-      const parts = String(out).split('\0'), found = [];
-      for (let i = 0; i < parts.length && found.length < cap; i++) {
-        const l = parts[i];
-        if (l.length < 4) continue;
-        const xy = l.slice(0, 2), file = l.slice(3);
-        if (/[RC]/.test(xy)) { found.push([file, 'added']); const old = parts[++i]; if (old && xy[0] === 'R') found.push([old, 'deleted']); continue; }
-        found.push([file, xy === '??' || /A/.test(xy) ? 'added' : /D/.test(xy) ? 'deleted' : 'modified']);
-      }
-      const snap = {};
-      for (const [file, status] of found) snap[file] = { s: status, h: await fileHash(path.join(cwd, file)) };
-      resolve(snap);
-    } catch { resolve(null); }
-  }));
+// git runs from the repo root; porcelain paths are repo-relative. Resolve to cwd: keep only paths under cwd's prefix, strip it.
+function gitOut(args, cwd, timeout, maxBuffer) {
+  return new Promise(resolve => cp.execFile('git', args, { cwd, timeout, maxBuffer }, (err, out) => resolve(err ? null : String(out))));
+}
+
+async function snapshotTree(cwd, timeout = 8000, cap = 2000) {
+  try {
+    const top = await gitOut(['rev-parse', '--show-prefix'], cwd, timeout, 1 << 16);
+    if (top === null) return null;
+    const prefix = top.replace(/\r?\n$/, '');
+    const out = await gitOut(['status', '--porcelain=v1', '-z', '--untracked-files=all'], cwd, timeout, 1 << 24);
+    if (out === null) return null;
+    const parts = out.split('\0'), found = [];
+    const add = (p, status) => { if (p.startsWith(prefix)) found.push([p.slice(prefix.length), status]); };
+    for (let i = 0; i < parts.length && found.length < cap; i++) {
+      const l = parts[i];
+      if (l.length < 4) continue;
+      const xy = l.slice(0, 2), file = l.slice(3);
+      // -z rename/copy: "XY new\0old\0" -- the old path is its own field and must be consumed even when it is filtered out
+      if (/[RC]/.test(xy)) { add(file, 'added'); const old = parts[++i]; if (old && xy[0] === 'R') add(old, 'deleted'); continue; }
+      add(file, xy === '??' || /A/.test(xy) ? 'added' : /D/.test(xy) ? 'deleted' : 'modified');
+    }
+    const snap = {};
+    for (const [file, status] of found) snap[file] = { s: status, h: await fileHash(path.join(cwd, file)) };
+    return snap;
+  } catch { return null; }
 }
 
 async function fileHash(file) {

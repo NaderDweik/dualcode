@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dualcode-ext-'));
-const posted = [], commands = {}, statusBars = [], settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
+const posted = [], commands = {}, statusBars = [], notices = [], settings = { profiles: [{ id: 'fake', label: 'Fake', cli: 'stdio', command: require('./helpers').fakeCli(), roles: ['lead', 'worker', 'reviewer', 'supervisor'] }] };
 let provider, onMessage;
 const memento = () => { const m = new Map(); return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => { m.set(k, v); } }; };
 const event = () => () => ({ dispose() {} });
@@ -22,7 +22,7 @@ const fake = {
   },
   window: {
     registerWebviewViewProvider: (id, p) => { provider = p; return { dispose() {} }; },
-    createTerminal: () => ({ show() {} }), showWarningMessage: async () => undefined, showInformationMessage: async () => undefined, showTextDocument: async () => {},
+    createTerminal: () => ({ show() {} }), showWarningMessage: async (...a) => { notices.push({ level: 'warning', args: a }); return undefined; }, showInformationMessage: async (...a) => { notices.push({ level: 'info', args: a }); return undefined; }, showTextDocument: async () => {},
     createStatusBarItem: (align, priority) => { const item = { alignment: align, priority, text: '', tooltip: '', command: '', name: '', show() { item.shown = true; }, hide() {}, dispose() {} }; statusBars.push(item); return item; }
   },
   StatusBarAlignment: { Left: 1, Right: 2 },
@@ -63,4 +63,62 @@ test('activates, renders the webview and runs a task end to end', async () => {
   const after = posted.filter(m => m.type === 'state').at(-1).state;
   assert.equal(after.stats.fake.turns, 1, 'workspace stats recorded');
   ext.deactivate();
+});
+
+const ext = require('../extension.js');
+const now = Date.parse('2026-12-21T10:00:00Z');
+const view = o => ({ running: false, job: undefined, accounts: {}, profiles: [], now, ...o });
+
+test('status text: idle, building, chat, waiting, blocked', () => {
+  assert.deepEqual(ext._statusText(view({})), { text: '$(hubot) DualCode', tooltip: 'Click to open DualCode' });
+  const pk = [1, 2, 3, 4].map((i, n) => ({ id: 'p' + i, status: n < 1 ? 'done' : 'queued' }));
+  const build = ext._statusText(view({ running: true, job: { mode: 'workflow', workflow: { phase: 'work', packages: pk } } }));
+  assert.equal(build.text, '$(sync~spin) DualCode · Build 1/4');
+  assert.equal(ext._statusText(view({ running: true, job: { mode: 'direct' } })).text, '$(sync~spin) DualCode · Chat');
+  const waiting = ext._statusText(view({ job: { goal: 'g', finished: false, wake: now + 3600000 } }));
+  assert.ok(waiting.text.startsWith('$(clock) DualCode · resumes '), waiting.text);
+  assert.equal(ext._statusText(view({ job: { goal: 'g', finished: false, workflow: { phase: 'blocked' } } })).text, '$(warning) DualCode · Blocked');
+});
+
+test('status tooltip: escapes model-supplied labels and shows n/a for missing data', () => {
+  const v = view({
+    profiles: [{ label: 'Work*', account: 'a1' }, { label: 'Home', account: 'a2' }],
+    accounts: {
+      a1: { windows: [{ label: '5h*', usedPercent: 42.6 }] },
+      a2: { windows: [{ label: 'Week', usedPercent: null }, { label: 'Opus', usedPercent: NaN }] }
+    }
+  });
+  const { tooltip } = ext._statusText(v);
+  assert.ok(tooltip.includes('**Work\\***'), tooltip);
+  assert.ok(tooltip.includes('5h\\* 43%'), tooltip);
+  assert.ok(tooltip.includes('Week n/a'), tooltip);
+  assert.ok(tooltip.includes('Opus n/a'), tooltip);
+  assert.doesNotMatch(tooltip, /\b0%/);
+  assert.ok(!tooltip.includes('Work*'), 'raw label must not leak');
+});
+
+test('notice text: finished, blocked, waiting, stopped', () => {
+  const fin = ext._notifyText({ goal: 'Ship it', finished: true });
+  assert.equal(fin.level, 'info');
+  assert.ok(fin.text.startsWith('DualCode finished: Ship it'));
+  const bl = ext._notifyText({ goal: 'x', workflow: { phase: 'blocked' } });
+  assert.equal(bl.level, 'warning');
+  assert.ok(bl.text.startsWith('DualCode is blocked: '));
+  const w = ext._notifyText({ goal: 'x', wake: now });
+  assert.equal(w.level, 'info');
+  assert.match(w.text, /resumes at \d\d:\d\d$/);
+  assert.equal(ext._notifyText({ goal: 'x', finished: false }), null);
+  assert.equal(ext._notifyText(null), null);
+});
+
+test('notify shows a message with an Open action when the job finishes', async () => {
+  notices.length = 0;
+  ext._notifyJob({ goal: 'Build the thing', finished: true });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].level, 'info');
+  assert.ok(notices[0].args[0].startsWith('DualCode finished:'));
+  assert.equal(notices[0].args[1], 'Open');
+  ext._notifyJob(null);
+  assert.equal(notices.length, 1, 'no job, no notice');
 });

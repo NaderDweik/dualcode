@@ -56,35 +56,54 @@ function pushState() {
 }
 
 // Status bar: what DualCode is doing right now, with plan usage in the tooltip.
-function updateStatus() {
-  if (!statusItem || !engine) return;
-  const v = engine.view(root()), job = v.job, wf = job?.workflow, pk = wf?.packages || [], now = v.now || Date.now();
-  if (v.running && job?.mode === 'direct') statusItem.text = '$(sync~spin) DualCode · Chat';
-  else if (v.running && wf) statusItem.text = `$(sync~spin) DualCode · ${PHASES[wf.phase] || 'Working'}` + (pk.length ? ` ${pk.filter(p => p.status === 'done').length}/${pk.length}` : '');
-  else if (job && !job.finished && job.wake > now) statusItem.text = `$(clock) DualCode · resumes ${hhmm(job.wake)}`;
-  else if (wf?.phase === 'blocked') statusItem.text = '$(warning) DualCode · Blocked';
-  else statusItem.text = '$(hubot) DualCode';
+const md = s => String(s).replace(/[\\`*_{}\[\]()#+\-.!|<>]/g, '\\$&');
+const pct = u => (u == null || !Number.isFinite(Number(u)) ? 'n/a' : Math.round(Number(u)) + '%');
+
+// Pure: the status bar text and markdown tooltip for an engine view.
+function statusText(v) {
+  const job = v.job, wf = job?.workflow, pk = wf?.packages || [], now = v.now || Date.now();
+  let text;
+  if (v.running && job?.mode === 'direct') text = '$(sync~spin) DualCode · Chat';
+  else if (v.running && wf) text = `$(sync~spin) DualCode · ${PHASES[wf.phase] || 'Working'}` + (pk.length ? ` ${pk.filter(p => p.status === 'done').length}/${pk.length}` : '');
+  else if (job && !job.finished && job.wake > now) text = `$(clock) DualCode · resumes ${hhmm(job.wake)}`;
+  else if (wf?.phase === 'blocked') text = '$(warning) DualCode · Blocked';
+  else text = '$(hubot) DualCode';
   const lines = Object.entries(v.accounts || {}).map(([id, a]) => {
     const name = v.profiles?.find(p => p.account === id)?.label || id;
-    const parts = (a.windows || []).map(w => `${w.label} ${Math.round(w.usedPercent ?? 0)}%`);
-    return `**${name}**` + (parts.length ? ' · ' + parts.join(' · ') : ' · no usage data yet');
+    const parts = (a.windows || []).map(w => `${md(w.label)} ${pct(w.usedPercent)}`);
+    return `**${md(name)}**` + (parts.length ? ' · ' + parts.join(' · ') : ' · no usage data yet');
   });
-  const md = new vscode.MarkdownString(lines.concat('Click to open DualCode').join('\n\n'));
-  statusItem.tooltip = md;
+  return { text, tooltip: lines.concat('Click to open DualCode').join('\n\n') };
+}
+
+function updateStatus() {
+  if (!statusItem || !engine) return;
+  const s = statusText(engine.view(root()));
+  statusItem.text = s.text;
+  statusItem.tooltip = new vscode.MarkdownString(s.tooltip);
+}
+
+// Pure: the notice for a job that needs attention, or null when there is none.
+function notifyText(job) {
+  if (!job) return null;
+  const goal = clip(job.goal);
+  if (job.workflow?.phase === 'blocked') return { level: 'warning', text: 'DualCode is blocked: ' + goal };
+  if (job.finished) return { level: 'info', text: 'DualCode finished: ' + goal };
+  if (job.wake) return { level: 'info', text: 'DualCode is waiting for plan capacity and resumes at ' + hhmm(job.wake) };
+  return null;
+}
+
+function notifyJob(job) {
+  const n = notifyText(job);
+  if (!n) return;
+  const show = n.level === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+  Promise.resolve(show(n.text, 'Open')).then(choice => { if (choice === 'Open') vscode.commands.executeCommand('dualcode.open'); });
 }
 
 // A finished, blocked or waiting task is easy to miss when the panel is hidden.
 function notifyDone(cwd) {
   if (view?.visible || vscode.workspace.getConfiguration('dualcode').get('notifyWhenDone') === false) return;
-  const job = engine.view(cwd).job;
-  if (!job) return;
-  const goal = clip(job.goal);
-  let note;
-  if (job.workflow?.phase === 'blocked') note = vscode.window.showWarningMessage('DualCode is blocked: ' + goal, 'Open');
-  else if (job.finished) note = vscode.window.showInformationMessage('DualCode finished: ' + goal, 'Open');
-  else if (job.wake) note = vscode.window.showInformationMessage('DualCode is waiting for plan capacity and resumes at ' + hhmm(job.wake), 'Open');
-  else return;
-  note.then(choice => { if (choice === 'Open') vscode.commands.executeCommand('dualcode.open'); });
+  notifyJob(engine.view(cwd).job);
 }
 
 function html(webview) {
@@ -204,4 +223,4 @@ function activate(context) {
 
 function deactivate() { clearInterval(pollTimer); clearInterval(statusTimer); engine?.dispose(); }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _statusText: statusText, _notifyText: notifyText, _notifyJob: notifyJob };

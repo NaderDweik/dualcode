@@ -21,7 +21,7 @@ Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Eac
 | W1-E | In-panel team editor | Sonnet | reorder/toggle/add/remove write settings; screenshot | done |
 | W1-F | Adapters: Cursor Agent, OpenCode, Copilot CLI, Qwen Code, Aider | Sonnet (research) | fake-stream tests per adapter; flags cited from docs | done |
 | W1-H | Quick actions + Getting Started walkthrough | Haiku → Sonnet check | walkthrough contributes valid; screenshot | done |
-| W2-D/G | Cost per task + task history tab | Sonnet | engine tests; screenshot | todo |
+| W2-D/G | Cost per task + task history tab | Sonnet | engine tests; screenshot | done |
 | W3-J | Demo GIF | Haiku + lead | GIF < 3 MB, smooth, readable | todo |
 | W3 | Version 0.6.0, README, CHANGELOG, final pass | Opus | tests, vsce ls, screenshots | todo |
 
@@ -30,6 +30,11 @@ Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Eac
 - Found and fixed with the real run: Codex headless runs waited for a human approver (`-c approval_policy="never"`); Codex cache-write tokens; DualCode's own PROGRESS.md was listed as a changed file and would have been undone.
 - Merge fixes: live-output flush used the worktree path instead of the main folder.
 - Adapters for Cursor, OpenCode, Copilot, Qwen, Aider are from docs, not verified with real installs.
+
+## Wave 2 results
+- Cost per task + History tab merged (83 tests). Polish merged: ellipsis on collapsed packages, live box top fade, quick actions aligned with Setup (hover bleeds 8px), compact "+" and a chevron between role choices so chains fit on one line.
+- Real run of two parallel packages with worktree isolation (Codex workers, Haiku lead/reviewer): both built in their own worktrees concurrently, merged, verified, no leftovers (39 s).
+- In progress: demo GIF (w-gif), independent review of the whole 0.6 diff.
 
 ## Left for the user
 - Push 0.6.0, publish to Open VSX and the Microsoft marketplace.

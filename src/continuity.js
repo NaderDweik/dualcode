@@ -58,21 +58,21 @@ function directHandoff(prior, goal, outcome, budget = 6000) {
   return parts.filter(s => s && s.trim() !== 'Goal:' && s.trim() !== 'Outcome:').join('\n').slice(-budget);
 }
 
-function contextLimit(profile, rolloverTokens = 0) {
+function contextLimit(profile, rolloverTokens = 0, eco = 'balanced') {
   if (rolloverTokens > 0) return rolloverTokens;
   const window = profile.contextWindow || CONTEXT_WINDOW[profile.cli] || 0;
-  return window ? Math.round(window * 0.6) : 0;
+  return window ? Math.round(window * (eco === 'eco' ? 0.55 : eco === 'max' ? 0.75 : 0.65)) : 0;
 }
 
 // Start a fresh native session (seeded with the handoff) once the old one costs more than it saves.
-function shouldRollover(native, profile, rolloverTokens = 0) {
+function shouldRollover(native, profile, rolloverTokens = 0, eco) {
   if (!native?.id || native.profile !== profile.id) return false;
-  const limit = contextLimit(profile, rolloverTokens);
+  const limit = contextLimit(profile, rolloverTokens, eco);
   return !!limit && (native.contextTokens || 0) >= limit;
 }
 
 function changedFiles(cwd, timeout = 4000) {
-  return new Promise(resolve => cp.execFile('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd, timeout, maxBuffer: 1 << 18 },
+  return new Promise(resolve => cp.execFile('git', ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude).dualcode'], { cwd, timeout, maxBuffer: 1 << 18 },
     (err, out) => resolve(err ? [] : String(out).split('\n').filter(Boolean).slice(0, 60).map(l => l.trim()))));
 }
 
@@ -121,7 +121,7 @@ async function snapshotTree(cwd, timeout = 8000, cap = 2000, extra = [], write =
     const top = await gitOut(['rev-parse', '--show-prefix'], cwd, timeout, 1 << 16);
     if (top === null) return null;
     const prefix = top.replace(/\r?\n$/, '');
-    const out = await gitOut(['status', '--porcelain=v1', '-z', '--untracked-files=all'], cwd, timeout, 1 << 24);
+    const out = await gitOut(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ':(exclude).dualcode'], cwd, timeout, 1 << 24);
     if (out === null) return null;
     const head = (await gitOut(['rev-parse', '--verify', 'HEAD'], cwd, timeout, 1 << 16))?.trim() || null;
     const parts = out.split('\0'), found = [];
@@ -151,15 +151,17 @@ async function fileHash(file) {
   } catch (e) { return e.code === 'ENOENT' ? 'deleted' : 'unreadable'; }
 }
 
+const internal = file => /^\.dualcode[\\/]/.test(file);
+
 // Files this task changed: dirty now with a different hash than at the start (or new), plus files that were dirty and became clean.
 function diffSnapshots(before, after, cap = 200) {
   if (!before || !after) return [];
   const out = [];
   for (const [file, now] of Object.entries(after.files)) {
-    if (before.files[file]?.h === now.h) continue;
+    if (internal(file) || before.files[file]?.h === now.h) continue;
     out.push({ path: file, status: now.h === 'deleted' ? 'deleted' : now.s });
   }
-  for (const file of Object.keys(before.files)) if (!after.files[file]) out.push({ path: file, status: 'modified' });
+  for (const file of Object.keys(before.files)) if (!internal(file) && !after.files[file]) out.push({ path: file, status: 'modified' });
   return out.sort((a, b) => a.path.localeCompare(b.path)).slice(0, cap);
 }
 
@@ -167,6 +169,7 @@ function diffSnapshots(before, after, cap = 200) {
 function undoRecord(before, after, files) {
   const list = [];
   for (const f of files) {
+    if (internal(f.path)) continue;
     const was = before.files[f.path], now = after.files[f.path];
     const b = was ? was.b : null, a = now ? now.b : after.clean?.[f.path];
     if (was && !b || !a) continue;
@@ -181,9 +184,10 @@ const inside = (cwd, rel) => typeof rel === 'string' && rel && !path.isAbsolute(
 // returns [{path, outcome: 'restored' | 'skipped' | 'failed'}].
 async function undoFiles(cwd, undo, timeout = 15000) {
   const res = [];
-  const paths = (undo?.files || []).filter(f => inside(cwd, f.path));
+  const files = (undo?.files || []).filter(f => !internal(f.path));
+  const paths = files.filter(f => inside(cwd, f.path));
   const now = await blobsFor(cwd, paths.map(f => f.path), timeout, false);
-  for (const f of undo?.files || []) {
+  for (const f of files) {
     const r = { path: f.path, outcome: 'failed' };
     res.push(r);
     try {

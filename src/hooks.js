@@ -5,7 +5,7 @@
 //   event   { step, job, cwd, type, data }      tool/command events, drained before step completion
 //   forget  { cwd, store }                      clear feature memory with the chat
 //   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
-//   result  { step, profile, job, result }       sees every finished step
+//   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
 //   taskEnd { job, cwd, files, cost, after, store, now }            once per finished task
 //   view    { view, job, cwd }                   may add fields to view.ext for the panel
 function createHooks() {

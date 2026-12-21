@@ -502,10 +502,21 @@
           "default": true,
           "description": "When every account is at its limit, resume automatically at the earliest reset."
         },
+        "dualcode.runChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run supported done-check commands from the plan after each build. These commands can execute project code with your environment."
+        },
+        "dualcode.mcpForRoles": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "default": null,
+          "description": "Roles that keep MCP servers for Claude and Codex. Use [] for none. By default Max keeps all, Balanced keeps lead, worker and supervisor, and Eco keeps lead."
+        },
         "dualcode.rolloverTokens": {
           "type": "number",
           "default": 0,
-          "description": "Start a fresh chat session with a compact handoff once the old one reaches this many context tokens. 0 means 60% of the model's window."
+          "description": "Start a fresh chat session with a compact handoff once the old one reaches this many context tokens. 0 uses 55% of the model's window in Eco, 65% in Balanced and 75% in Max."
         },
         "dualcode.rules": {
           "type": "string",

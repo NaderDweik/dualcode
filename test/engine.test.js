@@ -538,3 +538,43 @@ test('runner reads reach the checkpoint before building the next prompt and expi
   assert.match(s.calls[1].prompt, /controller.js: Add a guard/);
   assert.doesNotMatch(s.calls[2].prompt, /Already read/);
 });
+
+test('DualCode sends a failed check straight to the worker and gives the reviewer the passing log', async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-checks-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hooks = require('../src/hooks').createHooks();
+  require('../src/features').wire([require('../src/features/checks')], hooks);
+  fs.writeFileSync(path.join(cwd, 'pytest'), '#!/bin/sh\nif [ ! -f fixed ]; then echo "error: missing delimiter" >&2; exit 1; fi\necho verified\n', { mode: 0o755 });
+  hooks.on('route', ctx => { ctx.profile = { ...ctx.profile, env: { PATH: cwd } }; });
+  const command = 'pytest -q';
+  const s = scripted({
+    plan: () => ok({ packages: [{ ...PLAN.packages[0], checkCommand: command }] }),
+    work: (n, p, opts) => { if (n === 2) fs.writeFileSync(path.join(opts.cwd, 'fixed'), 'yes'); }
+  });
+  const { engine } = setup({ hooks, run: s.run });
+  await engine.launch(cwd, { type: 'run', prompt: 'Fix parser', mode: 'workflow', preference: 'auto' });
+  assert.deepEqual(s.calls.map(c => c.phase), ['plan', 'work', 'work', 'review', 'final']);
+  assert.match(s.calls[1].prompt, /DualCode will run `pytest -q`/);
+  assert.match(s.calls[2].prompt, /missing delimiter/);
+  const job = engine.job(cwd), pkg = job.workflow.packages[0];
+  const log = '.dualcode/logs/' + job.startedAt + '-1.log';
+  assert.equal(pkg.failures, 1);
+  assert.equal(pkg.checkResult.exit, 0);
+  assert.ok(s.calls[3].prompt.includes('DualCode ran `' + command + '`: passed (exit 0). Full log: ' + log));
+  assert.equal(pkg.checkResult.tail, 'verified');
+  assert.match(fs.readFileSync(path.join(cwd, log), 'utf8'), /missing delimiter[\s\S]*verified/);
+});
+
+test('disabled or unsupported checks keep the original work and review path', async () => {
+  for (const [runChecks, checkCommand] of [[false, 'npm test'], [true, 'npm test && npm run build']]) {
+    const hooks = require('../src/hooks').createHooks();
+    require('../src/features').wire([require('../src/features/checks')], hooks);
+    const s = scripted({ plan: () => ok({ packages: [{ ...PLAN.packages[0], checkCommand }] }) });
+    const { engine } = setup({ run: s.run, hooks, cfg: { runChecks } });
+    await engine.launch('/w', { type: 'run', prompt: 'Build', mode: 'workflow', preference: 'auto' });
+    assert.deepEqual(s.calls.map(c => c.phase), ['plan', 'work', 'review', 'final']);
+    assert.match(s.calls[1].prompt, /Run the done-check yourself/);
+    assert.doesNotMatch(s.calls[2].prompt, /DualCode ran/);
+  }
+});

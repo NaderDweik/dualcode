@@ -115,6 +115,12 @@ function advance(state, response, step) {
   addUnique(s.decisions, list(data.decisions), 24);
   addUnique(s.deferred, list(data.deferred), 24);
   const p = s.packages[index];
+  function reject(evidence) {
+    p.review = evidence;
+    p.verified = false; p.checked = []; p.notes = [];
+    if (++p.failures >= MAX_FAILURES) { s.blockedAt = { index, phase: 'work' }; s.phase = 'blocked'; s.result = p.review; }
+    else p.status = 'work';
+  }
   switch (phase) {
     case 'plan': {
       if (!Array.isArray(data.packages) || !data.packages.length || data.packages.length > 8) throw new Error('Expected 1–8 packages.');
@@ -128,6 +134,7 @@ function advance(state, response, step) {
         if (typeof item?.role === 'string' && (s.roles?.build || []).some(r => r.id === item.role)) brief.role = item.role;
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
         if (item.edits?.length) brief.edits = item.edits;
+        if (typeof item.checkCommand === 'string' && item.checkCommand.length <= 400) brief.checkCommand = item.checkCommand;
         return brief;
       });
       s.phase = s.approve && !s.approved ? 'approve' : 'work';
@@ -137,6 +144,8 @@ function advance(state, response, step) {
       p.report = text(data.report, 'report', 1000);
       p.status = 'review';
       p.by = step.profile || p.by;
+      p.checkResult = step.checkResult;
+      if (p.checkResult?.exit) reject('Done-check failed (exit ' + p.checkResult.exit + ').\n' + p.checkResult.tail.slice(0, 1000));
       break;
     case 'review': {
       if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean pass verdict.');
@@ -148,10 +157,7 @@ function advance(state, response, step) {
         if (!nextCheck(s, p)) p.status = 'done';
         break;
       }
-      p.review = check ? check.name + ': ' + evidence : evidence;
-      p.verified = false; p.checked = []; p.notes = [];
-      if (++p.failures >= MAX_FAILURES) { s.blockedAt = { index, phase: 'work' }; s.phase = 'blocked'; s.result = p.review; }
-      else p.status = 'work';
+      reject(check ? check.name + ': ' + evidence : evidence);
       break;
     }
     case 'final':

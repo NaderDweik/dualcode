@@ -56,7 +56,7 @@ async function scenario(dir, plan, writes, cfg = {}, hook = null) {
     return { ...ok({ pass: true, report: 'All good.', firstLook: '', deferred: [] }), touched: false };
   };
   engine = createEngine({
-    store, global, run, now: () => Date.UTC(2030, 0, 1, 10),
+    store, global, run, hooks: cfg.hooks, now: () => Date.UTC(2030, 0, 1, 10),
     probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(Date.UTC(2030, 0, 1, 10)).toISOString(), cli: p.cli }),
     emit: () => {},
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true, rolloverTokens: 0,
@@ -130,4 +130,23 @@ test('a stopped isolated step restarts cleanly: no pending entry, no recovery te
   await engine.launch(dir, { type: 'resume' });
   assert.ok(prompts.length > before);
   assert.ok(prompts.every(p => !p.includes(RECOVERY)), 'no reconcile-partial-edits text for work that was discarded');
+});
+
+test('parallel done-checks run in the worker folders and leave their logs in the main folder', async () => {
+  const dir = repo(), hooks = require('../src/hooks').createHooks();
+  require('../src/features').wire([require('../src/features/checks')], hooks);
+  hooks.on('route', ctx => { ctx.profile = { ...ctx.profile, env: { PATH: dir } }; });
+  fs.writeFileSync(path.join(dir, 'pytest'), '#!/bin/sh\n[ -f "$1" ] || exit 1\n/bin/mkdir -p .dualcode/out\necho local > .dualcode/out/test.log\npwd\n', { mode: 0o755 });
+  const plan = { packages: PLAN.packages.map(p => ({ ...p, checkCommand: 'pytest ' + p.files })) };
+  const { engine, workCwds } = await scenario(dir, plan, {}, { hooks, barrier: true });
+  const job = engine.job(dir);
+  assert.equal(job.workflow.phase, 'done');
+  assert.equal(worktrees(dir), 0);
+  assert.equal(fs.existsSync(path.join(dir, '.dualcode/out/test.log')), false);
+  for (const [index, pkg] of job.workflow.packages.entries()) {
+    const cwd = workCwds.find(w => w.file === pkg.files).cwd;
+    assert.notEqual(cwd, dir);
+    assert.deepEqual(pkg.checkResult, { exit: 0, tail: cwd });
+    assert.equal(fs.readFileSync(path.join(dir, '.dualcode/logs', job.startedAt + '-' + (index + 1) + '.log'), 'utf8').trim(), cwd);
+  }
 });

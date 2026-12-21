@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.8.0
+
+**Spend less, keep quality (Eco)**
+- Spend dial in the composer: Max, Balanced or Eco (`dualcode.eco`). Each step's effort follows the package's difficulty and risk; easy packages try the lightest model first and step up only when review rejects them; reviewers get the diff, not the whole files; tiny packages are merged into one step.
+- The plan approval shows an estimate of what the task will use. The final report says how many fewer tokens per package you spent than in your own Max tasks in this folder, once there are at least three to compare with: measured, never assumed.
+- A stable prompt prefix so the CLIs reuse their prompt cache across steps; a small repo map and the package's files instead of exploring; answers to repeated questions come from the cache.
+- DualCode runs the project's own check command (tests, lint) itself from an allow-list and gives the model only the failures; tool output is capped per CLI and MCP servers are off for roles that do not need them (`dualcode.mcpForRoles`).
+- Context rolls over earlier on Eco, so long tasks don't drag a huge history along.
+
+**Know what you spend**
+- Token breakdown per task and per step in the report and History; a Budget chip that stops the task at the cap you set per account; a usage forecast with a sparkline; a team scorecard with "Make first" suggestions; Eco raises effort by itself when quality drops.
+
+**Stay in control**
+- Steer a running task: notes reach the next step of that package, or **Apply now** restarts the step with your note and resumes the CLI session.
+- Edit the plan before it runs: reorder, remove, rewrite packages, and pin a package to a model and effort.
+- Review before it lands (`dualcode.reviewBeforeApply`): each package waits for you with an inline diff and per-hunk Accept / Reject; the final pass waits until you decide.
+- Timeline with restore points: a dot per finished step; restore any point, skipping files you edited since.
+- Risky-command guard and background runs (see below).
+
+**Plans**
+- Best of 2: build a package on two providers side by side in separate worktrees; a reviewer keeps the better result.
+- Overnight queue: add tasks and let them run in order, waiting for plan resets and resuming after a reload, with a morning summary that links each task.
+- Local models: Ollama and LM Studio can review, check and chat without plan limits (never build).
+
+**Context and team**
+- @ mentions in the task box: files, folders, symbols, your selection, git changes, problems.
+- Project memory (`.dualcode/memory.md`) that every step reads and the lead extends after each task.
+- Recipes (`.dualcode/recipes/*.md`) that ask for their inputs and run a saved task; three built in.
+- Team chip: Fast and cheap, Best quality, Codex leads, Claude only, or your own saved teams, for the next task or as default. Export / import team settings and a project team file (secrets stripped).
+
+**Integrations**
+- Start from a GitHub issue, review a pull request (read-only), commit the task's own files or open a draft PR from the report, "Fix with DualCode" on errors and failing tests, local MCP servers per role (`dualcode.mcpServers`).
+
+**Delight**
+- Live team map in the task card; per-model edit colors in the editor gutter (`dualcode.editColors`); Replay a task and Export a self-contained HTML report; **DualCode: Ask…** (Ctrl/Cmd+Alt+D) for a quick read-only answer; a calmer completion moment.
+
 ## 0.7.0
 
 - Model pool: every role's **+** menu lists the models of each connected CLI (Claude, Codex, …), the ones you have set up first, then every catalog model you have not. Picking one creates its profile and adds it to the role. A role can mix providers.

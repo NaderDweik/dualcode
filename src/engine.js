@@ -71,6 +71,7 @@ function createEngine(deps) {
     const all = accounts();
     all[id] = merge(all[id], windows, patch);
     await global.update('accounts:v2', all);
+    await hooks.run('usage', { account: id, windows: all[id].windows || [], now: now() });
   }
   async function refreshUsage(force = false, only = null) {
     // A forced refresh waits for a probe already in flight, then starts a fresh one: its numbers must not predate the call.
@@ -236,7 +237,7 @@ function createEngine(deps) {
       const { profile: chosen, reason } = ranked[0];
       // A per-role effort on the chain entry beats the profile's own effort.
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
-      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts });
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, cwd: home });
       const p = route.profile;
       attempts++;
       if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);

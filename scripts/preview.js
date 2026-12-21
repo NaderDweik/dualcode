@@ -78,6 +78,16 @@ const entries = [
 const report = entries.at(-1);
 const COST = { accounts: [{ account: 'Claude', label: 'Claude Opus', deltas: [{ label: 'Current session', delta: 6, reset: false }, { label: 'Weekly · All models', delta: 1, reset: false }, { label: 'Weekly · Opus only', delta: 3, reset: false }] },
   { account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 2, reset: false }] }], tokens: { read: 182000, cached: 165600, written: 6400 }, durationMs: 4 * 60000 };
+
+const TK = { caps: { claude: 10 }, accounts: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }], budget: [{ name: 'Claude', used: 6, cap: 10 }],
+  forecast: [
+    { id: 'claude', name: 'Claude', windows: [{ label: 'Current session', pct: 34, state: 'full', at: now + 1.6 * H, points: Array.from({ length: 24 }, (_, i) => [now - (24 - i) * 5 * 60000, 14 + i * 0.9 + (i % 3)]) },
+      { label: 'Weekly · All models', pct: 12, state: 'safe', points: Array.from({ length: 20 }, (_, i) => [now - (20 - i) * 6 * 60000, 10 + i * 0.1]) }] },
+    { id: 'codex', name: 'Codex', windows: [{ label: 'Current session', pct: 61, state: 'none', points: [] }] }],
+  score: { rows: [{ id: 'codex-sol', label: 'GPT-6.1 Terra', n: 14, pass: 93, retries: 0.1, minutes: 3.2, tokens: 48200 }, { id: 'haiku', label: 'Claude Haiku', n: 9, pass: 56, retries: 0.8, minutes: 2.1, tokens: 22400 }, { id: 'gemini', label: 'Gemini', n: 2, pass: 100, retries: 0, minutes: 4.5, tokens: 61000 }],
+    suggestions: [{ id: 'codex-sol', kind: 'code', n: 14, pct: 93, text: 'GPT-6.1 Terra passes 93% of code packages first try (14). Make it first worker?' }] } };
+const BD = { fresh: 4200, cacheRead: 165600, cacheWrite: 12100, output: 6400, hit: 0.91, steps: 9, top: [{ label: 'Plan · Claude Opus', tokens: 41000 }, { label: 'Build 2 · GPT-6.1 Terra', tokens: 38500 }, { label: 'Review 2 · Claude Sonnet', tokens: 22100 }] };
+state.ext = { tokens: TK };
 const hf = [{ path: 'src/usage.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' }, { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'docs/old-notes.md', status: 'deleted' }];
 const HISTORY = [
   { id: 'h1', goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', startedAt: now - 2 * H - 4 * 60000, endedAt: now - 2 * H, outcome: 'done',
@@ -149,6 +159,13 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
       history: { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY },
       'history-detail': { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY, after: () => { document.querySelector('[data-hopen]').click(); } },
       'history-empty': { tab: 'history', state: { ...state, running: false, historyCount: 0 }, entries: [], history: [] },
+      'tokens-report': { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0], { ...report, cost: { ...COST, breakdown: BD } }] },
+      'tokens-budget': { tab: 'session', state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0]], after: () => { document.querySelector('.tk-chip').click(); } },
+      'tokens-budget-narrow': { tab: 'session', width: 300, state: { ...state, running: false, job: { ...state.job, finished: true } }, entries: [entries[0]], after: () => { document.querySelector('.tk-chip').click(); } },
+      'tokens-live': { tab: 'session', state, entries: [entries[0]], scroll: '.tk-live' },
+      'tokens-usage': { tab: 'usage', state: { ...state, running: false }, entries: [], after: () => { const s = document.getElementById('scroll'); s.scrollTop += document.querySelector('.tk-fc').getBoundingClientRect().top - 150; } },
+      'tokens-scorecard': { tab: 'usage', state: { ...state, running: false }, entries: [], after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; } },
+      'tokens-history': { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY.map((h, i) => i ? h : { ...h, cost: { ...h.cost, breakdown: BD } }), after: () => { document.querySelector('[data-hopen]').click(); } },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
       approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
         awaitingApproval: true, workflow: { phase: 'approve', packages: [
@@ -162,7 +179,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name) && !name.startsWith('tokens-')) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

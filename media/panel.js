@@ -545,11 +545,11 @@
   };
   function costHtml(c) {
     if (!c) return '';
-    const accts = (c.accounts || []).map(a => '<span class="u-a"><b>' + esc(a.account) + '</b> ' + a.deltas.map(d => esc(WIN_NAME(d.label)) + (d.reset ? ' reset during the task' : ' ≈+' + d.delta + '%')).join(' · ') + '</span>').join('');
+    const accts = (c.accounts || []).map(a => '<span class="u-a"><b>' + esc(a.account) + '</b> ' + a.deltas.map(d => esc(WIN_NAME(d.label)) + (d.reset ? ' reset during the task' : ' ≈ +' + d.delta + '%')).join(' · ') + '</span>').join('');
     const t = c.tokens;
     const line2 = t ? [fmt(t.read) + ' read', t.read ? Math.round(t.cached / t.read * 100) + '% cached' : '', fmt(t.written) + ' written', c.durationMs ? duration(c.durationMs) : ''].filter(Boolean).join(' · ') : '';
     if (!accts && !line2) return '';
-    return '<div class="used">' + (accts ? '<div class="u1" title="Account-wide change while the task ran; other use of the same plan counts too.">' + accts + '</div>' : '') + (line2 ? '<div class="u2">' + line2 + '</div>' : '') + '</div>';
+    return '<div class="used"><div class="ch-h">Plan used</div>' + (accts ? '<div class="u1" title="Account-wide change while the task ran; other use of the same plan counts too.">' + accts + '</div>' : '') + (line2 ? '<div class="u2">' + line2 + '</div>' : '') + '</div>';
   }
   function entryHtml(e, prev) {
     const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';

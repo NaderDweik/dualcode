@@ -40,6 +40,7 @@ const claude = {
       ...(p.disableMcp ? ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'] : []),
       // Commands Claude may run without a prompt during build steps (for example "Bash(npm test:*)").
       ...(!readOnly && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
+      ...(p.disallowedTools?.length ? ['--disallowedTools', ...p.disallowedTools] : []),
       ...(session ? ['--resume', session] : [])];
   },
   stdinPrompt: true,

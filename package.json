@@ -507,6 +507,16 @@
           "enumDescriptions": ["Best quality: every step uses the model and effort you set.", "Easy work runs on lighter effort; reviews of low-risk packages are lighter; tiny packages are merged.", "Fewest tokens: cheapest suitable model first, upgraded only when a reviewer rejects the work."],
           "description": "How much to spend per task. Reviewers act as the quality check, so cheaper first attempts are upgraded when they fail."
         },
+        "dualcode.guard": {
+          "type": "boolean",
+          "default": true,
+          "description": "Command guard. DualCode stops the task on the first risky command it sees (for example git push, rm -rf outside the project, sudo, curl piped to a shell) and asks you before it continues. The CLI may already have run that command when DualCode sees it, so Claude also gets a deny list for the clearest patterns."
+        },
+        "dualcode.background": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep running when the editor closes. Each task runs in a separate background process for this folder; DualCode shows its progress when you reopen the editor and imports the result when it ends. The background run cannot ask you questions: a risky command stops the task. State is kept in .dualcode/state/ in the folder."
+        },
         "dualcode.reviewBeforeApply": {
           "type": "boolean",
           "default": false,

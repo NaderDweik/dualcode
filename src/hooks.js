@@ -1,12 +1,13 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
 //   request { message, cwd, cfg }             enrich a new launch before the checkpoint, throw to cancel
-//   route   { step, profile, job, cfg, attempts, ranked, pool, cwd }  may replace ctx.profile (model/effort) before a step runs; ranked = router order;
+//   route   { step, profile, job, cfg, attempts, ranked, pool, cwd, store }  may replace ctx.profile (model/effort) before a step runs; ranked = router order;
 //                                                pool = every profile able to take the step now, in any role
 //                                                (eligible only: [{profile, score, reason}]); set ctx.note to add text to the route line
 //   plan    { workflow, job, cfg }               right after a plan is accepted; may replace ctx.workflow (e.g. merge packages)
 //   answer  { cwd, store, job, profile, now }   set ctx.answer for a cached direct reply
-//   event   { step, job, cwd, type, data }      tool/command events, drained before step completion
+//   event   { step, job, cwd, home, cfg, store, type, data, log(entry), halt(promise) }  tool/command events, drained before step completion;
+//                                                halt(p) aborts the step's CLI and waits for p to resolve 'allow' (continue the step) or 'stop' (stop the task); false if already halted
 //   forget  { cwd, store }                      clear feature memory with the chat
 //   land    { step, job, cwd, cfg, when }       around merging an isolated package into the folder (when = 'before' | 'after')
 //   stepEnd { step, profile, job, cwd, cfg, isolated, result } after a workflow step was accepted, before the next one starts

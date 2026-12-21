@@ -5,24 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PW_MODULE || 'playwright');
 
-const media = path.join(__dirname, '..', 'media');
+const media = require('./panel-harness').media;
 const out = process.argv[2] || path.join(__dirname, '..', '.preview');
 fs.mkdirSync(out, { recursive: true });
 
-const THEMES = {
-  dark: { bg: '#181818', vars: { foreground: '#cccccc', descriptionForeground: '#9d9d9d', 'editor-background': '#1f1f1f', 'sideBar-background': '#181818',
-    'input-background': '#313131', 'input-border': '#3c3c3c', 'input-foreground': '#cccccc', 'input-placeholderForeground': '#989898',
-    'button-background': '#0078d4', 'button-foreground': '#ffffff', 'button-hoverBackground': '#026ec1', focusBorder: '#0078d4',
-    'progressBar-background': '#0078d4', 'textLink-foreground': '#4daafc', errorForeground: '#f85149', 'editorWarning-foreground': '#cca700',
-    'testing-iconPassed': '#73c991', 'textCodeBlock-background': '#2b2b2b', 'dropdown-background': '#313131', 'dropdown-foreground': '#cccccc',
-    'notifications-background': '#1f1f1f', 'notifications-foreground': '#cccccc' } },
-  light: { bg: '#f8f8f8', vars: { foreground: '#3b3b3b', descriptionForeground: '#717171', 'editor-background': '#ffffff', 'sideBar-background': '#f8f8f8',
-    'input-background': '#ffffff', 'input-border': '#cecece', 'input-foreground': '#3b3b3b', 'input-placeholderForeground': '#767676',
-    'button-background': '#005fb8', 'button-foreground': '#ffffff', 'button-hoverBackground': '#0258a8', focusBorder: '#005fb8',
-    'progressBar-background': '#005fb8', 'textLink-foreground': '#005fb8', errorForeground: '#e51400', 'editorWarning-foreground': '#bf8803',
-    'testing-iconPassed': '#388a34', 'textCodeBlock-background': '#f2f2f2', 'dropdown-background': '#ffffff', 'dropdown-foreground': '#3b3b3b',
-    'notifications-background': '#ffffff', 'notifications-foreground': '#3b3b3b' } }
-};
+const { THEMES, harness } = require('./panel-harness');
 
 const H = 36e5, now = Date.now();
 const at = ms => new Date(now + ms).toISOString();
@@ -93,13 +80,6 @@ const HISTORY = [
   { id: 'h4', goal: 'Rename every "profile" to "model" across the extension, the settings schema and the README, keeping the old setting keys working for one release', mode: 'workflow', startedAt: now - 3 * 24 * H, endedAt: now - 3 * 24 * H + 22 * 60000, outcome: 'stopped', result: '', files: hf.slice(0, 2), cost: { accounts: [{ account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 4, reset: false }] }], tokens: null, durationMs: 22 * 60000 }, packages: [{ goal: 'Rename in source', by: 'codex', status: 'work' }] },
   { id: 'h5', goal: 'Add a CHANGELOG entry', mode: 'workflow', startedAt: now - 6 * 24 * H, endedAt: now - 6 * 24 * H + 120000, outcome: 'closed', result: '', files: [], cost: null, packages: [] }];
 const withCost = { ...report, cost: COST };
-const harness = theme => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-:root{${Object.entries(THEMES[theme].vars).map(([k, v]) => `--vscode-${k}:${v}`).join(';')};--vscode-font-family:-apple-system,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;--vscode-editor-font-family:"SF Mono",Menlo,"DejaVu Sans Mono",monospace}
-html,body{background:${THEMES[theme].bg}}</style><link rel="stylesheet" href="panel.css"></head><body>
-${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].split('<script')[0]}
-<script>window.acquireVsCodeApi=()=>({postMessage:m=>{window.__sent=(window.__sent||[]).concat(m)},getState:()=>window.__ui||null,setState:()=>{}});</script>
-<script src="team.js"></script><script src="panel.js"></script></body></html>`;
-
 (async () => {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox', '--no-zygote', '--disable-gpu', '--use-gl=angle', '--use-angle=swiftshader'] } : {});
   const shots = [];

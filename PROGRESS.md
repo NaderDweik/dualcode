@@ -10,20 +10,25 @@ Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26
 - Not building LLMLingua-style prompt compression (research: hurts coding-agent accuracy).
 - Budget at start: Claude session 36% / weekly 9%; Codex session 13% / weekly 19%.
 
+## Notes so far
+- Wave 1 merged (200 tests). Verified with free local commands that Codex accepts `tool_output_token_limit` and `mcp_servers={}` (it rejects a wrong value type for them).
+- Decision: Eco savings in reports are measured against this folder's own Max tasks (≥ 3), never assumed factors.
+- Final pass todo: fold Spend dial + Budget + Team chips into one compact composer row; plan editor density; check the real run with Eco on.
+
 ## Packages
 | Wave | Pkg | Features | Builder | Status |
 |---|---|---|---|---|
 | 0 | bus | plugin layer | Opus | done |
-| 1 | W1 eco-core | 1 2 3 13 14 15 20 | Sonnet | running |
-| 1 | W2 eco-io | 6 7 8 10 11 12 | Codex | running |
-| 1 | W3 tokens | 17 18 19 28 29 | Sonnet | running |
-| 1 | W4 control | 21 22 25 | Sonnet | running |
-| 1 | W5 context | 4 5 9 16 | Codex | running |
-| 2 | W6 diffs | 23 24 | Sonnet | todo |
-| 2 | W7 memory | 30 32 33 34 35 | Sonnet | todo |
-| 2 | W8 integrations | 36 37 38 39 40 41 | Codex | todo |
-| 2 | W9 delight | 42 43 44 45 46 | Sonnet | todo |
-| 3 | W10 plans | 26 27 31 | Codex | todo |
+| 1 | W1 eco-core | 1 2 3 13 14 15 20 | Sonnet | merged |
+| 1 | W2 eco-io | 6 7 8 10 11 12 | Codex | merged |
+| 1 | W3 tokens | 17 18 19 28 29 | Sonnet | merged |
+| 1 | W4 control | 21 22 25 | Sonnet | merged |
+| 1 | W5 context | 4 5 9 16 | Codex | merged |
+| 2 | W6 diffs | 23 24 | Sonnet | running |
+| 2 | W7 memory | 30 32 33 34 35 | Sonnet | running |
+| 2 | W8 integrations | 36 37 38 39 40 41 | Codex | running |
+| 2 | W9 delight | 42 43 44 45 46 | Sonnet | running |
+| 3 | W10 plans | 26 27 31 | Codex | running |
 | 3 | W11 safety | 47 48 | Codex | todo |
 | 3 | final | version 0.8.0, changelog, README, review, real run, taste pass | Opus | todo |
 

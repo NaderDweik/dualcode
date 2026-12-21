@@ -67,7 +67,7 @@ function nextSteps(state, maxParallel = 3) {
   return ready;
 }
 
-function parse(response) {
+function parseObject(response) {
   if (response && typeof response === 'object') return response;
   const raw = String(response || '').trim();
   const fenced = raw.match(/```(?:json)?\s*\n([\s\S]*?)\n```/i);
@@ -80,6 +80,17 @@ function parse(response) {
     try { const v = JSON.parse(c); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch {}
   }
   throw new Error('The model did not return the JSON the step asked for.');
+}
+
+function parse(response) {
+  const data = parseObject(response);
+  if (!Array.isArray(data.packages)) return data;
+  return { ...data, packages: data.packages.map(item => {
+    if (item?.edits === undefined) return item;
+    if (!Array.isArray(item.edits) || item.edits.length > 8) throw new Error('Expected up to 8 edits.');
+    const edits = item.edits.map(e => ({ file: text(e?.file, 'edit file', 240), change: text(e?.change, 'edit change', 400) }));
+    return { ...item, edits };
+  }) };
 }
 
 function addUnique(target, items, max) {
@@ -116,6 +127,7 @@ function advance(state, response, step) {
         // Only a custom builder role that exists is kept; anything else routes normally.
         if (typeof item?.role === 'string' && (s.roles?.build || []).some(r => r.id === item.role)) brief.role = item.role;
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
+        if (item.edits?.length) brief.edits = item.edits;
         return brief;
       });
       s.phase = s.approve && !s.approved ? 'approve' : 'work';

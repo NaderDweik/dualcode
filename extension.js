@@ -38,6 +38,7 @@ function settings() {
     customRoles, playbook: cleanPlaybook(c.get('playbook'), problems),
     chains: roleChains(list, c.get('roles') || {}, customRoles),
     efforts: roleEfforts(c.get('roles') || {}, customRoles),
+    eco: c.get('eco') || 'balanced',
     chatRole: c.get('chatRole') || 'supervisor',
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
     strictRoles: !!c.get('strictRoles'),

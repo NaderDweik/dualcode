@@ -41,12 +41,12 @@ function scripted(overrides = {}) {
   return { run, calls };
 }
 
-function setup({ run, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
+function setup({ run, emit, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
   const store = memoryStore(), global = memoryStore();
   global.m.set('accounts:v2', accounts);
   const timers = [];
   const engine = createEngine({
-    store, global, run, now,
+    store, global, run, now, emit,
     probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli }),
     git: async () => ['M src/p.js'], snapshot, ...(undoFiles ? { undoFiles } : {}),
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true,
@@ -249,4 +249,36 @@ test('undo restores the last task once, refuses while running, and marks the ent
   assert.equal(engine.view('/w').undo.available, false);
   await engine.undo('/w');
   assert.equal(calls.length, 1, 'only once');
+});
+
+test('workflow streams a rolling tail per package, resets it per attempt and exposes it in view()', async () => {
+  const streams = [];
+  const s = scripted({
+    work: (n, p, opts) => {
+      if (n === 1) {
+        opts.onEvent('message', { text: 'First attempt thinking' });
+        return { ok: false, error: 'boom', usage: {}, windows: [], touched: false, answer: '' };
+      }
+      if (n === 2) {
+        opts.onEvent('message', { text: 'Reading the parser' }); opts.onEvent('command', { id: 'c1', command: 'npm test' }); opts.onEvent('tool', { name: 'Edit', detail: 'src/a.js' });
+        return ok({ report: 'Parser built.' }, { touched: true });
+      }
+      return null;
+    },
+    review: (n, p, opts) => { if (n === 1) opts.onEvent('message', { text: 'Checking the parser' }); return null; }
+  });
+  const { engine } = setup({ run: s.run, emit: (type, d) => { if (type === 'stream') streams.push(d); } });
+  await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  const work = streams.filter(x => x.index === 0 && x.phase === 'work');
+  assert.ok(work.every(x => x.cwd === '/w' && x.profile));
+  assert.ok(work.some(x => x.text.includes('First attempt thinking')));
+  const last = work.at(-1).text;
+  assert.ok(last.includes('Reading the parser') && last.includes('$ npm test') && last.includes('Edit · src/a.js'));
+  assert.ok(!last.includes('First attempt'), 'tail resets on the next attempt');
+  assert.ok(streams.some(x => x.index === 0 && x.phase === 'review' && x.text.includes('Checking the parser')));
+  const v = engine.view('/w').job.workflow.packages;
+  assert.equal(v[0].report, 'Parser built.');
+  assert.equal(v[0].review, 'Check ran: pass.');
+  assert.equal(v[0].phase, 'review');
+  assert.ok(v[0].tail.includes('Checking the parser') && !v[0].tail.includes('npm test'));
 });

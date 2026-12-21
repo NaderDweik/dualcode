@@ -205,8 +205,18 @@
     const pkgs = job.awaitingApproval ? w.packages.map(p => '<li class="pkg ask" data-open="0"><span class="mark"></span><span class="g">' + esc(p.goal) + '</span>' +
       '<div class="more"><div>' + esc(p.files) + '</div><div>Done when: ' + esc(p.check) + '</div></div></li>').join('') : w.packages.map(p => {
       const m = p.running ? 'run' : p.status === 'done' ? 'done' : p.status === 'review' ? 'review' : p.failures ? 'rework' : '';
-      return '<li class="pkg ' + (p.status === 'done' ? 'done' : '') + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span></li>';
+      if (p.running && !pkSeen.has(p.index)) { pkSeen.add(p.index); if (!pkOpen.size) pkOpen.add(p.index); }
+      liveTail[p.index] = p.tail || '';
+      const open = pkOpen.has(p.index);
+      const sec = (t, html) => '<div class="pk-l">' + t + '</div>' + html;
+      const body = (p.files ? sec('Files', '<div class="pk-t">' + esc(p.files) + '</div>') : '') + (p.check ? sec('Done-check', '<div class="pk-t">' + esc(p.check) + '</div>') : '') +
+        (p.running || p.tail ? sec(p.running ? 'Live<span class="live">● live</span>' : 'Last output', '<div class="pk-tail" data-i="' + p.index + '"><pre>' + esc(p.tail || '') + '</pre></div>') : '') +
+        (p.report ? sec('Report', '<div class="pk-md body">' + markdown(p.report) + '</div>') : '') + (p.review ? sec('Review', '<div class="pk-md body">' + markdown(p.review) + '</div>') : '');
+      return '<li class="pkg pk' + (p.status === 'done' ? ' done' : '') + (open ? ' open' : '') + '" data-i="' + p.index + '"><div class="pk-head" role="button" tabindex="0" aria-expanded="' + open + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span><span class="chev" aria-hidden="true"></span></div>' +
+        (body ? '<div class="pk-body">' + body + '</div>' : '') + '</li>';
     }).join('');
+    const keep = {};
+    el.querySelectorAll('.pk-tail').forEach(b => { keep[b.dataset.i] = b.scrollHeight - b.scrollTop - b.clientHeight < 8 ? -1 : b.scrollTop; });
     const actions = [];
     if (job.awaitingApproval) actions.push('<button class="btn primary" data-act="approve">Build it</button>');
     if (state.canResume) actions.push('<button class="btn primary" data-act="resume">Resume</button>');
@@ -218,6 +228,24 @@
       (pkgs ? '<ol class="pkgs">' + pkgs + '</ol>' : '') +
       (job.next && !state.running ? '<div class="task-next">' + esc(job.wake ? 'Resumes on its own ' + clock(job.wake) + ' when capacity returns.' : job.next) + '</div>' : '') +
       '<div class="task-actions">' + actions.join('') + '</div>';
+    el.querySelectorAll('.pk-tail').forEach(b => { const v = keep[b.dataset.i]; b.scrollTop = v == null || v < 0 ? b.scrollHeight : v; });
+  }
+  const pkOpen = new Set(), pkSeen = new Set(), liveTail = {};
+  function togglePkg(head) {
+    const li = head.closest('.pk'), i = Number(li.dataset.i);
+    const on = !pkOpen.has(i);
+    if (on) pkOpen.add(i); else pkOpen.delete(i);
+    li.classList.toggle('open', on); head.setAttribute('aria-expanded', on);
+    const b = li.querySelector('.pk-tail');
+    if (on && b) b.scrollTop = b.scrollHeight;
+  }
+  function streamTail(m) {
+    liveTail[m.index] = m.text;
+    const b = document.querySelector('.pk-tail[data-i="' + m.index + '"]');
+    if (!b) return;
+    const stick = b.scrollHeight - b.scrollTop - b.clientHeight < 8;
+    b.firstChild.textContent = m.text;
+    if (stick) b.scrollTop = b.scrollHeight;
   }
 
   function renderEmpty() {
@@ -370,6 +398,8 @@
   }
 
   document.addEventListener('click', e => {
+    const head = e.target.closest('.pk-head');
+    if (head) return togglePkg(head);
     const row = e.target.closest('.pkg.ask');
     if (row) row.classList.toggle('open');
     const t = e.target.closest('button');
@@ -398,6 +428,8 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   document.addEventListener('keydown', e => {
+    const head = e.target.closest?.('.pk-head');
+    if (head && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return togglePkg(head); }
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key === '.') { e.preventDefault(); vscode.postMessage({ type: 'stop' }); }
     if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); selectTab('session'); $('prompt').focus(); }
@@ -418,6 +450,7 @@
         if (el) { el.dataset.status = e.status; el.querySelector('.x').textContent = e.exitCode != null ? 'exit ' + e.exitCode : ''; el.querySelector('pre').textContent = e.output || ''; }
         break;
       }
+      case 'stream': streamTail(m); break;
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'toast': toast(m.text); break;
       case 'prefill': {

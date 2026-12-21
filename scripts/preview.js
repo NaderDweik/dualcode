@@ -49,8 +49,11 @@ const state = {
   },
   job: { goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', preference: 'auto', finished: false, wake: 0,
     status: 'Building · 1 of 4 packages verified', next: '', workflow: { phase: 'work', packages: [
-      { index: 0, goal: 'Parse plan windows from each CLI', status: 'done', failures: 0, by: 'haiku' },
-      { index: 1, goal: 'Account cards with reset countdowns', status: 'work', failures: 0, by: '', running: true },
+      { index: 0, goal: 'Parse plan windows from each CLI', status: 'done', failures: 0, by: 'haiku', files: 'src/usage.js, test/usage.test.js', check: 'npm test passes with the new fixtures',
+        report: 'Both CLIs now report **plan windows** through one parser. Added `parseWindows()` and fixtures for Claude and Codex.\n- Resets are converted to absolute times\n- Unknown window ids are kept, not dropped',
+        review: 'Verified: ran `npm test`, 2 new tests pass; reset times match the plan page.' },
+      { index: 1, goal: 'Account cards with reset countdowns', status: 'work', failures: 0, by: '', running: true, phase: 'work', files: 'media/panel.js, media/panel.css', check: 'Screenshot shows every account with its reset time',
+        tail: 'Reading media/panel.js to see how the cards are built.\nEdit · media/panel.js\nThe countdown needs to stay honest between pushes, so I reuse the 30 s tick.\n$ npm test\n> node --test test/*.test.js\nok 12 - usage cards render\nok 13 - countdown rounds down\n# pass 13\nNow checking the light theme contrast.' },
       { index: 2, goal: 'Route around full per-model windows', status: 'review', failures: 1, by: 'codex' },
       { index: 3, goal: 'Workspace activity table', status: 'work', failures: 0, by: '' }] } },
   canResume: false,
@@ -114,6 +117,7 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       await page.goto('file://' + file);
       await page.evaluate(({ s, e }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); }, { s: setup.state, e: setup.entries });
       await page.waitForTimeout(700);
+      if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       const target = path.join(out, theme + '-' + name + '.png');
       await page.screenshot({ path: target });
       shots.push(target);

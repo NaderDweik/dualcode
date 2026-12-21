@@ -129,6 +129,7 @@
   function accountStatus(acct) {
     if (!acct) return { tone: '', text: 'Checking…' };
     if (acct.installed === false) return { tone: 'bad', text: 'Not installed' };
+    if (acct.timedOut) return { tone: 'wait', text: 'Didn\'t answer in time' };
     if (acct.compatible === false) return { tone: 'bad', text: 'Not compatible' };
     if (acct.connected === false) return { tone: 'bad', text: 'Signed out' };
     if (acct.cooldownUntil) return { tone: 'wait', text: 'At limit · back ' + clock(acct.cooldownUntil) };
@@ -447,10 +448,10 @@
         '<span class="cl">' + esc(effLabel(r, id)) + '</span></span>' + (open === id ? popover(r, id, i, chain) : '') + '</span>').join('');
       const menu = team.menu === r ? poolMenu(r, dot) : '';
       const name = c ? '<div class="role-name"><span class="rn"><span class="rn-t" title="' + esc(c.name) + '">' + esc(c.name) + '</span><span class="addwrap"><button class="icon-btn more-btn" data-rmore="' + esc(c.id) + '" aria-haspopup="menu" aria-expanded="' + (team.menu === 'r:' + c.id) + '" aria-label="More for ' + esc(c.name) + '">…</button>' +
-          (team.menu === 'r:' + c.id ? '<div class="menu" role="menu"><button role="menuitem" data-redit="' + esc(c.id) + '">Edit…</button><button role="menuitem" data-rdel="' + esc(c.id) + '">Delete</button></div>' : '') + '</span></span><small class="kind">' + (c.kind === 'check' ? 'Checks' : 'Builds') + '</small><small class="does" title="' + esc(c.does) + '">' + esc(c.does) + '</small></div>'
+          (team.menu === 'r:' + c.id ? '<div class="menu" role="menu"><button role="menuitem" data-redit="' + esc(c.id) + '">Edit…</button><button role="menuitem" data-rdel="' + esc(c.id) + '">Delete</button></div>' : '') + '</span></span><small class="kind"><span class="tag">' + (c.kind === 'check' ? 'Checks' : 'Builds') + '</span></small><small class="does" title="' + esc(c.does) + '">' + esc(c.does) + '</small></div>'
         : '<div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div>';
       return '<div class="role">' + name + '<div class="chain" data-role="' + esc(r) + '">' + chips +
-        '<span class="addwrap"><button class="chip add" data-menu="' + esc(r) + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '" aria-label="Add a model to ' + esc(roleName(r)) + '" title="Add a model"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' + menu + '</span></div></div>';
+        '<span class="addwrap"><button class="chip add" data-menu="' + esc(r) + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '" aria-label="Add a model to ' + esc(roleName(r)) + '" title="Add a model"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' + menu + '</span></div>' + (c && team.rdel === c.id ? '<div class="confirm" role="alertdialog" aria-label="Delete role"><span>Delete ' + esc(c.name) + '? Its models are removed from the team.</span><button class="btn danger" data-rdelgo="' + esc(c.id) + '">Delete</button><button class="btn" data-rdelno="1">Cancel</button></div>' : '') + '</div>';
     }).join('');
     const rows = state.profiles.map(p => {
       const st = accountStatus(state.accounts[p.account]);
@@ -521,7 +522,8 @@
     if (f && f.focus) { const el = $('team').querySelector('[name="' + f.focus + '"]'); if (el) el.focus(); f.focus = ''; }
   }
   // ——— custom roles ———
-  const KIND_TEXT = { build: 'Builds — the lead can assign packages to it', check: 'Checks — reviews every package after the reviewer' };
+  const KIND_TEXT = { build: 'Builds', check: 'Checks' };
+  const KIND_HELP = { build: 'The lead can give it packages that match what it does.', check: 'Reviews every package after the reviewer; a rejection sends the package back with its notes.' };
   // Model choices for a new role: every connected CLI's set-up models, then its catalog models that are not set up yet.
   function modelOptions(sel) {
     const groups = poolGroups('');
@@ -545,7 +547,7 @@
     return '<form class="mform" id="rform" novalidate aria-label="' + (f.edit ? 'Edit role' : 'New role') + '"><div class="mtitle">' + (f.edit ? 'Edit role' : 'New role') + '</div>' +
       '<label>Name<input class="in" name="name" value="' + esc(f.name) + '" maxlength="' + T.NAME_MAX + '" placeholder="Security reviewer" autocomplete="off"></label>' +
       '<label>What it does<textarea class="in" name="does" rows="2" maxlength="' + T.DOES_MAX + '" placeholder="Looks for injection, unsafe input handling and leaked secrets">' + esc(f.does) + '</textarea><small>Sent to the lead and to this role\'s model. ' + left(f.does, T.DOES_MAX) + ' left.</small></label>' +
-      '<label>Type<span class="sel"><select class="in" name="kind">' + Object.keys(KIND_TEXT).map(k => '<option value="' + k + '"' + (k === f.kind ? ' selected' : '') + '>' + esc(KIND_TEXT[k]) + '</option>').join('') + '</select></span></label>' +
+      '<label>Type<span class="sel"><select class="in" name="kind">' + Object.keys(KIND_TEXT).map(k => '<option value="' + k + '"' + (k === f.kind ? ' selected' : '') + '>' + esc(KIND_TEXT[k]) + '</option>').join('') + '</select></span><small class="khelp">' + esc(KIND_HELP[f.kind] || '') + '</small></label>' +
       (f.edit ? '' : '<label>First model<span class="sel"><select class="in" name="rmodel"' + (html ? '' : ' disabled') + '>' + (html || '<option>No connected CLI</option>') + '</select></span></label>' +
         (eff.list.length ? '<label>Reasoning effort<span class="sel"><select class="in" name="reffort"><option value=""' + (effort ? '' : ' selected') + '>Default' + (eff.def ? ' · ' + esc(effortLabel(eff.def)) : '') + '</option>' + eff.list.map(e => '<option value="' + esc(e) + '"' + (e === effort ? ' selected' : '') + '>' + esc(effortLabel(e)) + '</option>').join('') + '</select></span></label>' : '')) +
       '<div class="ferr" role="alert">' + esc(f.error || '') + '</div><div class="row-actions"><button class="btn primary" type="submit">' + (f.edit ? 'Save' : 'Create role') + '</button><button class="btn" type="button" data-cancelrole="1">Cancel</button></div></form>';
@@ -601,9 +603,10 @@
         (i >= 0 ? '<button class="btn danger" type="button" data-rmrule="' + i + '">Remove</button>' : '') + '</div></form>';
     };
     const items = rules.map((x, i) => '<li>' + (r && r.i === i ? form(i) : '<button class="rule" data-rule="' + i + '" aria-label="Edit rule: ' + esc(x.title) + '"><b>' + esc(x.title) + '</b><span>' + esc(x.text) + '</span></button>') + '</li>').join('') +
-      (r && r.i === -1 ? '<li>' + form(-1) + '</li>' : '');
+      (r && r.i === -1 ? '<li>' + form(-1) + '</li>' : '') +
+      '<li class="fixed"><div class="rule"><b>' + esc((state.safety || {}).title) + '</b><span>' + esc((state.safety || {}).text) + ' <em class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Always on</em></span></div></li>';
     const confirm = team.reset ? '<div class="confirm" role="alertdialog" aria-label="Reset the playbook"><span>Replace your rules with the defaults?</span><button class="btn primary" data-resetgo="1">Reset</button><button class="btn" data-resetno="1">Cancel</button></div>' : '';
-    return '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div>' + (items ? '<ul class="rules">' + items + '</ul>' : '<div class="none-note">No rules. Models only get the checkpoint and project rules.</div>') +
+    return '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div>' + '<ul class="rules">' + items + '</ul>' +
       '<div class="row-actions"><button class="btn" data-addrule="1"' + (rules.length >= T.MAX_RULES ? ' disabled title="At most ' + T.MAX_RULES + ' rules"' : '') + '>+ Add rule</button><button class="btn" data-resetrules="1">Reset to defaults</button></div>' + confirm;
   }
   const savePlaybook = rules => { state.playbook = rules; vscode.postMessage({ type: 'savePlaybook', rules }); };
@@ -662,7 +665,9 @@
     if (d.cancelrole) { team.role = null; return renderTeam(); }
     if (d.rmore) { team.pop = null; team.menu = team.menu === 'r:' + d.rmore ? null : 'r:' + d.rmore; return renderTeam(); }
     if (d.redit) { const c = customs().find(x => x.id === d.redit); if (!c) return; team.menu = null; team.role = { edit: c.id, name: c.name, does: c.does, kind: c.kind, model: '', effort: '', error: '', focus: 'name' }; return renderTeam(); }
-    if (d.rdel) return deleteRole(d.rdel);
+    if (d.rdel) { team.menu = null; team.rdel = d.rdel; return renderTeam(); }
+    if (d.rdelno) { team.rdel = null; return renderTeam(); }
+    if (d.rdelgo) { team.rdel = null; return deleteRole(d.rdelgo); }
     if (d.rule != null) { const x = (state.playbook || [])[Number(d.rule)]; if (!x) return; team.rule = { i: Number(d.rule), title: x.title, text: x.text, error: '' }; team.focusRule = true; return renderTeam(); }
     if (d.addrule) { team.rule = { i: -1, title: '', text: '', error: '' }; team.focusRule = true; return renderTeam(); }
     if (d.cancelrule) { team.rule = null; return renderTeam(); }

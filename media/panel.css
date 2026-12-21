@@ -343,9 +343,6 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .chip .cl { overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
 .chip[aria-expanded="true"] { background: var(--raise-2); }
 .chip.dragging { opacity: .4; }
-.chip .x { display: none; width: 14px; height: 14px; margin: 0 -4px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 13px; line-height: 14px; cursor: pointer; }
-.chip:hover .x, .chip:focus-within .x, .chip:focus .x { display: block; }
-.chip .x:hover { background: var(--raise-2); color: var(--fg); }
 .chip.drop-before::before, .chip.drop-after::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 2px; border-radius: 1px; background: var(--accent); }
 .chip.drop-before::before { left: -4px; } .chip.drop-after::after { right: -4px; }
 .chip.add { width: 24px; height: 24px; padding: 0; justify-content: center; border-style: dashed; border-radius: 6px; color: var(--muted); cursor: pointer; background: transparent; font: inherit; }
@@ -470,3 +467,10 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 .confirm span { flex: 1 1 100%; }
 .none-note { font-size: 12px; color: var(--faint); }
 .rn .menu button { font-weight: 400; }
+.role-name small.kind { margin: 2px 0 1px; }
+.tag { display: inline-block; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 10px; line-height: 14px; color: var(--muted); }
+.rules li.fixed .rule { cursor: default; opacity: .8; }
+.rules li.fixed .rule:hover { background: transparent; }
+.lock { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 10px; font-style: normal; line-height: 14px; white-space: nowrap; color: var(--muted); vertical-align: 1px; }
+.lock svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.role > .confirm { grid-column: 1 / -1; margin-top: 0; }

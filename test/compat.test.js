@@ -44,3 +44,37 @@ test('router: skips an incompatible account with a clear reason', () => {
   assert.deepEqual(r.ranked.map(x => x.profile.id), ['a']);
   assert.match(r.skipped.find(s => s.id === 'g').why, /not the official gemini CLI/);
 });
+
+test('checkCli: a slow CLI times out without being cached, then succeeds', async () => {
+  const f = script('slowgem', 'sleep 1; echo "--output-format --approval-mode"');
+  const slow = await checkCli(f, 'gemini', process.env, { timeoutMs: 200 });
+  assert.equal(slow.ok, false); assert.equal(slow.timedOut, true);
+  const later = await checkCli(f, 'gemini', process.env, { timeoutMs: 5000 });
+  assert.equal(later.ok, true, 'the timeout was not remembered');
+  assert.equal((await checkCli(f, 'gemini', process.env, { timeoutMs: 1 })).ok, true, 'a definite answer is cached');
+});
+
+test('resolveCli: the first compatible binary on PATH wins; the runner uses it', async () => {
+  const { resolveCli, findAllCli } = require('../src/profiles');
+  const { runCli } = require('../src/runner');
+  const d1 = path.join(dir, 'p1'), d2 = path.join(dir, 'p2'); fs.mkdirSync(d1); fs.mkdirSync(d2);
+  const put = (d, body) => { const f = path.join(d, 'gemini'); fs.writeFileSync(f, '#!/bin/sh\n' + body + '\n', { mode: 0o755 }); return f; };
+  const mark = path.join(dir, 'ran.txt');
+  const wrong = put(d1, 'case "$1" in --help) echo "some other gemini";; *) echo wrong >> ' + mark + ';; esac');
+  const right = put(d2, 'case "$1" in --help) echo "--output-format --approval-mode";; *) echo right >> ' + mark + ';; esac');
+  const old = process.env.PATH, oldHome = process.env.HOME; // a real gemini elsewhere on this machine must not take part
+  process.env.PATH = d1 + path.delimiter + d2; process.env.HOME = dir;
+  try {
+    assert.deepEqual(findAllCli('gemini').slice(0, 2), [wrong, right]);
+    assert.ok(!findAllCli('gemini').slice(2).some(f => f.startsWith(dir)));
+    const r = await resolveCli('gemini', 'gemini');
+    assert.equal(r.ok, true); assert.equal(r.bin, right);
+    const { profiles } = require('../src/profiles');
+    await runCli(profiles([{ id: 'g', cli: 'gemini' }])[0], 'hi', { cwd: dir });
+    assert.equal(fs.readFileSync(mark, 'utf8').trim(), 'right', 'the runner started the resolved binary');
+    // If none is compatible the first file is named.
+    fs.writeFileSync(right, '#!/bin/sh\necho nope\n');
+    const bad = await resolveCli('gemini', 'gemini');
+    assert.equal(bad.ok, false); assert.equal(bad.bin, wrong);
+  } finally { process.env.PATH = old; process.env.HOME = oldHome; }
+});

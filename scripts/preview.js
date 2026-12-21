@@ -7,7 +7,7 @@ const { chromium } = require(process.env.PW_MODULE || 'playwright');
 
 const media = require('./panel-harness').media;
 const { catalog, parseCodex, CLAUDE } = require('../src/models');
-const { DEFAULT_PLAYBOOK } = require('../src/playbook');
+const { DEFAULT_PLAYBOOK, SAFETY } = require('../src/playbook');
 const out = process.argv[2] || path.join(__dirname, '..', '.preview');
 fs.mkdirSync(out, { recursive: true });
 
@@ -54,6 +54,7 @@ const state = {
 };
 state.efforts = { lead: { opus: 'xhigh' }, worker: { 'codex-sol': 'high' } };
 state.playbook = DEFAULT_PLAYBOOK;
+state.safety = SAFETY;
 state.customRoles = [];
 state.profiles[1].effort = 'xhigh';
 state.profiles[1].configDir = '~/.claude-work';
@@ -135,6 +136,8 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
       'roles-new': { tab: 'team', state, entries, scroll: '#rform', after: () => { document.querySelector('[data-newrole]').click(); const f = document.getElementById('rform'); f.name.value = 'Security reviewer'; f.does.value = 'Looks for injection, unsafe input handling and leaked secrets.'; f.kind.value = 'check'; f.kind.dispatchEvent(new Event('change', { bubbles: true })); } },
       'roles-new-narrow': { tab: 'team', state, entries, width: 300, scroll: '#rform', after: () => { document.querySelector('[data-newrole]').click(); } },
       'roles-more': { tab: 'team', state: customState, entries, scroll: '[data-rmore]', after: () => { document.querySelector('[data-rmore]').click(); } },
+      'roles-delete': { tab: 'team', state: customState, entries, scroll: '.role > .confirm', after: () => { document.querySelector('[data-rmore]').click(); document.querySelector('[data-rdel]').click(); } },
+      playbook: { tab: 'team', state, entries, scroll: '.rules li.fixed', after: () => { document.querySelector('.rules li.fixed').scrollIntoView({ block: 'center' }); } },
       'playbook-edit': { tab: 'team', state, entries, scroll: '#pform', after: () => { document.querySelector('[data-rule="2"]').click(); } },
       'playbook-narrow': { tab: 'team', state, entries, width: 300, scroll: '#pform', after: () => { document.querySelector('[data-addrule]').click(); } },
       'playbook-reset': { tab: 'team', state, entries, scroll: '.confirm', after: () => { document.querySelector('[data-resetrules]').click(); } },
@@ -159,7 +162,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

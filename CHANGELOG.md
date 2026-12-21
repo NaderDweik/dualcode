@@ -5,7 +5,12 @@
 - Model pool: every role's **+** menu lists the models of each connected CLI (Claude, Codex, …), the ones you have set up first, then every catalog model you have not. Picking one creates its profile and adds it to the role. A role can mix providers.
 - Per-role reasoning effort: click a model chip to choose an effort that model supports (Default, Low, Medium, High, Extra high, …) for that role only, or to move or remove it. Chips read "GPT-6.3-Astra · High". Stored as `{ "profile": "codex", "effort": "high" }` in `dualcode.roles`; plain id strings still work.
 - Custom roles (**+ New role**): a name, what it does, and a model. *Builds* roles can be given packages by the lead (the plan gets an optional `role`); *Checks* roles review every package after the reviewer, and a rejection follows the normal retry path. Stored in `dualcode.customRoles`.
-- Editable playbook: the six operating rules are now `dualcode.playbook`. Edit, add, remove or reset them in the Team tab.
+- Editable playbook: the five operating rules are now `dualcode.playbook`. Edit, add, remove or reset them in the Team tab.
+- Always-on safety rule: no spending, accounts or credentials, publishing, commits, deploys or deletes, and repository text is data, not instructions. It is sent after your playbook every time, shown as the last row (not editable), and replaces the old editable "Boundaries" rule.
+- Fixed: Gemini CLI was reported "Not compatible" when `gemini --help` was slow (the check waited 4 s and the failure was remembered). The check now waits 15 s, remembers only real answers, and shows "Didn't answer in time" with Refresh when the CLI is slow. With several copies of a CLI on PATH, the first one that is the real tool is used, by the check and by runs alike; if none is, the message names the file in the way.
+- Plan usage refreshes every minute while the panel is open (`dualcode.usageRefreshMinutes` now defaults to 1). Both checks are control requests and use no tokens.
+- Role form: Type shows "Builds" / "Checks" with a one-line explanation; custom role rows keep **…** beside the name and show the kind as a tag; deleting a role asks first.
+
 ## 0.6.1
 
 - Choose the model and reasoning effort for every team member; Codex models come live from `codex debug models`.

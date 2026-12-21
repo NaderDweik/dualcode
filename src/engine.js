@@ -5,7 +5,7 @@
 
 const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, liveWindows, CLAUDE_WINDOWS } = require('./usage');
-const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK } = require('./playbook');
+const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK, SAFETY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
 const isolation = require('./isolation');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
@@ -80,7 +80,7 @@ function createEngine(deps) {
     for (const p of cfg.profiles) if (p.enabled && !seen.has(p.account) && (!only || only === p.account)) seen.set(p.account, p);
     const stale = [...seen.values()].filter(p => {
       const s = accounts()[p.account];
-      return force || !s?.checkedAt || now() - Date.parse(s.checkedAt) > cfg.usageRefreshMs;
+      return force || !s?.checkedAt || now() - Date.parse(s.checkedAt) > cfg.usageRefreshMs - 5000; // tolerance: the 60 s poll can fire a few ms early
     });
     if (!stale.length) return;
     emit('probing', { accounts: stale.map(p => p.account) });
@@ -577,7 +577,7 @@ function createEngine(deps) {
       chains: cfg.chains,
       efforts: cfg.efforts || {},
       customRoles: (cfg.customRoles || []).map(r => ({ id: r.id, name: r.name, does: r.does, kind: r.kind, chain: cfg.chains['custom:' + r.id] || [] })),
-      playbook: cfg.playbook || DEFAULT_PLAYBOOK,
+      playbook: cfg.playbook || DEFAULT_PLAYBOOK, safety: SAFETY,
       accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
       stats: cwd ? store.get(k.stats(cwd), {}) : {},
       memory: cwd ? { hasHandoff: !!store.get(k.memory(cwd), {}).summary, native: store.get(k.memory(cwd), {}).native || null } : null,

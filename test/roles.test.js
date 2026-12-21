@@ -207,7 +207,7 @@ test('a custom builder serves a package until the escalation ladder moves it up'
 });
 
 // ——— playbook ———
-test('the playbook setting reaches every prompt; the default is the shipped six', () => {
+test('the playbook setting reaches every prompt; the default is the shipped five; the safety rule is always sent', () => {
   const custom = [{ title: 'House style', text: 'Use tabs.' }];
   const wf = workflowPrompt({ phase: 'work', role: 'worker', packet: '{}', playbook: custom });
   assert.match(wf, /House style: Use tabs\./);
@@ -216,7 +216,12 @@ test('the playbook setting reaches every prompt; the default is the shipped six'
   assert.match(workflowPrompt({ phase: 'work', role: 'worker', packet: '{}' }), /Quality: The result must hold up/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.deepEqual(pkg.contributes.configuration.properties['dualcode.playbook'].default, DEFAULT_PLAYBOOK);
-  assert.equal(DEFAULT_PLAYBOOK.length, 6);
+  assert.equal(DEFAULT_PLAYBOOK.length, 5);
+  for (const pb of [[], custom, undefined]) {
+    const wf2 = workflowPrompt({ phase: 'work', role: 'worker', packet: '{}', playbook: pb }), d2 = directPrompt({ request: 'Hi', playbook: pb });
+    for (const t of [wf2, d2]) assert.match(t, /Safety: Never spend money, use accounts or credentials, publish, push, commit, deploy or delete/);
+    assert.ok(wf2.indexOf('Safety:') > wf2.indexOf(pb && pb[0] ? pb[0].title + ':' : 'Always on:') - 1);
+  }
   assert.deepEqual(cleanPlaybook(DEFAULT_PLAYBOOK), DEFAULT_PLAYBOOK, 'defaults satisfy their own limits');
 });
 

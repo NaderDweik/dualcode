@@ -278,7 +278,7 @@ test('saveCustomRoles and savePlaybook validate and write Global settings; state
   const st = posted.filter(m => m.type === 'state').at(-1).state;
   assert.deepEqual(st.customRoles.map(r => [r.id, r.chain]), [['sec', ['a', 'b']]]);
   assert.deepEqual(st.efforts['custom:sec'], { b: 'high' });
-  assert.equal(st.playbook.length, 6, 'default playbook until the setting is written');
+  assert.equal(st.playbook.length, 5, 'default playbook until the setting is written');
   // Playbook: validated, limited, resettable.
   writes.length = 0;
   await onMessage({ type: 'savePlaybook', rules: [{ title: 'Mine', text: 'Be brief.' }, { title: '', text: 'x' }] });

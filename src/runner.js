@@ -2,7 +2,7 @@
 
 const cp = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { findCli, envFor, checkCli } = require('./profiles');
+const { findCli, envFor, resolveCli } = require('./profiles');
 const { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT } = require('./adapters');
 
 const MAX_ANSWER = 96000;
@@ -44,13 +44,15 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     error: text => { out.errors = (out.errors + String(text) + '\n').slice(-8000); }
   };
 
-  const bin = binary || findCli(profile.command);
-  if (!bin) return Promise.resolve(finish({ missing: true, error: (profile.command || profile.cli) + ' is not installed or not on PATH.' }));
+  if (!binary && !findCli(profile.command)) return Promise.resolve(finish({ missing: true, error: (profile.command || profile.cli) + ' is not installed or not on PATH.' }));
   // A wrong binary behaves like a missing one: the step moves on instead of failing in confusing ways.
-  const gate = binary ? Promise.resolve({ ok: true }) : checkCli(bin, profile.cli, envFor(profile));
-  return gate.then(fit => fit.ok ? start() : finish({ missing: true, incompatible: !fit.missing, error: bin + ' is not the official ' + profile.cli + ' CLI.' }));
+  // The same resolution as the usage probe: the first binary on PATH that really is this CLI.
+  const gate = binary ? Promise.resolve({ ok: true, bin: binary }) : resolveCli(profile.command, profile.cli, envFor(profile));
+  return gate.then(fit => fit.ok ? start(fit.bin)
+    : fit.timedOut ? finish({ error: fit.bin + ' did not answer in time.' })
+    : finish({ missing: true, incompatible: !fit.missing, error: fit.bin + ' is not the official ' + profile.cli + ' CLI.' }));
 
-  function start() { return new Promise(resolve => {
+  function start(bin) { return new Promise(resolve => {
     const detached = process.platform !== 'win32';
     let child;
     try {

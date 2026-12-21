@@ -5,7 +5,7 @@
 // DualCode never reads credential files: it asks each CLI, which uses its own sign-in.
 
 const cp = require('node:child_process');
-const { findCli, envFor, checkCli, CLI_INFO } = require('./profiles');
+const { findCli, envFor, resolveCli, CLI_INFO } = require('./profiles');
 
 const CLAUDE_WINDOWS = {
   five_hour: { label: 'Current session', span: '5 hours', appliesTo: 'all', order: 0 },
@@ -203,15 +203,18 @@ async function readCodexUsage(bin, env) {
 
 // One probe per account, using the first profile that belongs to it.
 async function probeAccount(profile) {
-  const bin = findCli(profile.command);
+  let bin = findCli(profile.command);
   const env = envFor(profile);
-  const base = { account: profile.account, cli: profile.cli, checkedAt: new Date().toISOString() };
+  const base = { account: profile.account, cli: profile.cli, checkedAt: new Date().toISOString(), timedOut: false };
   if (profile.cli === 'stdio') return { ...base, installed: !!bin, connected: bin ? null : false, detail: bin ? 'Custom command' : 'Not installed', windows: [] };
   if (!bin) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
-  const fit = await checkCli(bin, profile.cli, env);
+  const fit = await resolveCli(profile.command, profile.cli, env);
   if (fit.missing) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
+  if (fit.timedOut) return { ...base, installed: true, timedOut: true, connected: null, detail: 'Didn\'t answer in time', windows: [],
+    usageDetail: fit.bin + ' did not answer in time. Press Refresh to try again.' };
   if (!fit.ok) return { ...base, installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
-    usageDetail: 'Found ' + bin + ', but it is not ' + CLI_INFO[profile.cli].label + '. Install the official CLI, or point the profile\'s "command" at it.' };
+    usageDetail: 'Found ' + fit.bin + ', but it is not ' + CLI_INFO[profile.cli].label + '. Install the official CLI, or point the profile\'s "command" at it.' };
+  bin = fit.bin;
   if (profile.cli !== 'claude' && profile.cli !== 'codex') return { ...base, installed: true, compatible: true, connected: null, detail: CLI_INFO[profile.cli].label + ' does not report plan limits', windows: [] };
   const auth = await (profile.cli === 'claude' ? claudeAuth : codexAuth)(bin, env);
   if (!auth.connected) return { ...base, ...auth, windows: [] };

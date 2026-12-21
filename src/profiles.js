@@ -148,9 +148,10 @@ function roleEfforts(configured = {}, custom = []) {
 }
 
 const binCache = new Map();
-function findCli(command, extraDirs = []) {
-  if (!command) return '';
-  if (path.isAbsolute(command)) return command;
+// Every executable with this name, in search order (the first is what a shell would run).
+function findAllCli(command, extraDirs = []) {
+  if (!command) return [];
+  if (path.isAbsolute(command)) return [command];
   const key = command + '\0' + extraDirs.join(path.delimiter) + '\0' + (process.env.PATH || '');
   if (binCache.has(key)) return binCache.get(key);
   const dirs = [...extraDirs, ...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local/bin'),
@@ -160,16 +161,17 @@ function findCli(command, extraDirs = []) {
     for (const v of fs.readdirSync(nvm).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) dirs.push(path.join(nvm, v, 'bin'));
   } catch {}
   const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
-  let found = '';
-  outer: for (const dir of dirs.filter(d => d && path.isAbsolute(d))) {
+  const found = [];
+  for (const dir of dirs.filter(d => d && path.isAbsolute(d))) {
     for (const ext of exts) {
       const file = path.join(dir, command + ext);
-      try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) { found = file; break outer; } } catch {}
+      try { if (!found.includes(file)) { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) found.push(file); } } catch {}
     }
   }
   binCache.set(key, found);
   return found;
 }
+const findCli = (command, extraDirs) => findAllCli(command, extraDirs)[0] || '';
 
 function envFor(profile) {
   const env = { ...process.env, ...profile.env };
@@ -191,24 +193,44 @@ const SIGNATURES = {
   gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') }
 };
 const checkCache = new Map();
-async function checkCli(bin, cli, env = process.env) {
+const CHECK_TIMEOUT_MS = 15000; // Some CLIs take several seconds to print --help, more while others start in parallel.
+// Only definite answers are cached (ok, or answered but not the real tool). A timeout or spawn error is asked again next time.
+async function checkCli(bin, cli, env = process.env, { timeoutMs = CHECK_TIMEOUT_MS } = {}) {
   const sig = SIGNATURES[cli];
   if (!sig) return { ok: true, version: '', reason: '' };
   let mtime = 0;
   try { mtime = fs.statSync(bin).mtimeMs; } catch { return { ok: false, missing: true, version: '', reason: 'not found' }; }
   const key = cli + '\0' + bin + '\0' + mtime;
   if (checkCache.has(key)) return checkCache.get(key);
+  let definite = true;
   const result = await new Promise(resolve => {
     try {
-      cp.execFile(bin, sig.args, { timeout: 4000, maxBuffer: 1 << 20, env, windowsHide: true }, (err, stdout, stderr) => {
+      cp.execFile(bin, sig.args, { timeout: timeoutMs, maxBuffer: 1 << 20, env, windowsHide: true }, (err, stdout, stderr) => {
         const text = String(stdout || '') + '\n' + String(stderr || '');
         if (sig.test(text)) resolve({ ok: true, version: sig.args[0] === '--version' ? (text.match(/\d+\.\d+\.\d+\S*/) || [''])[0] : '', reason: '' });
-        else resolve({ ok: false, version: '', reason: err?.killed ? 'did not answer ' + sig.args[0] + ' in time' : 'unexpected ' + sig.args[0] + ' output' });
+        else if (err?.killed) { definite = false; resolve({ ok: false, timedOut: true, version: '', reason: 'did not answer ' + sig.args[0] + ' in time' }); }
+        else if (err && !text.trim()) { definite = false; resolve({ ok: false, version: '', reason: String(err.message || err) }); }
+        else resolve({ ok: false, version: '', reason: 'unexpected ' + sig.args[0] + ' output' });
       });
-    } catch (e) { resolve({ ok: false, version: '', reason: String(e.message || e) }); }
+    } catch (e) { definite = false; resolve({ ok: false, version: '', reason: String(e.message || e) }); }
   });
-  checkCache.set(key, result);
+  if (definite) checkCache.set(key, result);
   return result;
 }
 
-module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };
+// The binary to use for a command: the first one on the search path that really is this CLI.
+// Probed in order; a timeout stops the search (state unknown, not cached). Runner and usage probe both come here.
+async function resolveCli(command, cli, env = process.env, opts) {
+  const all = findAllCli(command);
+  if (!all.length) return { bin: '', ok: false, missing: true, reason: 'not found' };
+  let first = null;
+  for (const bin of all) {
+    const fit = await checkCli(bin, cli, env, opts);
+    if (fit.ok) return { ...fit, bin };
+    if (fit.timedOut || fit.missing) return { ...fit, bin };
+    first = first || { ...fit, bin };
+  }
+  return first;
+}
+
+module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, resolveCli, findAllCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };

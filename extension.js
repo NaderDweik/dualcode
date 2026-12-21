@@ -53,7 +53,7 @@ function settings() {
     handoffBudget: 6000,
     limitCooldownMs: 15 * 60000,
     maxAttempts: 3,
-    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 5) * 60000
+    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 1) * 60000
   };
 }
 

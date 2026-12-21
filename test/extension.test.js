@@ -298,3 +298,10 @@ test('saveCustomRoles and savePlaybook validate and write Global settings; state
   assert.equal(writes.find(x => x[0] === 'profiles')[1].length, 3);
   settings.profiles = keep; delete settings.customRoles; delete settings.playbook; delete settings.roles;
 });
+
+test('the finished notice carries the summary; blocked and waiting stay plain', () => {
+  assert.equal(ext._notifyText({ goal: 'Ship it', finished: true }).text, 'DualCode finished: Ship it');
+  assert.equal(ext._notifyText({ goal: 'Ship it', finished: true }, { packages: 4, files: 1, ms: 240000 }).text, 'DualCode finished: Ship it · 4 packages verified · 1 file · 4 min');
+  assert.equal(ext._doneSummary({ packages: 1, files: 0, ms: 20000 }), ' · 1 package verified · 20 s');
+  assert.equal(ext._notifyText({ goal: 'x', workflow: { phase: 'blocked' } }, { packages: 4 }).text, 'DualCode is blocked: x');
+});

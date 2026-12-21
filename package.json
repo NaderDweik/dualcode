@@ -129,9 +129,26 @@
         "category": "DualCode"
       },
       {
+        "command": "dualcode.ask",
+        "title": "Ask…",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.clearEditColors",
+        "title": "Clear edit colors",
+        "category": "DualCode"
+      },
+      {
         "command": "dualcode.walkthrough",
         "title": "Open Getting Started",
         "category": "DualCode"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "dualcode.ask",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d"
       }
     ],
     "menus": {
@@ -153,6 +170,11 @@
     "configuration": {
       "title": "DualCode",
       "properties": {
+        "dualcode.editColors": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mark the lines each model changed with a colored bar in the editor gutter, with a hover that names the model and package. Clear them with **DualCode: Clear edit colors**."
+        },
         "dualcode.profiles": {
           "type": "array",
           "markdownDescription": "Models DualCode can use. Each profile is one CLI + model + subscription. Profiles with the same `cli` and `configDir` share one plan. To add a second subscription of the same CLI, give its profiles their own `configDir` (sign in once from the Usage tab). Leave empty for the defaults: Opus (lead), Sonnet (supervisor, reviewer), Haiku (worker), Codex and Gemini.",

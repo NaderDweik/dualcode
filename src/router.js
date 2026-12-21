@@ -10,7 +10,7 @@
 //   pressure     +100 at 90% or more of any window
 //   sticky       -40 for the profile that owns the current chat session (its prompt cache is warm)
 // Excluded: disabled or missing CLIs, signed-out accounts, accounts cooling down, windows at 100%,
-// and CLIs whose adapter says readOnly: false when the step is read-only (aider).
+// CLIs whose adapter says readOnly: false when the step is read-only (aider), and CLIs that cannot edit files (edits: false, local models) when the step builds.
 
 const { headroomFor } = require('./usage');
 const { ADAPTERS } = require('./adapters');
@@ -18,7 +18,7 @@ const { ADAPTERS } = require('./adapters');
 const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40 };
 
 function rank(list, { role, roleName = role, preference = 'auto', chains, snapshots = {}, cooldowns = {}, inUse = new Map(),
-  reserveAbove = 80, strictRoles = false, readOnly = false, exclude = new Set(), sticky = '', now = Date.now() }) {
+  reserveAbove = 80, strictRoles = false, readOnly = false, needsEdit = false, exclude = new Set(), sticky = '', now = Date.now() }) {
   const chain = chains?.[role] || [];
   const leadAccounts = new Set((chains?.lead || []).map(id => list.find(p => p.id === id)?.account).filter(Boolean));
   const ranked = [], skipped = [];
@@ -29,6 +29,7 @@ function rank(list, { role, roleName = role, preference = 'auto', chains, snapsh
     if (exclude.has(p.id) || exclude.has(p.account)) { skip('already tried for this step'); continue; }
     const snap = snapshots[p.account];
     if (readOnly && ADAPTERS[p.cli]?.readOnly === false) { skip('cannot run read-only steps'); continue; }
+    if (needsEdit && ADAPTERS[p.cli]?.edits === false) { skip('cannot edit files'); continue; }
     if (snap?.installed === false) { skip('CLI not installed'); continue; }
     if (snap?.compatible === false) { skip('installed binary is not the official ' + p.cli + ' CLI'); continue; }
     if (snap?.connected === false) { skip('signed out'); continue; }

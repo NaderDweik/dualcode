@@ -42,6 +42,17 @@ function codexDefault(configDir, env = process.env) {
   return out.model || out.model_reasoning_effort ? { model: out.model || '', effort: out.model_reasoning_effort || '' } : null;
 }
 
+// `ollama list` table (NAME ID SIZE MODIFIED) → models. Throws when there is no table.
+function parseOllama(text) {
+  const lines = String(text).split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length || !/^NAME\s+ID\b/i.test(lines[0])) throw new Error('no models');
+  return lines.slice(1).map(l => {
+    const id = l.trim().split(/\s+/)[0];
+    const size = (l.match(/(\d+(?:\.\d+)?\s?[KMGT]B)\b/i) || [])[1] || '';
+    return id ? { id, label: id, note: size ? 'Local · ' + size : 'Local', efforts: [], defaultEffort: '' } : null;
+  }).filter(Boolean);
+}
+
 const memory = new Map();
 const KEY = cli => 'dualcode.models.' + cli;
 
@@ -50,8 +61,8 @@ const KEY = cli => 'dualcode.models.' + cli;
 async function catalog(cli, { run, configDir = '', store, bin = cli, env, onUpdate } = {}) {
   let models;
   if (cli === 'claude') models = CLAUDE;
-  else if (cli === 'codex' && run) {
-    const fetchIt = async () => parseCodex(await run(bin, ['debug', 'models'], { timeout: 15000, env }));
+  else if ((cli === 'codex' || cli === 'ollama') && run) {
+    const fetchIt = async () => (cli === 'ollama' ? parseOllama(await run(bin, ['list'], { timeout: 8000, env })) : parseCodex(await run(bin, ['debug', 'models'], { timeout: 15000, env })));
     const save = list => { memory.set(cli, list); try { store?.update(KEY(cli), { at: Date.now(), models: list }); } catch {} };
     models = memory.get(cli);
     if (!models) {
@@ -77,4 +88,4 @@ function efforts(cli, model) {
   return m?.efforts?.length ? m.efforts : ['low', 'medium', 'high'];
 }
 
-module.exports = { efforts, catalog, parseCodex, codexDefault, CLAUDE, _reset: () => memory.clear() };
+module.exports = { efforts, catalog, parseCodex, parseOllama, codexDefault, CLAUDE, _reset: () => memory.clear() };

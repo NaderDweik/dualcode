@@ -27,15 +27,16 @@
     return all.length ? '<div class="pe-warn">Also in ' + plural(all) + ' — these run one after another.</div>' : '';
   };
 
-  const fromState = w => ({ sig: JSON.stringify(w.packages.map(p => [p.goal, p.files, p.check, p.exclude, p.role, p.tier, p.profile, p.effort])), open: new Set(), error: '', saved: '',
-    items: w.packages.map(p => ({ k: ++uid, from: p.index, goal: p.goal || '', files: p.files || '', check: p.check || '', exclude: p.exclude || '', role: p.role || p.tier || '', profile: p.profile || '', effort: p.effort || '' })) });
-  const payload = d => d.items.map(({ from, goal, files, check, exclude, role, profile, effort }) => ({ from, goal: goal.trim(), files: files.trim(), check: check.trim(), exclude, role, profile, effort }));
+  const duelOn = (state, i) => !!state.ext?.duel?.packages?.[i]?.on;
+  const fromState = (w, state) => ({ sig: JSON.stringify(w.packages.map(p => [p.goal, p.files, p.check, p.exclude, p.role, p.tier, p.profile, p.effort, duelOn(state, p.index)])), open: new Set(), error: '', saved: '',
+    items: w.packages.map(p => ({ k: ++uid, from: p.index, goal: p.goal || '', files: p.files || '', check: p.check || '', exclude: p.exclude || '', role: p.role || p.tier || '', profile: p.profile || '', effort: p.effort || '', duel: duelOn(state, p.index) })) });
+  const payload = d => d.items.map(({ from, goal, files, check, exclude, role, profile, effort, duel }) => ({ from, goal: goal.trim(), files: files.trim(), check: check.trim(), exclude, role, profile, effort, duel: !!duel }));
   const dirty = () => !!draft && JSON.stringify(payload(draft)) !== draft.saved;
   const ensure = state => {
     const w = state.job?.workflow;
     if (!state.job?.awaitingApproval || !w) { draft = null; return null; }
-    const sig = JSON.stringify(w.packages.map(p => [p.goal, p.files, p.check, p.exclude, p.role, p.tier, p.profile, p.effort]));
-    if (!draft || draft.sig !== sig) { draft = fromState(w); draft.saved = JSON.stringify(payload(draft)); }
+    const sig = JSON.stringify(w.packages.map(p => [p.goal, p.files, p.check, p.exclude, p.role, p.tier, p.profile, p.effort, duelOn(state, p.index)]));
+    if (!draft || draft.sig !== sig) { draft = fromState(w, state); draft.saved = JSON.stringify(payload(draft)); }
     return draft;
   };
 
@@ -57,7 +58,8 @@
       '<label class="pe-l" for="pe-check-' + k + '">Done-check</label><textarea id="pe-check-' + k + '" data-f="check" rows="2" maxlength="400">' + esc(it.check) + '</textarea>' +
       '<div class="pe-grid"><div><label class="pe-l" for="pe-role-' + k + '">Role</label>' + select('role', k, it.role, roles(state)) + '</div>' +
       '<div><label class="pe-l" for="pe-profile-' + k + '">Model</label>' + select('profile', k, it.profile, models(state)) + '</div>' +
-      '<div><label class="pe-l" for="pe-effort-' + k + '">Effort</label>' + select('effort', k, it.effort, EFFORTS) + '</div></div></details>' +
+      '<div><label class="pe-l" for="pe-effort-' + k + '">Effort</label>' + select('effort', k, it.effort, EFFORTS) + '</div>' +
+      '<div><span class="pe-l">Best of two</span><button class="pe-ic" type="button" data-dc="pe-duel" aria-pressed="' + !!it.duel + '" title="Two models build this package side by side; a reviewer keeps the better one. Uses about twice the tokens.">' + (it.duel ? 'On' : 'Off') + '</button></div></div></details>' +
       '<div class="pe-acts"><button class="pe-ic" type="button" data-dc="pe-split" title="Duplicate this package below"' + (n < 8 ? '' : ' disabled') + '>Split</button>' +
       '<button class="pe-ic" type="button" data-dc="pe-merge" title="Combine with the next package"' + (i < n - 1 ? '' : ' disabled') + '>Merge with next</button>' +
       '<button class="pe-ic danger" type="button" data-dc="pe-del" title="Remove this package"' + (n > 1 ? '' : ' disabled') + '>Remove</button></div></li>';
@@ -84,6 +86,8 @@
     if (!draft || to < 0 || to >= draft.items.length || i < 0) return;
     draft.items.splice(to, 0, draft.items.splice(i, 1)[0]);
   };
+
+  DC.on('action:pe-duel', el => { const i = at(el); if (i >= 0) { draft.items[i].duel = !draft.items[i].duel; paint(focusOf(el)); } return true; });
 
   DC.on('plan', (e, state) => {
     const last = [...A().entries].reverse().find(x => x.kind === 'plan');

@@ -141,6 +141,14 @@ const customState = { ...state,
     { id: 'docs-writer', name: 'Docs writer', does: 'Writes and updates README, CHANGELOG and code comments from the diff.', kind: 'build', chain: ['sonnet', 'codex-sol'] }],
   chains: { ...state.chains, 'custom:security-reviewer': ['opus'], 'custom:docs-writer': ['sonnet', 'codex-sol'] },
   efforts: { ...state.efforts, 'custom:security-reviewer': { opus: 'high' }, 'custom:docs-writer': { 'codex-sol': 'medium' } } };
+const DUEL = { a: { profile: 'sonnet', label: 'Claude Sonnet' }, b: { profile: 'codex-sol', label: 'GPT-6.3-Astra' } };
+const duelState = { ...state, ext: { ...state.ext, duel: { armed: true, packages: { 2: { on: true, info: DUEL, result: { ...DUEL, winner: 'B', why: 'Same router fix in half the lines, and it kept the Opus-only test.',
+  sides: [{ profile: 'sonnet', label: 'Claude Sonnet', files: 3, add: 48, del: 12, check: 'failed' }, { profile: 'codex-sol', label: 'GPT-6.3-Astra', files: 2, add: 21, del: 9, check: 'passed' }] } } } } } };
+const queueState = { ...state, running: false, ext: { ...state.ext, queue: { running: true, paused: false, waitUntil: now + 2.5 * H, current: 'q2', items: [
+  { id: 'q1', goal: 'Add a dark-mode toggle to the settings page', status: 'done', historyId: 'h1' },
+  { id: 'q2', goal: 'Migrate the usage probe to the new plan API and keep the old fields for one release', status: 'running' },
+  { id: 'q3', goal: 'Write tests for the router edge cases', status: 'queued' },
+  { id: 'q4', goal: 'Update the README screenshots', status: 'queued', duel: true }] } } };
 const wf = state.job.workflow.packages;
 const checkState = { ...customState, job: { ...state.job, status: 'Building · 1 of 4 packages verified', workflow: { ...state.job.workflow, packages: wf.map((p, i) => i === 0
   ? { ...p, role: '', notes: [{ id: 'security-reviewer', name: 'Security reviewer', evidence: 'No injection paths; the parser only reads plan fields and nothing reaches a shell.' }] }
@@ -212,6 +220,10 @@ const timelineState = { ...state, running: false, ext: { ...state.ext, timeline:
       'playbook-narrow': { tab: 'team', state, entries, width: 300, scroll: '#pform', after: () => { document.querySelector('[data-addrule]').click(); } },
       'playbook-reset': { tab: 'team', state, entries, scroll: '.confirm', after: () => { document.querySelector('[data-resetrules]').click(); } },
       'session-checks': { tab: 'session', state: checkState, entries: checkEntries, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="3"] .pk-head').click(); } },
+      'duel-package': { tab: 'session', state: duelState, entries, after: () => { document.querySelector('.pk[data-i="2"] .pk-head').click(); document.querySelector('.bo-t').scrollIntoView({ block: 'end' }); } },
+      'duel-package-narrow': { tab: 'session', width: 300, state: duelState, entries, after: () => { document.querySelector('.pk[data-i="2"] .pk-head').click(); document.querySelector('.bo-t').scrollIntoView({ block: 'end' }); } },
+      queue: { tab: 'session', state: queueState, entries, after: () => { document.getElementById('scroll').scrollTop = 0; } },
+      'queue-narrow': { tab: 'session', width: 300, state: queueState, entries, after: () => { document.getElementById('scroll').scrollTop = 0; } },
       'session-checks-log': { tab: 'session', state: checkState, entries: checkEntries, after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; } },
       'team-edit-menu': { tab: 'team', state, entries, after: () => { document.querySelector('[data-more="codex-sol"]').click(); } },
       'team-edit': { tab: 'team', state, entries, scroll: '#mform', after: () => { document.querySelector('[data-more="codex-sol"]').click(); document.querySelector('[data-change]').click(); } },

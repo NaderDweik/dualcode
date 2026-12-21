@@ -8,6 +8,7 @@ const { merge, streamWindows, liveWindows, CLAUDE_WINDOWS } = require('./usage')
 const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK, SAFETY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan, applyEdits } = require('./workflow');
 const isolation = require('./isolation');
+const { createDuel } = require('./duel');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
@@ -210,10 +211,10 @@ function createEngine(deps) {
   const routeKey = step => (step.custom ? 'custom:' + step.custom : step.role);
   const customRole = (job, step) => (step.custom ? [...(job.workflow?.roles?.build || []).map(r => ({ ...r, kind: 'build' })), ...(job.workflow?.roles?.check || []).map(r => ({ ...r, kind: 'check' }))].find(r => r.id === step.custom && r.kind === (step.check ? 'check' : 'build')) : null);
 
-  function routeOptions(runState, step, exclude) {
+  function routeOptions(runState, step, exclude, pin) {
     const cfg = config();
     const job = runState.job;
-    return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: job.workflow?.packages[step.index]?.reviewer || job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
+    return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: pin || job.workflow?.packages[step.index]?.reviewer || job.preference, needsEdit: step.phase === 'work', chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
       inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
   }
@@ -228,7 +229,7 @@ function createEngine(deps) {
     let attempts = 0, resume = null;
     for (;;) {
       if (controller.signal.aborted) throw Error(STOPPED);
-      const { ranked, skipped } = rank(cfg.profiles, routeOptions(runState, step, exclude));
+      const { ranked, skipped } = rank(cfg.profiles, routeOptions(runState, step, exclude, options.pin));
       if (!ranked.length) {
         const err = Error(skipped.length ? 'No profile can take this step right now (' + skipped.map(s => s.id + ': ' + s.why).join('; ') + ').' : 'No profiles are configured for this step.');
         err.capacity = true;
@@ -238,9 +239,9 @@ function createEngine(deps) {
       // A per-role effort on the chain entry beats the profile's own effort.
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
       // pool: every profile that could take this step right now, in any role (a feature may pin one of them).
-      const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude), strictRoles: false }).ranked.map(r => r.profile);
+      const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude, options.pin), strictRoles: false }).ranked.map(r => r.profile);
       const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool, cwd: home });
-      const p = route.profile;
+      const p = options.pin ? (effort ? { ...chosen, effort } : chosen) : route.profile; // a pinned step (best of two) keeps its model
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
         if (hit.answer) {
@@ -323,6 +324,8 @@ function createEngine(deps) {
     }
   }
 
+  const duel = createDuel({ perform: (...a) => perform(...a), rank, routeOptions, config, isolate, run, record, log, save, emit, now, accounts, markLimit: (...a) => markLimit(...a) });
+
   async function buildPrompt(runState, step, p, recovery, cwd = runState.cwd) {
     const { job } = runState;
     const cfg = config();
@@ -366,8 +369,10 @@ function createEngine(deps) {
         if (g.hold) { job.finished = false; job.reason = g.hold; job.next = 'Review the changes in the package cards. The final pass starts when you are done.'; await save(runState); log(cwd, { kind: 'notice', text: g.hold + '.' }); return ''; }
       }
       const handle = async (step, wt) => {
-        const { p, result, rolled } = await perform(runState, step, { worktree: wt });
-        let landed = null;
+        // Best of two: both builds run in their own worktrees and only the winner's patch reaches the main folder.
+        const twin = !wt && step.phase === 'work' && job.mode !== 'direct' && job.workflow.packages[step.index]?.duel && !runState.noDuel.has(step.id) ? await duel.build(runState, step) : null;
+        const { p, result, rolled } = twin || await perform(runState, step, { worktree: wt });
+        let landed = twin ? twin.landed : null;
         if (wt) {
           // Merge this worker's edits into the main folder, one at a time. Anything that does not fit goes back to a serial rerun.
           landed = await (runState.merging = runState.merging.then(async () => {
@@ -378,13 +383,14 @@ function createEngine(deps) {
             if (put.ok) await hooks.run('land', { step, job, cwd, cfg, when: 'after' });
             return put;
           }));
-          if (!landed.ok) {
-            const pkg = job.workflow.packages[step.index];
-            log(cwd, { kind: 'notice', profile: p.id, text: (pkg?.goal || 'Package ' + (step.index + 1)) + ' overlapped with another package; rebuilding it in the main folder.' });
-            delete job.pending[step.id];
-            await save(runState);
-            return 'rerun';
-          }
+        }
+        if (landed && !landed.ok) {
+          const pkg = job.workflow.packages[step.index];
+          log(cwd, { kind: 'notice', profile: p.id, text: (pkg?.goal || 'Package ' + (step.index + 1)) + ' overlapped with another package; rebuilding it in the main folder.' });
+          runState.noDuel.add(step.id);
+          delete job.pending[step.id];
+          await save(runState);
+          return 'rerun';
         }
         if (job.mode === 'direct') {
           job.result = result.answer;
@@ -396,7 +402,7 @@ function createEngine(deps) {
         } else {
           try {
             job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id, checkResult: result.checkResult });
-            if (step.phase === 'plan') job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg })).workflow;
+            if (step.phase === 'plan') job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg, cwd })).workflow;
           } catch (err) {
             if (/Stale/.test(err.message)) throw err;
             job.strict = { ...job.strict, [step.id]: (job.strict?.[step.id] || 0) + 1 };
@@ -409,6 +415,7 @@ function createEngine(deps) {
           const w = job.workflow;
           const pkg = w.packages[step.index];
           if (landed) { pkg.isolated = true; pkg.isolatedFiles = landed.files; }
+          if (twin) pkg.duelResult = twin.duel;
           const text = step.phase === 'plan' ? 'Plan ready: ' + w.packages.length + ' package' + (w.packages.length === 1 ? '' : 's') + '. ' + (w.summary || '')
             : step.phase === 'final' ? (w.phase === 'done' ? 'Final pass verified the result.' : w.phase === 'work' ? 'Final pass sent one package back for repair.' : 'Final pass found open items.')
             : step.phase === 'review' && step.check ? customRole(job, step).name + ' · ' + (pkg.verified ? 'Verified: ' + pkg.notes.at(-1)?.evidence : 'Review found problems: ' + pkg.review.replace(/^[^:]*: /, ''))
@@ -431,7 +438,7 @@ function createEngine(deps) {
         if (base.ok) runState.base = base;
       }
       const isolated = async step => {
-        if (!runState.base || step.phase !== 'work') return handle(step, null);
+        if (!runState.base || step.phase !== 'work' || (job.workflow.packages[step.index]?.duel && !runState.noDuel.has(step.id))) return handle(step, null);
         const wt = await isolate.create(runState.base, 'pkg' + step.index);
         if (!wt.ok) return 'rerun';
         runState.worktrees.add(wt);
@@ -502,7 +509,7 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), steps: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
+    const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), steps: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, noDuel: new Set(), began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
@@ -530,6 +537,7 @@ function createEngine(deps) {
       for (const wt of [...runState.worktrees]) await isolate.remove(wt);
       runState.worktrees.clear();
       active = null;
+      await hooks.run('settled', { cwd, job, now: now() });
       emit('done', { cwd });
       emit('state');
       schedule(cwd);

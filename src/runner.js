@@ -117,7 +117,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     return {
       ok, aborted, stalled, missing, incompatible, limit,
       authError: !ok && !limit && AUTH_TEXT.test(errText),
-      touched: out.touched || (adapter.plain && !readOnly),
+      touched: out.touched || (adapter.plain && adapter.edits !== false && !readOnly),
       answer, sessionId: out.sessionId, model: out.model,
       error: stalled ? 'No output for ' + Math.round(idleMs / 60000) + ' minutes; stopped the process.' : errText.slice(-1200),
       commands: commands.size, tools: out.tools, usage: out.usage, contextTokens: out.contextTokens,

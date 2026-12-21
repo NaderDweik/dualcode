@@ -102,6 +102,7 @@ function stablePrefix({ role, projectRules, extraRules, playbook, custom, direct
   ].filter(Boolean).join('\n\n');
 }
 
+const DUEL_HINT = 'Only for a hard, high-risk package whose design is uncertain, add "duel":true to have two models build it side by side and keep the better one (costly; use it at most once).';
 function workflowPrompt(options) {
   const { phase, packet, pkg, recovery, roles, eco = 'balanced' } = options;
   return [
@@ -113,7 +114,7 @@ function workflowPrompt(options) {
         pkg.edits.map(e => '- ' + e.file + ': ' + e.change).join('\n') : '',
     recovery,
     pkg?.kind === 'visual' && (phase === 'work' || phase === 'review') ? TASTE : '',
-    CONTRACTS[phase] + (phase === 'plan' && roles?.build?.length ? '\nA package may also carry "role": "<builder role id>" (see Team roles).' : ''),
+    CONTRACTS[phase] + (phase === 'plan' && roles?.build?.length ? '\nA package may also carry "role": "<builder role id>" (see Team roles).' : '') + (phase === 'plan' && eco === 'max' ? '\n' + DUEL_HINT : ''),
     JSON_TAIL
   ].filter(Boolean).join('\n\n');
 }

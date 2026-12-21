@@ -1,3 +1,35 @@
+# DualCode 0.6 — progress
+
+Goal: build all ten enhancements as 0.6.0: real smoke run, undo a task, parallel packages in git worktrees, live per-package output, cost per task, in-panel team editor, more CLI adapters, task history, quick actions, Getting Started walkthrough, demo GIF.
+
+Base: `~/dualcode-next` `main` at bc5d587 (0.5.0, pushed, live on Open VSX). Each package on its own branch in `~/dualcode-wt-<id>`, merged by the lead.
+
+## Decisions
+- Real smoke run (0) uses the user's plans: the user asked for it explicitly; kept to the smallest models, read-only, one-line prompts.
+- Worktree isolation only when 2+ work steps run at once in a git repo; base commit built with a temporary index (user's index and tree untouched); worktrees live in `.git/dualcode-worktrees/`; heavy ignored folders (node_modules, .venv, venv, vendor) are symlinked; a patch that does not apply falls back to a serial rerun in the main tree.
+- Undo stores baseline contents as git blobs (`git hash-object -w`), so it can restore files that were dirty before the task; files changed again after the task are left alone and listed.
+- New CLIs are optional defaults: skipped when not installed, marked experimental until verified with a real install.
+- No commits pushed and nothing published without the user.
+
+## Packages
+| # | Package | Owner | Done-check | Status |
+|---|---|---|---|---|
+| W1-K | Real smoke run of claude + codex through runCli/probeAccount | Opus | ok:true, usage, session id, resume works | todo |
+| W1-A | Undo a task | Sonnet | temp-repo tests: restore dirty/clean/added/deleted, skip re-edited | todo |
+| W1-B | Parallel packages in git worktrees | Sonnet, lead design | temp-repo engine test: two parallel packages, both patches land, main index untouched, conflict → serial | todo |
+| W1-C | Live per-package output + expandable package rows | Sonnet | engine emits stream events in workflow mode; screenshot | todo |
+| W1-E | In-panel team editor | Sonnet | reorder/toggle/add/remove write settings; screenshot | todo |
+| W1-F | Adapters: Cursor Agent, OpenCode, Copilot CLI, Qwen Code, Aider | Sonnet (research) | fake-stream tests per adapter; flags cited from docs | todo |
+| W1-H | Quick actions + Getting Started walkthrough | Haiku → Sonnet check | walkthrough contributes valid; screenshot | todo |
+| W2-D/G | Cost per task + task history tab | Sonnet | engine tests; screenshot | todo |
+| W3-J | Demo GIF | Haiku + lead | GIF < 3 MB, smooth, readable | todo |
+| W3 | Version 0.6.0, README, CHANGELOG, final pass | Opus | tests, vsce ls, screenshots | todo |
+
+## Left for the user
+- Push 0.6.0, publish to Open VSX and the Microsoft marketplace.
+
+---
+
 # DualCode 0.5 — progress
 
 Goal: make DualCode clearly better than 0.4.1 where users feel it first, and make it findable for people who search for it.

@@ -16,7 +16,7 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Shows real numbers.** The Usage tab shows the same account-wide windows as your plan page, with reset times. Work done in this folder is shown separately.
 - **Shows what changed.** The final report lists every file the task changed, with added, modified and deleted marks. Click a file to open its diff, or jump to Source Control.
 - **Lets you approve the plan first.** Turn on `dualcode.approvePlan` and the task pauses after the lead's plan. Click **Build it**, or type what to change and the lead plans again.
-- **Works from the editor.** Select code, right-click, **Ask DualCode About Selection**: the task box gets the file, the lines and the code. **Add File to DualCode Task** does the same from the Explorer.
+- **Works from the editor.** Select code, right-click, **Ask DualCode About Selection**: the task box gets the file, the lines and the code. **Add to DualCode Task** in the Explorer (several files at once) attaches files as @ mentions.
 - **Checks your setup.** DualCode checks that each `claude`, `codex` and `gemini` on your PATH is the official CLI. A look-alike is marked **Not compatible** and never gets work. Missing CLIs get an **Install** button and signed-out accounts a **Sign in** button.
 - **Stays visible.** The status bar shows the current phase, a waiting task's resume time, or a blocker, and its tooltip shows plan usage. When a task ends while the panel is closed, you get a notification (`dualcode.notifyWhenDone`).
 - **Undoes a task.** One click restores every file the last task changed, including files you had already edited before it started. Files you changed after the task are left alone.

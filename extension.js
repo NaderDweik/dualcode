@@ -197,10 +197,11 @@ function askSelection() {
   return prefill('In `' + rel + (a === b ? ':' + a : ':' + a + '-' + b) + '`:\n\n```' + doc.languageId + '\n' + code + '\n```\n\n');
 }
 
-function addFile(uri) {
-  uri = uri || vscode.window.activeTextEditor?.document.uri;
-  if (!uri) return;
-  return prefill('File `' + vscode.workspace.asRelativePath(uri, false) + '`\n');
+async function addFile(uri, all) {
+  const text = await require('./src/features/dropfiles').addFiles(vscode, uri, all);
+  if (!text) return;
+  await vscode.commands.executeCommand('workbench.view.extension.dualcode');
+  if (view && viewReady) post('drop:insert', { text }); else pendingPrefill = text + ' ';
 }
 
 function signIn(profileId) {

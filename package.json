@@ -128,7 +128,7 @@
       },
       {
         "command": "dualcode.addFile",
-        "title": "Add File to DualCode Task",
+        "title": "Add to DualCode Task",
         "category": "DualCode"
       },
       {
@@ -167,10 +167,15 @@
           "group": "navigation@90"
         }
       ],
+      "editor/title/context": [
+        {
+          "command": "dualcode.addFile",
+          "group": "navigation@90"
+        }
+      ],
       "explorer/context": [
         {
           "command": "dualcode.addFile",
-          "when": "!explorerResourceIsFolder",
           "group": "navigation@90"
         }
       ]

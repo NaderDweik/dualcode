@@ -8,6 +8,8 @@ const { tierFor } = require('./playbook');
 const MAX_FAILURES = 4;
 const KINDS = ['code', 'visual', 'docs', 'research'];
 const COMPLEXITY = ['routine', 'medium', 'hard'];
+const DIFFICULTY = ['easy', 'normal', 'hard'];
+const RISK = ['low', 'normal', 'high'];
 
 function text(value, name, max) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('Expected ' + name + ' to be text.');
@@ -112,7 +114,8 @@ function advance(state, response, step) {
       s.risks = list(data.risks);
       s.packages = data.packages.map((item, i) => {
         const brief = { ...parallelSpec(item, i), kind: KINDS.includes(item?.kind) ? item.kind : 'code',
-          complexity: COMPLEXITY.includes(item?.complexity) ? item.complexity : 'routine', status: 'work', failures: 0, report: '', review: '', by: '', verified: false, checked: [], notes: [] };
+          complexity: COMPLEXITY.includes(item?.complexity) ? item.complexity : 'routine',
+          difficulty: DIFFICULTY.includes(item?.difficulty) ? item.difficulty : 'normal', risk: RISK.includes(item?.risk) ? item.risk : 'normal', status: 'work', failures: 0, report: '', review: '', by: '', verified: false, checked: [], notes: [] };
         // Only a custom builder role that exists is kept; anything else routes normally.
         if (typeof item?.role === 'string' && (s.roles?.build || []).some(r => r.id === item.role)) brief.role = item.role;
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);

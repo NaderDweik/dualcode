@@ -46,6 +46,7 @@ function settings() {
     approvePlan: !!c.get('approvePlan'),
     autoResume: c.get('autoResume') !== false,
     rolloverTokens: c.get('rolloverTokens') || 0,
+    eco: ['max', 'balanced', 'eco'].includes(c.get('eco')) ? c.get('eco') : 'balanced',
     extraRules: c.get('rules') || '',
     useProjectRules: c.get('useProjectRules') !== false,
     progressFile: c.get('progressFile') ?? '.dualcode/PROGRESS.md',

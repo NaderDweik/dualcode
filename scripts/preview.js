@@ -52,6 +52,7 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
+state.ext = { eco: { dial: 'balanced', savings: { max: 0, balanced: 23, eco: 38 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco' }] } };
 state.efforts = { lead: { opus: 'xhigh' }, worker: { 'codex-sol': 'high' } };
 state.playbook = DEFAULT_PLAYBOOK;
 state.safety = SAFETY;
@@ -76,6 +77,7 @@ const entries = [
 ];
 
 const report = entries.at(-1);
+report.t = now - 2 * H;
 const COST = { accounts: [{ account: 'Claude', label: 'Claude Opus', deltas: [{ label: 'Current session', delta: 6, reset: false }, { label: 'Weekly · All models', delta: 1, reset: false }, { label: 'Weekly · Opus only', delta: 3, reset: false }] },
   { account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 2, reset: false }] }], tokens: { read: 182000, cached: 165600, written: 6400 }, durationMs: 4 * 60000 };
 const hf = [{ path: 'src/usage.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' }, { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'docs/old-notes.md', status: 'deleted' }];
@@ -150,13 +152,14 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
       'history-detail': { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY, after: () => { document.querySelector('[data-hopen]').click(); } },
       'history-empty': { tab: 'history', state: { ...state, running: false, historyCount: 0 }, entries: [], history: [] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
-      approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
+      approve: { tab: 'session', after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; }, state: { ...state, ext: { eco: { ...state.ext.eco, dial: 'eco', estimate: { current: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] }, max: { packages: 3, minutes: 8, accounts: [{ account: 'Claude', pct: 6 }, { account: 'Codex', pct: 3 }] }, eco: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] } } } }, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
         awaitingApproval: true, workflow: { phase: 'approve', packages: [
           { index: 0, goal: 'Parse plan windows from each CLI', files: 'src/usage.js, test/usage.test.js', check: 'npm test passes with the new fixtures', status: 'work', failures: 0 },
           { index: 1, goal: 'Account cards with reset countdowns', files: 'media/panel.js, media/panel.css', check: 'Screenshot shows every account with its reset time', status: 'work', failures: 0 },
           { index: 2, goal: 'Route around full per-model windows', files: 'src/router.js', check: 'Router tests cover the Opus-only window', status: 'work', failures: 0 }] } } },
         entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards, then **routing** so workers avoid the lead account.', packages: [
           { goal: 'Parse plan windows from each CLI' }, { goal: 'Account cards with reset countdowns' }, { goal: 'Route around full per-model windows' }] }] },
+      'approve-narrow': { tab: 'session', width: 300, after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; }, state: { ...state, ext: { eco: { ...state.ext.eco, dial: 'eco', estimate: { current: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] }, max: { packages: 3, minutes: 8, accounts: [{ account: 'Claude', pct: 6 }, { account: 'Codex', pct: 3 }] }, eco: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] } } } }, running: false, canResume: false, job: { ...state.job, awaitingApproval: true, workflow: { phase: 'approve', packages: [] } } }, entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards.', packages: [{ goal: 'Parse plan windows from each CLI' }] }] },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },

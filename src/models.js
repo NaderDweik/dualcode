@@ -69,4 +69,12 @@ async function catalog(cli, { run, configDir = '', store, bin = cli, env, onUpda
   return { models, fallback: cli === 'codex' ? codexDefault(configDir, env) : null };
 }
 
-module.exports = { catalog, parseCodex, codexDefault, CLAUDE, _reset: () => memory.clear() };
+// Efforts a model accepts, synchronously from what is already known; null when there is no catalog (leave effort alone).
+function efforts(cli, model) {
+  if (cli === 'claude') return CLAUDE_EFFORTS;
+  if (cli !== 'codex') return null;
+  const m = (memory.get('codex') || []).find(x => x.id === model);
+  return m?.efforts?.length ? m.efforts : ['low', 'medium', 'high'];
+}
+
+module.exports = { efforts, catalog, parseCodex, codexDefault, CLAUDE, _reset: () => memory.clear() };

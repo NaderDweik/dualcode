@@ -56,7 +56,7 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
-state.ext = { eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
+state.ext = { ...state.ext, eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
 state.efforts = { lead: { opus: 'xhigh' }, worker: { 'codex-sol': 'high' } };
 state.playbook = DEFAULT_PLAYBOOK;
 state.safety = SAFETY;
@@ -93,7 +93,7 @@ const TK = { caps: { claude: 10 }, accounts: [{ id: 'claude', name: 'Claude' }, 
   score: { rows: [{ id: 'codex-sol', label: 'GPT-6.1 Terra', n: 14, pass: 93, retries: 0.1, minutes: 3.2, tokens: 48200 }, { id: 'haiku', label: 'Claude Haiku', n: 9, pass: 56, retries: 0.8, minutes: 2.1, tokens: 22400 }, { id: 'gemini', label: 'Gemini', n: 2, pass: 100, retries: 0, minutes: 4.5, tokens: 61000 }],
     suggestions: [{ id: 'codex-sol', kind: 'code', n: 14, pct: 93, text: 'GPT-6.1 Terra passes 93% of code packages first try (14). Make it first worker?' }] } };
 const BD = { fresh: 4200, cacheRead: 165600, cacheWrite: 12100, output: 6400, hit: 0.91, steps: 9, top: [{ label: 'Plan · Claude Opus', tokens: 41000 }, { label: 'Build 2 · GPT-6.1 Terra', tokens: 38500 }, { label: 'Review 2 · Claude Sonnet', tokens: 22100 }] };
-state.ext = { tokens: TK };
+state.ext = { ...state.ext, tokens: TK };
 const hf = [{ path: 'src/usage.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' }, { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'docs/old-notes.md', status: 'deleted' }];
 const HISTORY = [
   { id: 'h1', goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', startedAt: now - 2 * H - 4 * 60000, endedAt: now - 2 * H, outcome: 'done',
@@ -185,7 +185,7 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'user', text: 'Where does the panel get its weekly usage?', mode: 'direct' },
         { kind: 'agent', id: 'a1', profile: 'sonnet', cachedQuestion: 'Where does the panel get its weekly usage?', text: 'The panel reads the weekly window in `src/usage.js`. It includes usage across all workspaces on the same account.' }] },
       'approve-narrow': { tab: 'session', width: 300, after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; }, state: { ...state, ext: { eco: { ...state.ext.eco, dial: 'eco', estimate: { current: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] }, max: { packages: 3, minutes: 8, accounts: [{ account: 'Claude', pct: 6 }, { account: 'Codex', pct: 3 }] }, eco: { packages: 3, minutes: 5, accounts: [{ account: 'Claude', pct: 3 }, { account: 'Codex', pct: 2 }] } } } }, running: false, canResume: false, job: { ...state.job, awaitingApproval: true, workflow: { phase: 'approve', packages: [] } } }, entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards.', packages: [{ goal: 'Parse plan windows from each CLI' }] }] },
-      steer: { tab: 'session', state: { ...state, ext: { steer: { notes: [{ index: 1, text: 'Reuse the 30 s tick for the countdown instead of a new timer.', sent: false }] } } }, entries, after: () => { const i = document.querySelector('.sn-in'); i.value = 'Keep the cards at 300 px wide'; i.dispatchEvent(new Event('input', { bubbles: true })); }, scroll: '.sn' },
+      steer: { tab: 'session', state: { ...state, ext: { ...state.ext, steer: { notes: [{ index: 1, text: 'Reuse the 30 s tick for the countdown instead of a new timer.', sent: false }] } } }, entries, after: () => { const i = document.querySelector('.sn-in'); i.value = 'Keep the cards at 300 px wide'; i.dispatchEvent(new Event('input', { bubbles: true })); }, scroll: '.sn' },
       'plan-edit': { tab: 'session', state: { ...customState, running: false, canResume: false, profiles: state.profiles, job: { ...state.job, status: 'Plan ready for your approval · 4 packages', next: 'Approve the plan to start building, or describe what to change.',
         awaitingApproval: true, workflow: { phase: 'approve', packages: [
           { index: 0, goal: 'Parse plan windows from each CLI', files: 'src/usage.js, test/usage.test.js', check: 'npm test passes with the new fixtures', status: 'work', failures: 0, profile: 'haiku', effort: 'low' },

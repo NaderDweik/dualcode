@@ -105,6 +105,7 @@ function advance(state, response, step) {
   const phase = current ? (current.status === 'review' ? 'review' : 'work') : state.phase;
   if (current?.status === 'done' || stepId(state, index, phase, current) !== step.id) throw new Error('Stale workflow response.');
   const data = parse(response);
+  if (state.readOnly) return require('./review').advanceReview(state, step, data);
   const s = JSON.parse(JSON.stringify(state));
   if (Object.hasOwn(data, 'blocked')) {
     s.blockedAt = { index, phase };

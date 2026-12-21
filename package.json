@@ -83,6 +83,9 @@
       ]
     },
     "commands": [
+      { "command": "dualcode.startIssue", "title": "Start from issue…", "category": "DualCode" },
+      { "command": "dualcode.reviewPR", "title": "Review a pull request…", "category": "DualCode" },
+      { "command": "dualcode.fixFailingTests", "title": "Fix failing tests", "category": "DualCode" },
       {
         "command": "dualcode.open",
         "title": "Open Panel",
@@ -153,6 +156,23 @@
     "configuration": {
       "title": "DualCode",
       "properties": {
+        "dualcode.mcpServers": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "markdownDescription": "Local MCP servers for Claude Code and Codex. Give each server an executable, optional arguments and environment variables, and the roles that may use it. Use only trusted commands. Environment values are passed in CLI arguments.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["command", "roles"],
+            "additionalProperties": false,
+            "properties": {
+              "command": { "type": "string", "minLength": 1 },
+              "args": { "type": "array", "items": { "type": "string" } },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } },
+              "roles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+            }
+          }
+        },
         "dualcode.profiles": {
           "type": "array",
           "markdownDescription": "Models DualCode can use. Each profile is one CLI + model + subscription. Profiles with the same `cli` and `configDir` share one plan. To add a second subscription of the same CLI, give its profiles their own `configDir` (sign in once from the Usage tab). Leave empty for the defaults: Opus (lead), Sonnet (supervisor, reviewer), Haiku (worker), Codex and Gemini.",

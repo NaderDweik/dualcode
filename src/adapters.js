@@ -3,6 +3,7 @@
 // One adapter per CLI: command-line arguments plus a parser for that CLI's JSON event stream.
 // Parsers only report what the stream says; the runner decides what it means.
 
+const { mcpArgs } = require('./mcp');
 const MUTATING_CLAUDE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const MUTATING_CURSOR_TOOLS = new Set(['write', 'edit', 'delete', 'applyPatch', 'shell']);
 const MUTATING_OPENCODE_TOOLS = new Set(['bash', 'edit', 'write', 'patch', 'multiedit']);
@@ -34,7 +35,7 @@ const claude = {
   id: 'claude',
   args(p, { session, readOnly }) {
     return ['-p', '--output-format', 'stream-json', '--verbose',
-      '--permission-mode', readOnly ? 'plan' : 'acceptEdits', '--permission-prompts', 'none',
+      '--permission-mode', readOnly ? 'plan' : 'acceptEdits', '--permission-prompts', 'none', ...mcpArgs(p, 'claude'),
       ...(p.model ? ['--model', p.model] : []), ...(p.effort ? ['--effort', p.effort] : []),
       // Commands Claude may run without a prompt during build steps (for example "Bash(npm test:*)").
       ...(!readOnly && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
@@ -87,6 +88,7 @@ const codex = {
   args(p, { session, readOnly }) {
     const model = p.model ? ['-m', p.model] : [];
     const effort = p.effort ? ['-c', 'model_reasoning_effort=' + p.effort] : [];
+    effort.push(...mcpArgs(p, 'codex'));
     // --sandbox belongs to `exec`; `exec resume` has no flag of its own, so it goes before the subcommand.
     // Headless runs have no one to approve an escalation; "never" keeps every command inside the sandbox
     // instead of Codex rejecting approval requests mid-turn (verified with codex-cli 0.179).

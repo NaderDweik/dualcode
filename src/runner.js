@@ -11,12 +11,13 @@ const MAX_ANSWER = 96000;
 // Never throws: spawn errors, stalls and aborts come back as {ok:false, ...}.
 function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () => {}, idleMs = 20 * 60000, binary } = {}) {
   const adapter = ADAPTERS[profile.cli];
+  const clean = require('./mcp').redactor(profile.mcpServers);
   const streamId = randomUUID().slice(0, 8);
   const started = Date.now();
   const commands = new Set();
   const out = { touched: false, completed: false, limit: null, answer: '', final: '', errors: '', sessionId: undefined,
     model: '', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: 0, windows: [], tools: 0 };
-  const emit = (type, fields) => { try { onEvent(type, { profile: profile.id, ...fields }); } catch {} };
+  const emit = (type, fields) => { try { onEvent(type, { profile: profile.id, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, clean(v)])) }); } catch {} };
   let pending = '';
   const flushDelta = () => { if (pending.trim()) emit('message', { text: pending }); pending = ''; };
   const r = {
@@ -106,13 +107,13 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
   function finish({ code = null, stalled = false, missing = false, incompatible = false, error = '' }) {
     const aborted = !!signal?.aborted && !stalled;
     const ok = !missing && code === 0 && out.completed && !aborted && !stalled;
-    const errText = (error || out.errors).trim();
+    const errText = clean(error || out.errors).trim();
     let limit = null;
     if (!ok && !aborted) {
       if (out.limit) limit = { resetsAt: out.limit.resetsAt || parseReset(errText), type: out.limit.type };
       else if (LIMIT_TEXT.test(errText)) limit = { resetsAt: parseReset(errText), type: null };
     }
-    const answer = (out.final || out.answer).trim();
+    const answer = clean(out.final || out.answer).trim();
     return {
       ok, aborted, stalled, missing, incompatible, limit,
       authError: !ok && !limit && AUTH_TEXT.test(errText),

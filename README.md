@@ -51,6 +51,11 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Local models**: Ollama and LM Studio can review, check and chat at no plan cost.
 - **Delight**: a live team map, per-model edit colors in the gutter, task Replay, a self-contained HTML report export, and **DualCode: Ask…** for a quick read-only answer.
 
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-review.png" alt="Review each hunk before it lands" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-kit-mention.png" alt="@ mentions in the task box" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-delight-map.png" alt="Live team map" width="340">
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-queue.png" alt="Overnight queue" width="340">
+
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-usage.png" alt="Plan usage" width="340">
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-team.png" alt="Roles and playbook" width="340">

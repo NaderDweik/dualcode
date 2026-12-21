@@ -494,3 +494,5 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 
 /* Feature sections in the Team tab keep the same rhythm as the built-in ones. */
 #team > section > .section-head:first-child { margin-top: var(--s5); }
+/* The task box shows focus on its frame (.field:focus-within); no second ring inside it. */
+#prompt:focus-visible { outline: none; }

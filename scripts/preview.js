@@ -59,7 +59,7 @@ const state = {
 state.ext = { ...state.ext, eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
 const PRESETS = [{ id: 'fast', name: 'Fast and cheap', note: 'Lightest models first, low effort.' }, { id: 'best', name: 'Best quality', note: 'Strongest models first, high effort.' },
   { id: 'codex-leads', name: 'Codex leads', note: 'Codex plans and decides; the rest keep their roles.' }, { id: 'claude-only', name: 'Claude only', note: 'Every role uses Claude models.' }, { id: 'u-release', name: 'Release crew', note: '', user: true }];
-state.ext.team = { presets: PRESETS, current: '', next: '', project: { exists: true, same: false } };
+state.ext.team = { presets: PRESETS, current: '', next: '', project: { exists: false, same: false } };
 state.ext.memory = { exists: true, file: '.dualcode/memory.md', facts: ['Run tests with `npm test`; lint with `npm run check`.', 'Panel code is plain CommonJS with no dependencies.', 'Previews: scripts/preview.js needs PW_MODULE and a memory cap.', 'Never edit package.json version; the lead bumps it.'] };
 state.ext.recipes = [{ id: 'bug-fix', name: 'Bug fix with regression test', description: 'Find the root cause, fix it, and lock it in with a test.', mode: 'workflow', team: 'Fast and cheap', inputs: ['bug'], added: true },
   { id: 'new-api-endpoint', name: 'New API endpoint', description: 'Add an endpoint with validation, tests and docs.', mode: 'workflow', team: '', inputs: ['endpoint', 'behavior'], builtin: true },

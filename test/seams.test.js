@@ -220,3 +220,16 @@ test('when the issue cannot be fetched the prompt runs as typed with a notice', 
   assert.equal(ctx.message.prompt, 'Fix #12');
   assert.match(ctx.notices[0], /Running the task as typed/);
 });
+
+test('a package without a check gets the project test command; docs-only packages do not', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-detect-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+  const checks = require('../src/features/checks');
+  const workflow = { packages: [{ files: ['sum.js'] }, { files: ['README.md'] }, { files: ['a.js'], checkCommand: 'npm run lint' }] };
+  await checks.hooks.plan({ workflow, cfg: {}, cwd: dir });
+  assert.deepStrictEqual(workflow.packages.map(p => p.checkCommand), ['npm test', undefined, 'npm run lint']);
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));
+  assert.strictEqual(await checks.detect(dir), '');
+  fs.rmSync(dir, { recursive: true });
+});

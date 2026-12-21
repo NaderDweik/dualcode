@@ -83,6 +83,28 @@ async function result({ step, profile, job, result, cfg, cwd, stepCwd, signal })
   } catch (e) { result.checkResult = { exit: 1, tail: 'Could not run check: ' + e.message }; }
 }
 
+// When the lead names no check, use the project's own test command, so the done-check rests on a real run.
+async function detect(cwd) {
+  const has = f => fs.access(path.join(cwd, f)).then(() => true, () => false);
+  try {
+    const test = JSON.parse(await fs.readFile(path.join(cwd, 'package.json'), 'utf8')).scripts?.test;
+    if (typeof test === 'string' && test.trim() && !/no test specified/.test(test)) return 'npm test';
+  } catch {}
+  if (await has('go.mod')) return 'go test ./...';
+  if (await has('Cargo.toml')) return 'cargo test';
+  if (await has('pytest.ini') || await has('conftest.py')) return 'pytest';
+  return '';
+}
+const DOCS = /\.(?:md|mdx|txt|rst|png|jpe?g|gif|svg)$/i;
+
+async function plan({ workflow, cfg, cwd }) {
+  if (cfg.runChecks === false || !cwd || !workflow?.packages?.length) return;
+  const todo = workflow.packages.filter(p => !p.checkCommand && !(p.files?.length && p.files.every(f => DOCS.test(f))));
+  if (!todo.length) return;
+  const command = await detect(cwd);
+  if (commandArgs(command)) for (const p of todo) p.checkCommand = command;
+}
+
 function prompt(ctx) {
   const { step, job, cfg } = ctx;
   const pkg = job.workflow?.packages[step.index];
@@ -98,4 +120,4 @@ function prompt(ctx) {
   }
 }
 
-module.exports = { hooks: { result, prompt }, logPath, commandArgs, runCheck, tailOf };
+module.exports = { hooks: { result, prompt, plan }, logPath, commandArgs, runCheck, tailOf, detect };

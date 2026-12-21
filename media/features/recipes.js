@@ -16,7 +16,7 @@
   DC.on('empty', state => {
     const list = state.ext?.recipes;
     if (!list || !state.trusted) return '';
-    return '<div class="quick kit-rcp"><h2>Recipes</h2>' + list.map(r =>
+    return '<div class="quick kit-rcp"><div class="mp-h">Recipes</div>' + list.map(r =>
       '<button class="quick-row" data-dc="rcp-open" data-id="' + esc(r.id) + '" aria-expanded="' + (open === r.id) + '"><b>' + esc(r.name) + '</b><small>' + esc(r.description || (r.mode === 'direct' ? 'Chat' : 'Orchestrate')) + '</small></button>' + (open === r.id ? form(r) : '')).join('') +
       '<div class="kit-foot"><button class="link" data-dc="rcp-new">+ New recipe</button></div></div>';
   });

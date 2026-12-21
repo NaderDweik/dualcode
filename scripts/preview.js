@@ -172,6 +172,7 @@ const reviewState = { ...state, running: false, canResume: true, ext: { ...state
   job: { ...state.job, status: 'Waiting for your review', workflow: { ...state.job.workflow, phase: 'work', packages: state.job.workflow.packages.map((k, i) => ({ ...k, running: false, status: i < 2 ? 'done' : k.status })) } } };
 const timelineState = { ...state, running: false, ext: { ...state.ext, timeline: { task: 'h1', current: TL, tasks: { h1: TL } } } };
 
+const runState = { ...state, running: false, job: null, ext: { ...state.ext, tokens: { accounts: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }], caps: { claude: 20 } }, duel: { armed: true }, queue: { items: [], running: false, paused: false } } };
 (async () => {
   const run = async () => codexModels;
   const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-codex-'));
@@ -183,6 +184,19 @@ const timelineState = { ...state, running: false, ext: { ...state.ext, timeline:
     const file = path.join(media, '.preview-' + theme + '.html');
     fs.writeFileSync(file, harness(theme));
     for (const [name, setup] of Object.entries(Object.fromEntries(Object.entries({
+      session: { tab: 'session', state, entries },
+      'stage': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300 },
+      'stage-wide': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 900 },
+      'stage-chat': { tab: 'session', mode: 'direct', state: { ...state, running: false, job: null }, entries: [], width: 300 },
+      'stage-more': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: () => { document.querySelector('.sc.more').click(); } },
+      'stage-more-wide': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 900, after: () => { document.querySelector('.sc.more').click(); } },
+      'stage-first-run': { tab: 'session', state: { ...state, running: false, job: null, accounts: { claude: { installed: true, connected: false, windows: [] }, codex: { installed: false, windows: [] }, gemini: state.accounts.gemini } }, entries: [], width: 300 },
+      'run-open': { tab: 'session', state: runState, entries: [], width: 300, after: () => { document.getElementById('run-chip').click(); } },
+      'run-open-wide': { tab: 'session', state: runState, entries: [], width: 900, after: () => { document.getElementById('run-chip').click(); } },
+      'run-team-wide': { tab: 'session', state: runState, entries: [], width: 900, after: () => { document.getElementById('run-chip').click(); document.querySelector('.tm-chip').click(); } },
+      'working-wide': { tab: 'session', state, entries, width: 900 },
+      'team-wide': { tab: 'team', state, entries, width: 900 },
+      'usage-wide': { tab: 'usage', state, entries, width: 900 },
       session: { tab: 'session', state, entries },
       'shipping': shipPreview,
       'draft-pr': { ...shipPreview, after: () => document.querySelector('[data-dc="draftPR"]').click() },
@@ -276,14 +290,14 @@ const timelineState = { ...state, running: false, ext: { ...state.ext, timeline:
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     }).filter(([n]) => !process.env.SCENES || process.env.SCENES.split(',').includes(n))))) {
       if (process.env.ONLY && !process.env.ONLY.split(',').some(n => name.startsWith(n))) continue;
-      if (theme === 'light' && !['review', 'timeline', 'session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail', 'steer', 'plan-edit', 'kit-mention', 'kit-team-menu', 'kit-memory', 'kit-recipe', 'delight-map', 'delight-report', 'delight-replay', 'delight-done'].includes(name)) continue;
+      if (theme === 'light' && !['stage', 'stage-wide', 'stage-more', 'run-open', 'run-open-wide', 'working-wide', 'team-wide', 'usage-wide', 'review', 'timeline', 'session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail', 'steer', 'plan-edit', 'kit-mention', 'kit-team-menu', 'kit-memory', 'kit-recipe', 'delight-map', 'delight-report', 'delight-replay', 'delight-done'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto', ...(setup.ui || {}) });
       await page.goto('file://' + file);
       await page.evaluate(({ s, e, h }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); if (h) window.postMessage({ type: 'history', items: h }, '*'); }, { s: setup.state, e: setup.entries, h: setup.history });
       for (const [cli, configDir] of [['claude', ''], ['codex', ''], ['claude', '~/.claude-work']]) await page.evaluate(m => window.postMessage(m, '*'), { type: 'models', cli, configDir, catalog: CATS[cli] });
       if (setup.data) await page.evaluate(m => window.postMessage(m, '*'), { type: 'review:data', ...setup.data });
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(1300);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       page.on('pageerror', e => console.error(name, 'pageerror', e.message));
       if (setup.after) { await page.evaluate(setup.after, MENTIONS).catch(e => { throw new Error(name + ': ' + e.message); }); await page.waitForTimeout(200); }

@@ -9,8 +9,8 @@
 
   DC.on('composer', state => {
     const x = q(state), on = !!state.ext?.duel?.armed;
-    return '<div class="qc-row"><button type="button" class="qc-chip' + (on ? ' on' : '') + '" data-dc="bo-toggle" aria-pressed="' + on + '" title="Build the next task on two models at once. A reviewer keeps the better result. Uses about twice the tokens.">Best of 2</button>' +
-      '<button type="button" class="qc-chip" data-dc="q-add" title="Run this task later, after the ones already waiting, even while you are away.">Add to queue' + (x && waiting(x) ? ' · ' + waiting(x) : '') + '</button></div>';
+    return '<div class="qc-row"><button type="button" class="qc-chip' + (on ? ' on' : '') + '" data-dc="bo-toggle" aria-pressed="' + on + '" title="Build the next task on two models at once. A reviewer keeps the better result. Uses about twice the tokens."><span class="rl">Best of 2</span><span class="rv sw" aria-hidden="true"></span></button>' +
+      '<button type="button" class="qc-chip" data-dc="q-add" title="Run this task later, after the ones already waiting, even while you are away."><span class="rl">Add to queue' + (x && waiting(x) ? ' · ' + waiting(x) : '') + '</span><span class="rv">Alt+Enter</span></button></div>';
   });
 
   DC.on('top', state => {

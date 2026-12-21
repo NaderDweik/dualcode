@@ -21,7 +21,7 @@
       }).join('') + '<div class="tm-sep"></div>' +
       (saving ? '<div class="tm-save"><input class="kit-in" data-tm-name value="' + esc(draft) + '" placeholder="Name this team" maxlength="30" aria-label="Team name"><button class="btn primary" data-dc="tm-save-go">Save</button></div>'
         : '<button class="tm-i" role="menuitem" data-dc="tm-save"><span class="tm-n">Save current team as…</span></button>') + '</div>';
-    return '<div class="tm"><button class="tm-chip" data-dc="tm-toggle" aria-haspopup="menu" aria-expanded="' + open + '" title="Which models take which role, for the next task"><span class="tm-l">Team:</span> <b>' + esc(label) + '</b><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>' + menu + '</div>';
+    return '<div class="tm"><button class="tm-chip" data-dc="tm-toggle" aria-haspopup="menu" aria-expanded="' + open + '" title="Which models take which role, for the next task"><span class="tm-l">Team</span><b>' + esc(label) + '</b><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>' + menu + '</div>';
   });
 
   const close = refocus => { open = false; saving = false; draft = ''; DC.api.render(); if (refocus) document.querySelector('.tm-chip')?.focus(); };
@@ -65,7 +65,7 @@
   DC.on('top', state => {
     const p = team(state)?.project;
     if (!p?.exists || p.same || dismissed) return '';
-    return '<div class="kit-banner" role="note"><span>This folder has its own team setup.</span><span class="kit-btns"><button class="link" data-dc="tm-use">Use this project’s team</button><button class="kit-ic" data-dc="tm-hide" title="Not now" aria-label="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></span></div>';
+    return '<div class="notice" role="note"><i class="nd"></i><span class="nt">This folder has its own team setup</span><button class="link" data-dc="tm-use">Use it</button><button class="nx" data-dc="tm-hide" title="Not now" aria-label="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button></div>';
   });
   DC.on('action:tm-use', () => { post('team:useProject'); return true; });
   DC.on('action:tm-hide', () => { dismissed = true; DC.api.render(); return true; });

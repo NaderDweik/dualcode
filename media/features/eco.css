@@ -11,4 +11,4 @@
 .eco-tag { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .eco-cmp, .eco-line { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .eco-line { margin-top: 8px; }
-@media (max-width: 320px) { .eco-l { display: none; } .eco-o { padding: 2px 7px; } }
+

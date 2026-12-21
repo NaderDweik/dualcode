@@ -1,5 +1,5 @@
 /* Project memory, recipes, team presets and sharing. */
-#dc-composer { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s3); }
+
 .tm { margin: 6px 0 2px; min-width: 0; }
 .tm-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 6px 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; transition: background .12s, color .12s; }
 .tm-chip:hover, .tm-chip[aria-expanded="true"] { background: var(--raise-2); color: var(--fg); }
@@ -45,4 +45,3 @@
 .kit-f span { display: block; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
 .kit-f textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; padding: 4px var(--s2); border: 1px solid var(--vscode-input-border, var(--line-strong)); border-radius: var(--r-sm); background: var(--vscode-input-background); color: var(--vscode-input-foreground, var(--fg)); font: inherit; font-size: 12px; }
 .kit-rf .kit-note { padding: 0 0 var(--s2); }
-.kit-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px var(--s3); margin-bottom: var(--s3); padding: 6px var(--s3); border: 1px solid var(--line); border-radius: var(--r); color: var(--muted); font-size: 11.5px; }

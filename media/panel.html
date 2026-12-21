@@ -16,22 +16,23 @@
         <span class="state" id="state" data-tone="idle"><i class="dot"></i><span id="state-text">Idle</span></span>
       </div>
       <div class="tools">
+        <div class="seats" id="seats" role="group" aria-label="Accounts"></div>
         <button class="icon-btn" id="btn-refresh" title="Refresh plan usage" aria-label="Refresh plan usage"><svg viewBox="0 0 16 16"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.75v2.5h-2.5"/></svg></button>
         <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h6.5M12 4.5h1.5M2.5 11.5h1.5M7 11.5h6.5"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg></button>
       </div>
     </div>
     <div class="busy" id="busy" aria-hidden="true"><span></span></div>
-    <nav class="tabs" role="tablist" aria-label="DualCode">
+    <nav class="tabs" id="tabs" role="tablist" aria-label="DualCode">
       <button role="tab" id="tab-session" aria-controls="panel-session" aria-selected="true">Session</button>
       <button role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false">Usage</button>
       <button role="tab" id="tab-team" aria-controls="panel-team" aria-selected="false">Team</button>
       <button role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false">History</button>
+      <i class="tab-ind" id="tab-ind" aria-hidden="true"></i>
     </nav>
   </header>
 
   <main class="scroll" id="scroll">
     <section role="tabpanel" id="panel-session" aria-labelledby="tab-session">
-      <div class="capacity" id="capacity" aria-label="Plan capacity"></div>
       <div class="dc-slot" id="dc-top"></div>
       <div class="task" id="task" hidden></div>
       <ol class="log" id="log" aria-live="polite"></ol>
@@ -56,13 +57,19 @@
       <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"/></svg></button>
       <button class="send stop" id="btn-stop" title="Stop (Ctrl+.)" aria-label="Stop" hidden><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/></svg></button>
     </div>
-    <div class="dc-slot" id="dc-composer"></div>
-    <div class="controls">
+    <div class="console">
       <div class="seg" role="radiogroup" aria-label="Mode">
-        <button role="radio" data-mode="workflow" aria-checked="true" title="Lead plans, workers build, reviewers verify">Orchestrate</button>
-        <button role="radio" data-mode="direct" aria-checked="false" title="Talk to one model; its session carries over">Chat</button>
+        <button role="radio" data-mode="workflow" aria-checked="true" aria-label="Orchestrate" title="Orchestrate: lead plans, workers build, reviewers verify"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.5"/><circle cx="12.5" cy="3.75" r="1.5"/><circle cx="12.5" cy="12.25" r="1.5"/><path d="M5 8h2.5c1.5 0 1.5-4.25 3.5-4.25M7.5 8c1.5 0 1.5 4.25 3.5 4.25"/></svg><span>Orchestrate</span></button>
+        <button role="radio" data-mode="direct" aria-checked="false" aria-label="Chat" title="Chat: talk to one model; its session carries over"><svg viewBox="0 0 16 16"><path d="M3 3.5h10v7H7.5L4.5 13v-2.5H3z"/></svg><span>Chat</span></button>
       </div>
-      <label class="pick"><span class="sr">Profile</span><select id="preference" aria-label="Profile"></select><svg viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></label>
+      <div class="runwrap" id="runwrap">
+        <button class="run-chip" id="run-chip" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop"><span class="run-t" id="run-text">Balanced · Auto</span><span class="rdots" id="run-dots"></span><svg viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+        <div class="runpop" id="runpop" role="dialog" aria-label="Run settings" hidden>
+          <div class="rp-t">Run settings</div>
+          <div class="dc-slot" id="dc-composer"></div>
+          <div class="rp-row rp-model"><span class="rp-l">Model</span><label class="pick"><span class="sr">Model</span><select id="preference" aria-label="Model"></select><svg viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></label></div>
+        </div>
+      </div>
     </div>
   </footer>
   <div class="toast" id="toast" role="status" hidden></div>

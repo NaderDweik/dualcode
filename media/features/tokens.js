@@ -26,7 +26,7 @@
   const PRESETS = [0, 5, 10, 20];
   function chipLabel(x) {
     const on = Object.entries(x.caps || {}).filter(([id, v]) => v > 0 && x.accounts.some(a => a.id === id));
-    return on.length === 0 ? 'Budget' : 'Budget · ' + on.map(([id, v]) => (on.length > 1 ? x.accounts.find(a => a.id === id).name + ' ' : '') + v + '%').join(' · ');
+    return on.length === 0 ? 'Off' : on.map(([id, v]) => (on.length > 1 ? x.accounts.find(a => a.id === id).name + ' ' : '') + v + '%').join(' · ');
   }
   DC.on('composer', () => {
     const x = ext();
@@ -37,7 +37,7 @@
         PRESETS.map(v => '<button class="tk-opt" data-dc="tk-cap" data-acct="' + esc(a.id) + '" data-val="' + v + '" aria-pressed="' + (cur === v) + '">' + (v ? v + '%' : 'Off') + '</button>').join('') +
         '<label class="tk-custom' + (isCustom ? ' on' : '') + '"><span class="sr">Custom cap in percent</span><input type="number" min="1" max="100" inputmode="numeric" placeholder="Custom" data-tk-custom="' + esc(a.id) + '" value="' + (isCustom ? cur : custom) + '"></label></div></div>';
     }).join('');
-    return '<div class="tk-wrap"><button class="tk-chip' + (chipLabel(x) !== 'Budget' ? ' on' : '') + '" data-dc="tk-toggle" aria-haspopup="dialog" aria-expanded="' + open + '">' + esc(chipLabel(x)) + '</button>' +
+    return '<div class="tk-wrap"><button class="tk-chip' + (chipLabel(x) !== 'Off' ? ' on' : '') + '" data-dc="tk-toggle" aria-haspopup="dialog" aria-expanded="' + open + '"><span class="rl">Budget</span><span class="rv">' + esc(chipLabel(x)) + '</span></button>' +
       (open ? '<div class="tk-pop" role="dialog" aria-label="Budget for the next task"><div class="tk-title">Budget for the next task</div><div class="tk-help">Stop when the task has used this much of an account\'s Current session.</div>' + rows + '</div>' : '') + '</div>';
   });
   function setCap(id, v) {

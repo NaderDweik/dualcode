@@ -4,7 +4,7 @@
   const vscode = acquireVsCodeApi();
   const $ = id => document.getElementById(id);
   const saved = vscode.getState() || {};
-  const ui = { tab: saved.tab || 'session', mode: saved.mode || 'workflow', preference: saved.preference || 'auto', draft: saved.draft || '' };
+  const ui = { tab: saved.tab || 'session', mode: saved.mode || 'workflow', preference: saved.preference || 'auto', draft: saved.draft || '', fold: saved.fold || {}, dismiss: saved.dismiss || {} };
   let state = null, entries = [], probing = false, toastTimer = 0;
   const persist = () => vscode.setState({ ...ui, draft: $('prompt').value });
 
@@ -24,13 +24,13 @@
   };
   // Empty-state shortcuts. prompt(file) returns the task text, or '' when the row cannot run yet.
   const QUICK = [
-    { id: 'tests', name: 'Fix the failing tests', note: 'Runs tests, fixes the cause',
+    { id: 'tests', chip: 'Fix failing tests', name: 'Fix the failing tests', note: 'Runs tests, fixes the cause',
       prompt: () => 'Run the test suite, find why the failing tests fail, fix the root cause in the code (not the tests unless a test is wrong), and run the suite again until it passes.' },
-    { name: 'Review my uncommitted changes', note: 'Read-only review, ranked by severity',
+    { chip: 'Review my changes', name: 'Review my uncommitted changes', note: 'Read-only review, ranked by severity',
       prompt: () => 'Review my uncommitted changes (git diff and new files). Report bugs, risky edits and missing tests, ranked by severity, with file:line. Do not change any files.' },
     { name: 'Write tests for the current file', note: 'Uses your current test setup', off: 'Open a file first',
       prompt: file => { const f = file.replace(/`/g, ''); return f ? 'Write thorough tests for `' + f + '` using the project\'s existing test setup. Cover normal cases, edge cases and errors, and run them until they pass.' : ''; } },
-    { name: 'Explain this project', note: 'Answers in chat, changes nothing', chat: true,
+    { chip: 'Explain this project', name: 'Explain this project', note: 'Answers in chat, changes nothing', chat: true,
       prompt: () => 'Explain this project to a new developer: what it does, how it is structured, how to run and test it, and the three files to read first. Do not change any files.' }
   ];
 
@@ -158,13 +158,15 @@
     const tone = state.running ? 'run' : job?.wake ? 'wait' : job?.workflow?.phase === 'blocked' ? 'bad' : 'idle';
     $('state').dataset.tone = tone;
     $('state-text').textContent = state.running ? 'Working' : job?.wake ? 'Waiting for capacity' : job?.workflow?.phase === 'blocked' ? 'Blocked' : state.busyElsewhere ? 'Busy in another folder' : 'Idle';
+    if (!state.running) runProfile = '';
     $('btn-send').hidden = state.running;
     $('btn-stop').hidden = !state.running;
     $('composer').classList.toggle('locked', !state.cwd || !state.trusted);
     $('prompt').placeholder = !state.cwd ? 'Open a folder to start' : !state.trusted ? 'Trust this folder to run tasks' : state.job?.awaitingApproval ? 'What should change in the plan?' : ui.mode === 'direct' ? 'Ask or instruct one model' : 'Describe the outcome you want';
     updateSend();
     renderPicker();
-    renderCapacity();
+    renderRun();
+    renderSeats();
     renderTask();
     renderEmpty();
     renderUsage();
@@ -189,22 +191,78 @@
     return '<div class="meter" data-level="' + level(p) + '"' + (stale ? ' data-stale="true"' : '') + ' role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(p) + '"><i style="width:' + Math.min(100, p) + '%"></i></div>';
   }
 
-  function renderCapacity() {
-    const rows = accountsInOrder().map(id => {
-      const acct = state.accounts[id];
-      const st = accountStatus(acct);
-      // The strip shows the account-wide window closest to its limit; per-model windows are on the Usage tab.
-      const windows = liveWindows(acct).filter(w => w.appliesTo === 'all');
-      const firstProfile = state.profiles.find(p => p.account === id);
-      if (st.tone === 'bad') return '<div class="cap off"><b>' + esc(accountName(id)) + '</b><span>' + esc(st.text) + '</span>' +
-        (canSignIn(acct, firstProfile) ? '<button class="link" data-signin="' + esc(firstProfile.id) + '">Sign in</button>' : '<span></span>') + '</div>';
-      if (!windows.length) return '<div class="cap"><b>' + esc(accountName(id)) + '</b><span></span><span class="num">' + (acct?.cooldownUntil ? 'back ' + esc(clock(acct.cooldownUntil)) : acct ? 'not reported' : '…') + '</span></div>';
-      const bind = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-      const left = bind.resetsAt ? Date.parse(bind.resetsAt) - now() : 0;
-      return '<div class="cap" title="' + esc(bind.label + ' · ' + pct(bind.usedPercent) + ' used' + (bind.resetsAt ? ' · ' + resetText(bind.resetsAt) : '')) + '"><b>' + esc(accountName(id)) + '</b>' +
-        meter(bind.usedPercent, bind.expired) + '<span class="num">' + pct(bind.usedPercent) + (left > 0 ? ' · ' + short(left) : '') + '</span></div>';
-    });
-    $('capacity').innerHTML = rows.join('');
+  // ——— ensemble: one seat per account; the ring is the room left in its binding window ———
+  const RING = 2 * Math.PI * 9.5;
+  const MONO = { claude: 'C', codex: 'X', gemini: 'G' };
+  const hm = ms => {
+    const m = Math.max(1, Math.round(ms / 60000));
+    if (m < 60) return m + ' m';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + ' h' + (m % 60 ? ' ' + (m % 60) + ' m' : '');
+    return Math.floor(h / 24) + ' d' + (h % 24 ? ' ' + (h % 24) + ' h' : '');
+  };
+  let runProfile = '', lastStage = '', seatKey = '';
+  function seatInfo(id) {
+    const acct = state.accounts[id], st = accountStatus(acct);
+    const wins = liveWindows(acct).filter(w => w.appliesTo === 'all');
+    const bind = wins.length ? wins.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)) : null;
+    const off = st.tone === 'bad', used = bind ? bind.usedPercent : 0;
+    const lvl = off || used >= 100 || !!acct?.cooldownUntil ? 'full' : used >= 80 ? 'high' : 'ok';
+    const left = bind?.resetsAt ? Date.parse(bind.resetsAt) - now() : 0;
+    const tip = accountName(id) + ' · ' + (off ? st.text : bind ? pct(used) + ' used' + (left > 0 ? ' · resets in ' + hm(left) : '') :
+      acct?.cooldownUntil ? 'at limit · back ' + clock(acct.cooldownUntil) : acct ? 'no limits reported' : 'checking…');
+    return { off, lvl, arc: bind ? Math.max(0, 100 - used) / 100 * RING : RING, known: !!bind, tip };
+  }
+  function stageAcct() {
+    if (!state?.running) return '';
+    const pid = runProfile || state.job?.workflow?.packages?.find(p => p.running)?.profile || '';
+    return profileById(pid)?.account || '';
+  }
+  function renderSeats() {
+    const box = $('seats'), ids = accountsInOrder(), key = ids.join('|');
+    if (key !== seatKey) {
+      seatKey = key;
+      box.innerHTML = ids.map(id => '<button type="button" class="seat" data-acct="' + esc(id) + '"><svg class="ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="trk" cx="11" cy="11" r="9.5"/><circle class="arc" cx="11" cy="11" r="9.5" transform="rotate(-90 11 11)"/></svg><b aria-hidden="true">' +
+        esc(MONO[id.split(':')[0]] || id[0].toUpperCase()) + '</b><i class="sdot"></i></button>').join('');
+    }
+    const cur = stageAcct();
+    for (const el of box.querySelectorAll('.seat')) {
+      const id = el.dataset.acct, v = seatInfo(id);
+      el.classList.toggle('off', v.off); el.classList.toggle('stage', id === cur); el.classList.toggle('unk', !v.known);
+      el.dataset.level = v.lvl; el.title = v.tip; el.setAttribute('aria-label', v.tip + (id === cur ? ' · working now' : ''));
+      el.querySelector('.arc').style.strokeDasharray = v.arc.toFixed(2) + ' ' + RING.toFixed(2);
+    }
+    if (cur && lastStage && cur !== lastStage) handoff(lastStage, cur);
+    lastStage = cur;
+  }
+  // A 1 px bracket draws from the seat the work left to the seat it moved to.
+  function handoff(from, to) {
+    const box = $('seats'), a = box.querySelector('[data-acct="' + CSS.escape(from) + '"]'), b = box.querySelector('[data-acct="' + CSS.escape(to) + '"]');
+    if (!a || !b || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const x1 = a.offsetLeft + a.offsetWidth / 2, x2 = b.offsetLeft + b.offsetWidth / 2, el = document.createElement('i');
+    el.className = 'hand' + (x2 < x1 ? ' rev' : ''); el.style.left = Math.min(x1, x2) + 'px'; el.style.width = Math.abs(x2 - x1) + 'px';
+    box.appendChild(el); el.addEventListener('animationend', () => el.remove());
+  }
+
+  // ——— console: the Run chip summarises this run's settings ———
+  const DIAL = { max: 'Max', balanced: 'Balanced', eco: 'Eco' };
+  let runOpen = false;
+  function renderRun() {
+    const dial = DIAL[state.ext?.eco?.dial] || '', pref = ui.preference === 'auto' ? 'Auto' : label(ui.preference);
+    const notes = [];
+    if (Object.values(state.ext?.tokens?.caps || {}).some(v => v > 0)) notes.push('Budget set');
+    if (state.ext?.duel?.armed) notes.push('Best of 2 armed');
+    if (state.ext?.team?.next) notes.push('Team for next task: ' + state.ext.team.next);
+    const text = [dial, pref].filter(Boolean).join(' · ');
+    $('run-text').textContent = text;
+    $('run-dots').innerHTML = notes.map(() => '<i></i>').join('');
+    const t = 'Run settings · ' + text + (notes.length ? ' · ' + notes.join(' · ') : '');
+    $('run-chip').title = t; $('run-chip').setAttribute('aria-label', t);
+  }
+  function setRun(on, refocus) {
+    runOpen = on; $('runpop').hidden = !on; $('run-chip').setAttribute('aria-expanded', String(on));
+    if (on) ($('runpop').querySelector('.eco-o[aria-checked="true"]') || $('runpop').querySelector('button:not([disabled]), select'))?.focus();
+    else if (refocus) $('run-chip').focus();
   }
 
   function renderTask() {
@@ -215,11 +273,14 @@
     const w = job.workflow;
     const order = PHASES.map(p => p[0]);
     const cur = w.phase === 'done' ? 4 : w.phase === 'blocked' ? -1 : order.indexOf(w.phase === 'approve' ? 'plan' : w.phase);
-    const track = PHASES.map(([id], i) => '<i class="' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"></i>').join('');
-    const labels = PHASES.map(([, t], i) => '<span class="' + (i === cur ? 'now' : '') + '">' + t + '</span>').join('');
+    const fill = cur < 0 ? 0 : Math.min(cur, 3) / 3 * 100;
+    const track = '<span class="tfill" style="width:' + fill + '%"></span>' + PHASES.map(([, t], i) => '<i class="' + (i < cur ? 'done' : i === cur ? 'now' : '') + '" style="left:' + i / 3 * 100 + '%"></i>').join('');
+    const phaseNow = cur < 0 ? 'Blocked' : cur > 3 ? 'Done' : job.awaitingApproval ? 'Approve plan' : PHASES[cur][1];
+    if (!doneSeeded) { doneSeeded = true; for (const p of w.packages) if (p.status === 'done') doneSeen.add(job.goal + '#' + p.index); }
     const pkgs = job.awaitingApproval ? w.packages.map(p => '<li class="pkg ask" data-open="0"><span class="mark"></span><span class="g">' + esc(p.goal) + '</span>' +
       '<div class="more"><div>' + esc(p.files) + '</div><div>Done when: ' + esc(p.check) + '</div></div></li>').join('') : w.packages.map(p => {
-      const m = p.running ? 'run' : p.status === 'done' ? 'done' : p.status === 'review' ? 'review' : p.failures ? 'rework' : '';
+      let m = p.running ? 'run' : p.status === 'done' ? 'done' : p.status === 'review' ? 'review' : p.failures ? 'rework' : '';
+      if (m === 'done' && !doneSeen.has(job.goal + '#' + p.index)) { doneSeen.add(job.goal + '#' + p.index); m = 'done pop'; }
       if (p.running && !pkSeen.has(p.index)) { pkSeen.add(p.index); if (!pkOpen.size) pkOpen.add(p.index); }
       liveTail[p.index] = p.tail || '';
       const open = pkOpen.has(p.index);
@@ -241,8 +302,8 @@
     actions.push('<button class="btn" data-act="openProgress">Progress file</button>');
     actions.push(DC.html('taskActions', job, state));
     el.innerHTML = '<div class="task-goal">' + esc(job.goal) + '</div>' +
-      '<div class="task-status">' + esc(job.status) + '</div>' +
-      '<div class="track" aria-hidden="true">' + track + '</div><div class="track-labels">' + labels + '</div>' +
+      '<div class="task-meta"><span class="task-status">' + esc(job.status) + '</span><span class="task-phase">' + phaseNow + '</span></div>' +
+      '<div class="track" aria-hidden="true">' + track + '</div>' +
       (pkgs ? '<ol class="pkgs">' + pkgs + '</ol>' : '') +
       (job.next && !state.running ? '<div class="task-next">' + esc(job.wake ? 'Resumes on its own ' + clock(job.wake) + ' when capacity returns.' : job.next) + '</div>' : '') +
       '<div class="task-actions">' + actions.join('') + '</div>';
@@ -251,7 +312,8 @@
   }
   // Soft top fade only when the live box is scrolled, so the clipped top line dissolves instead of looking cut in half.
   function fadeTail(b) { b.classList.toggle('faded', b.scrollTop > 0); }
-  const pkOpen = new Set(), pkSeen = new Set(), liveTail = {};
+  const pkOpen = new Set(), pkSeen = new Set(), liveTail = {}, doneSeen = new Set();
+  let doneSeeded = false;
   function togglePkg(head) {
     const li = head.closest('.pk'), i = Number(li.dataset.i);
     const on = !pkOpen.has(i);
@@ -270,29 +332,54 @@
     fadeTail(b);
   }
 
-  function renderEmpty() {
-    const el = $('empty'), cap = $('capacity');
-    el.hidden = entries.length > 0 || !!(state.job && !state.job.finished);
-    // Setup lists the same accounts as the capacity strip, so the strip steps aside while Setup needs action.
-    const rows = el.hidden ? [] : accountsInOrder().map(setupRow);
-    const setupOn = rows.some(r => r.needs);
-    cap.hidden = setupOn;
-    if (el.hidden) return;
-    const names = role => (state.chains[role] || []).slice(0, 2).map(label).join(', ') || 'none';
-    const setup = setupOn ? '<div class="setup"><h2>Setup</h2><div class="hint">Finish these before the first task.</div>' + rows.map(r => r.html).join('') + '</div>' : '';
-    el.innerHTML = setup + (ui.mode === 'direct'
-      ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
-      : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
-        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>') + quickHtml();
-    el.insertAdjacentHTML('beforeend', DC.html('empty', state));
+  // ——— stage (empty state) ———
+  const canWork = a => !!a && a.installed !== false && a.compatible !== false && a.connected !== false;
+  const optional = id => !['claude', 'codex'].includes(id.split(':')[0]);
+  let moreOpen = false;
+  function noticeFor(id) {
+    const acct = state.accounts[id], p = state.profiles.find(x => x.account === id);
+    if (!acct || !p || p.cli === 'stdio') return '';
+    const n = accountName(id);
+    const [msg, act] = acct.installed === false ? [n + ' isn\'t installed', '<button class="link" data-install="' + esc(p.id) + '">Install</button>']
+      : acct.compatible === false ? [n + ' isn\'t the official CLI', '<button class="link" data-install="' + esc(p.id) + '">Install</button>']
+      : acct.connected === false ? [n + ' is signed out', '<button class="link" data-signin="' + esc(p.id) + '">Sign in</button>'] : ['', ''];
+    if (!msg) return '';
+    const dismissible = optional(id);
+    if (dismissible && ui.dismiss[id]) return '';
+    return '<div class="notice" role="note"><i class="nd"></i><span class="nt">' + esc(msg) + '</span>' + act +
+      (dismissible ? '<button class="nx" type="button" data-dismiss="' + esc(id) + '" aria-label="Dismiss"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button>' : '') + '</div>';
   }
-
-  function quickHtml() {
+  function renderEmpty() {
+    const el = $('empty');
+    el.hidden = entries.length > 0 || !!(state.job && !state.job.finished);
+    if (el.hidden) { moreOpen = false; return; }
+    const ids = accountsInOrder(), rows = ids.map(setupRow);
+    const firstRun = ids.some(id => state.accounts[id]) && !ids.some(id => canWork(state.accounts[id]));
+    const names = role => (state.chains[role] || []).slice(0, 2).map(label).join(', ') || 'none';
+    const top = firstRun && rows.some(r => r.needs) ? '<div class="setup"><h2>Setup</h2><div class="hint">Finish these before the first task.</div>' + rows.map(r => r.html).join('') + '</div>'
+      : '<div class="notices">' + ids.map(noticeFor).join('') + '</div>';
     const file = state.activeFile || '';
-    return '<div class="quick"><h2>Start with</h2>' + QUICK.map((q, i) => {
+    const chat = ui.mode === 'direct';
+    const pipe = chat ? '<p class="sub">The model keeps its own session between messages. If it grows large or the plan hits a limit, DualCode continues on the next best model.</p>'
+      : '<div class="pipe" role="list" aria-label="Plan, build, review, final">' + [['Plan', 'lead'], ['Build', 'worker'], ['Review', 'reviewer'], ['Final', 'lead']].map(([t, r], i) =>
+        (i ? '<span class="pl" style="--i:' + i + '"></span>' : '') + '<span class="pn" role="listitem" tabindex="0" style="--i:' + i + '" data-tip="' + esc(t + ' · ' + names(r)) + '" aria-label="' + esc(t + ': ' + names(r)) + '"><i></i><b>' + t + '</b></span>').join('') + '</div>';
+    const chips = [0, 1, 3].map(i => { const q = QUICK[i]; return '<button type="button" class="sc" data-quick="' + i + '">' + esc(q.chip) + '</button>'; }).join('') +
+      '<button type="button" class="sc more" data-more="1" aria-haspopup="dialog" aria-expanded="' + moreOpen + '">More…</button>';
+    const more = !moreOpen ? '' : '<div class="morepop" role="dialog" aria-label="More ways to start"><div class="mp-h">Quick actions</div>' + QUICK.map((q, i) => {
       const ok = !!q.prompt(file);
       return '<button class="quick-row" data-quick="' + i + '"' + (ok ? '' : ' disabled') + '><b>' + esc(q.name) + '</b><small>' + esc(!ok && q.off ? q.off : q.note) + '</small></button>';
-    }).join('') + '</div>';
+    }).join('') + DC.html('empty', state) + '</div>';
+    const html = top + '<div class="stage"><h1>' + (chat ? 'Ask one model' : 'What should the team build?') + '</h1>' + pipe + '<div class="starters">' + chips + '</div>' + more + '</div>';
+    if (el._html === html) return;
+    const keep = moreOpen && el.contains(document.activeElement) ? document.activeElement : null;
+    el._html = html; el.innerHTML = html;
+    if (keep && keep.id) $(keep.id)?.focus();
+  }
+  function setMore(on, refocus) {
+    moreOpen = on; renderEmpty();
+    const el = $('empty');
+    if (on) { const pop = el.querySelector('.morepop'); pop?.querySelector('button:not([disabled])')?.focus({ preventScroll: true }); pop?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    else if (refocus) el.querySelector('.sc.more')?.focus();
   }
 
   function renderUsage() {
@@ -318,7 +405,7 @@
       return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
         '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';
     });
-    $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + cards.join('');
+    $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + '<div class="accts">' + cards.join('') + '</div>';
     const rows = state.profiles.map(p => [p, state.stats[p.id]]).filter(([, s]) => s && (s.turns || s.failed));
     if (!rows.length) { $('activity').innerHTML = '<div class="note">Nothing has run in this folder yet.</div>'; return; }
     const tot = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -515,9 +602,10 @@
       (state.problems.length ? '<div class="problems">' + state.problems.map(esc).join('<br>') + '</div>' : '') +
       '<div class="section-head"><h2>Models</h2><button class="link" data-act="settings">Open settings JSON</button></div><ul class="models">' + rows + '</ul>' + form +
       pb +
-      '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
+      '<div class="section-head"><h2>Project</h2></div><div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
       '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>' +
       '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>' + DC.html('team', state);
+    foldTeam();
     const m = $('team').querySelector('.menu, .pop');
     if (m) {
       const r = m.getBoundingClientRect(); if (r.right > window.innerWidth - 8) m.style.left = Math.min(0, window.innerWidth - 8 - r.right) + 'px';
@@ -530,6 +618,46 @@
       if (team.focusConfirm) { team.focusConfirm = false; const el = $('team').querySelector('[data-resetgo]'); if (el) el.focus(); } }
     if (f && f.focus) { const el = $('team').querySelector('[name="' + f.focus + '"]'); if (el) el.focus(); f.focus = ''; }
   }
+  // ——— Team tab: every section folds. Open/closed is remembered per section title. ———
+  const FOLD_OPEN = { Roles: true };
+  function foldStatus(title) {
+    const x = state.ext || {};
+    switch (title) {
+      case 'Roles': return roleKeys().length + ' roles · ' + state.profiles.filter(p => p.enabled).length + ' models';
+      case 'Models': return state.profiles.length + (state.profiles.length === 1 ? ' model' : ' models');
+      case 'Playbook': return (state.playbook || []).length + ' rules';
+      case 'Project memory': return x.memory ? x.memory.facts.length + (x.memory.facts.length === 1 ? ' fact' : ' facts') : '';
+      case 'Command guard': return x.guard ? (x.guard.enabled ? 'On' : 'Off') : '';
+      case 'Tools (MCP)': return (x.tools || []).length ? x.tools.length + (x.tools.length === 1 ? ' server' : ' servers') : 'No servers';
+      case 'Background runs': return x.background ? (x.background.on ? 'On' : 'Off') : '';
+      default: return '';
+    }
+  }
+  function foldTeam() {
+    const root = $('team'), parents = [root, ...root.querySelectorAll(':scope > section')];
+    for (const par of parents) {
+      for (const h of [...par.children].filter(c => c.classList.contains('section-head'))) {
+        const body = [];
+        for (let n = h.nextElementSibling; n && !n.classList.contains('section-head'); n = n.nextElementSibling) body.push(n);
+        const title = h.querySelector('h2')?.textContent.trim() || '', st = foldStatus(title), hint = h.querySelector('.hint');
+        const det = document.createElement('details'), sum = document.createElement('summary'), inner = document.createElement('div');
+        det.className = 'fold'; det.dataset.fold = title; det.open = title in ui.fold ? ui.fold[title] : !!FOLD_OPEN[title];
+        sum.innerHTML = '<span class="fchev" aria-hidden="true"></span>';
+        const h2 = h.querySelector('h2'); if (h2) sum.appendChild(h2);
+        sum.insertAdjacentHTML('beforeend', '<span class="fold-st">' + esc(st) + '</span>');
+        for (const b of h.querySelectorAll('button')) sum.appendChild(b);
+        inner.className = 'fold-body';
+        if (hint && hint.textContent !== st) inner.insertAdjacentHTML('afterbegin', '<div class="fold-hint">' + esc(hint.textContent) + '</div>');
+        for (const n of body) inner.appendChild(n);
+        det.append(sum, inner); par.insertBefore(det, h); h.remove();
+      }
+    }
+  }
+  $('team').addEventListener('toggle', e => {
+    const d = e.target;
+    if (d.matches?.('details.fold') && ui.fold[d.dataset.fold] !== d.open) { ui.fold[d.dataset.fold] = d.open; persist(); }
+  }, true);
+
   // ——— custom roles ———
   const KIND_TEXT = { build: 'Builds', check: 'Checks' };
   const KIND_HELP = { build: 'The lead can give it packages that match what it does.', check: 'Reviews every package after the reviewer; a rejection sends the package back with its notes.' };
@@ -895,7 +1023,11 @@
     const stick = nearBottom();
     entries.push(e);
     if (entries.length > 300) { entries.splice(0, entries.length - 300); renderLog(); }
-    else $('log').insertAdjacentHTML('beforeend', entryHtml(e, entries[entries.length - 2]));
+    else {
+      const log = $('log'), n = log.children.length;
+      log.insertAdjacentHTML('beforeend', entryHtml(e, entries[entries.length - 2]));
+      if (log.children.length > n) log.lastElementChild.classList.add('new');
+    }
     if (state) renderEmpty();
     if (stick) toBottom();
   }
@@ -912,6 +1044,7 @@
     if (!text || $('btn-send').disabled) return;
     vscode.postMessage(state.job?.awaitingApproval ? { type: 'revise', text } : { type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
     $('prompt').value = ''; DC.emit('sent'); grow(); persist(); updateSend();
+    const go = $('btn-send'); go.classList.add('go'); setTimeout(() => go.classList.remove('go'), 400);
   }
   // Puts text in the task box and focuses it with the caret at the end. Never sends.
   function fillTask(text, replace) {
@@ -923,12 +1056,21 @@
   function runQuick(q) {
     const text = q.prompt(state.activeFile || '');
     if (!text) return;
-    if (q.chat) { ui.mode = 'direct'; persist(); render(); }
+    moreOpen = false;
+    if (q.chat) { ui.mode = 'direct'; persist(); render(); } else renderEmpty();
     fillTask(text, true);
   }
   const TABS = ['session', 'usage', 'team', 'history'];
+  function moveInd() {
+    const t = $('tab-' + ui.tab), ind = $('tab-ind');
+    if (!t || !t.offsetWidth) return;
+    ind.style.width = t.offsetWidth + 'px'; ind.style.transform = 'translateX(' + t.offsetLeft + 'px)';
+    if (!ind.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => ind.classList.add('ready')));
+  }
   function selectTab(name) {
-    ui.tab = name; persist();
+    const changed = ui.tab !== name;
+    ui.tab = name; persist(); moveInd();
+    if (changed) { const pn = $('panel-' + name); pn.classList.remove('enter'); void pn.offsetWidth; pn.classList.add('enter'); }
     for (const t of TABS) {
       $('tab-' + t).setAttribute('aria-selected', String(t === name));
       $('tab-' + t).tabIndex = t === name ? 0 : -1;
@@ -963,6 +1105,9 @@
     if (t.dataset.hback) { hist.open = ''; renderHistory(); $('scroll').scrollTop = 0; return; }
     if (t.dataset.hagain) { const h = histItem(); if (!h) return; if (h.mode === 'direct' || h.mode === 'workflow') { ui.mode = h.mode; persist(); render(); } return fillTask(h.goal, true); }
     if (t.dataset.hcopy) { const h = histItem(); if (!h) return; return navigator.clipboard.writeText(histText(h)).then(() => toast('Copied'), () => toast('Could not copy')); }
+    if (t.dataset.more) return setMore(!moreOpen, moreOpen);
+    if (t.dataset.dismiss) { ui.dismiss[t.dataset.dismiss] = true; persist(); return renderEmpty(); }
+    if (t.dataset.acct && t.classList.contains('seat')) return selectTab('usage');
     if (t.dataset.quick != null) return runQuick(QUICK[Number(t.dataset.quick)]);
     if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
     if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }
@@ -974,12 +1119,28 @@
     selectTab(next); $('tab-' + next).focus();
   });
   $('btn-send').addEventListener('click', send);
+  $('run-chip').addEventListener('click', () => setRun(!runOpen, false));
+  // Capture phase: a feature may re-render its chip inside the popover before a bubbling handler could tell where the click began.
+  document.addEventListener('click', e => {
+    if (runOpen && !e.target.closest('.runwrap')) setRun(false, false);
+    if (moreOpen && !e.target.closest('.morepop, .sc.more')) setMore(false, false);
+  }, true);
+  let nestedOpen = false;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') nestedOpen = !!document.querySelector('.tm-menu, .tk-pop'); }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (runOpen && !nestedOpen) { e.preventDefault(); setRun(false, true); }
+    else if (moreOpen) { e.preventDefault(); setMore(false, true); }
+  });
+  window.addEventListener('resize', moveInd);
+  if (window.ResizeObserver) new ResizeObserver(moveInd).observe($('tabs'));
   $('btn-stop').addEventListener('click', () => vscode.postMessage({ type: 'stop' }));
   $('btn-settings').addEventListener('click', () => vscode.postMessage({ type: 'settings' }));
   $('btn-refresh').addEventListener('click', () => { probing = true; $('btn-refresh').classList.add('spin'); vscode.postMessage({ type: 'refresh' }); });
-  $('preference').addEventListener('change', e => { ui.preference = e.target.value; persist(); });
+  $('preference').addEventListener('change', e => { ui.preference = e.target.value; persist(); if (state) renderRun(); });
   $('prompt').addEventListener('input', () => { grow(); updateSend(); persist(); });
   $('prompt').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.altKey && !e.isComposing) { e.preventDefault(); DC.emit('action:q-add'); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   document.addEventListener('keydown', e => {
@@ -997,6 +1158,7 @@
     if (DC.emit('message', m)) return;
     switch (m.type) {
       case 'state': { const first = !state, u = state?.undo?.available + state?.undo?.entryId; state = m.state; render(); if (first && entries.length || u !== state.undo?.available + state.undo?.entryId) renderLog(); } if (probing) { probing = false; $('btn-refresh').classList.remove('spin'); } break;
+      case 'running': runProfile = m.profile || ''; if (state) renderSeats(); break;
       case 'log': entries = m.entries || []; renderLog(); toBottom(); break;
       case 'entry': appendEntry(m.entry); break;
       case 'entry-update': {
@@ -1019,7 +1181,7 @@
   });
 
   // Countdowns and "updated … ago" stay honest without new data.
-  setInterval(() => { if (state) { renderCapacity(); renderUsage(); renderTask(); if (ui.tab === 'history') renderHistory(); } }, 30000);
+  setInterval(() => { if (state) { renderSeats(); renderUsage(); renderTask(); if (ui.tab === 'history') renderHistory(); } }, 30000);
 
   $('prompt').value = ui.draft; grow();
   selectTab(ui.tab);

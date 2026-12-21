@@ -54,7 +54,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     const detached = process.platform !== 'win32';
     let child;
     try {
-      child = cp.spawn(bin, adapter.args(profile, { session, readOnly }), { cwd, detached, stdio: 'pipe', env: envFor(profile) });
+      child = cp.spawn(bin, adapter.args(profile, { session, readOnly, prompt }), { cwd, detached, stdio: 'pipe', env: envFor(profile) });
     } catch (err) {
       resolve(finish({ missing: err.code === 'ENOENT', error: err.message }));
       return;
@@ -70,7 +70,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     if (signal?.aborted) abort();
     touchIdle();
     child.stdin.on('error', () => {});
-    child.stdin.end(prompt);
+    child.stdin.end(adapter.stdinPrompt === false ? '' : prompt);
     let buffer = '', oversized = false;
     const line = s => {
       if (!s.trim()) return;

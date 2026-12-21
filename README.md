@@ -45,6 +45,21 @@ DualCode is published on [Open VSX](https://open-vsx.org/extension/naderdweik/du
 
 Reload the window and click the DualCode icon in the Activity Bar.
 
+## Supported CLIs
+
+| CLI | Install | Status |
+| --- | --- | --- |
+| Claude Code (`claude`) | `npm install -g @anthropic-ai/claude-code` | Verified |
+| Codex (`codex`) | `npm install -g @openai/codex` | Verified |
+| Gemini CLI (`gemini`) | `npm install -g @google/gemini-cli` | From docs |
+| Cursor Agent (`cursor-agent`) | `curl https://cursor.com/install -fsS \| bash` | From docs |
+| OpenCode (`opencode`) | `npm install -g opencode-ai` | From docs |
+| Copilot CLI (`copilot`) | `npm install -g @github/copilot` | From docs |
+| Qwen Code (`qwen`) | `npm install -g @qwen-code/qwen-code@latest` | From docs |
+| Aider (`aider`) | `python -m pip install aider-install && aider-install` | From docs |
+
+"From docs" means the adapter follows the CLI's documented headless mode but has not been run against a live install. Cursor, OpenCode, Copilot, Qwen and Aider appear as profiles only when their binary is found. Aider has no read-only mode, so it never takes plan or review steps.
+
 ## Profiles and roles
 
 With no settings, DualCode uses Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex (worker, reviewer, supervisor) and Gemini (worker, reviewer). Profiles whose CLI is not installed are skipped.

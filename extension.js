@@ -154,13 +154,12 @@ function signIn(profileId) {
   vscode.window.createTerminal({ name: 'Sign in · ' + p.label, shellPath: bin, shellArgs: args, env }).show();
 }
 
-const INSTALL = { claude: 'npm install -g @anthropic-ai/claude-code', codex: 'npm install -g @openai/codex', gemini: 'npm install -g @google/gemini-cli' };
 function install(profileId) {
   const p = settings().profiles.find(x => x.id === profileId);
-  if (!p || !INSTALL[p.cli]) return;
+  if (!p || !CLI_INFO[p.cli].install) return;
   const term = vscode.window.createTerminal({ name: 'Install · ' + CLI_INFO[p.cli].label });
   term.show();
-  term.sendText(INSTALL[p.cli], false); // The user reads it and presses Enter.
+  term.sendText(CLI_INFO[p.cli].install, false); // The user reads it and presses Enter.
 }
 
 async function onMessage(m) {

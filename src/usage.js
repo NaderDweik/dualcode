@@ -212,7 +212,7 @@ async function probeAccount(profile) {
   if (fit.missing) return { ...base, installed: false, connected: false, detail: 'Not installed', windows: [] };
   if (!fit.ok) return { ...base, installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
     usageDetail: 'Found ' + bin + ', but it is not ' + CLI_INFO[profile.cli].label + '. Install the official CLI, or point the profile\'s "command" at it.' };
-  if (profile.cli === 'gemini') return { ...base, installed: true, compatible: true, connected: null, detail: 'Gemini CLI does not report plan limits', windows: [] };
+  if (profile.cli !== 'claude' && profile.cli !== 'codex') return { ...base, installed: true, compatible: true, connected: null, detail: CLI_INFO[profile.cli].label + ' does not report plan limits', windows: [] };
   const auth = await (profile.cli === 'claude' ? claudeAuth : codexAuth)(bin, env);
   if (!auth.connected) return { ...base, ...auth, windows: [] };
   let usage = { windows: [], detail: '' };

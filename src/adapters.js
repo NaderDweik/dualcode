@@ -4,9 +4,11 @@
 // Parsers only report what the stream says; the runner decides what it means.
 
 const MUTATING_CLAUDE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const MUTATING_CURSOR_TOOLS = new Set(['write', 'edit', 'delete', 'applyPatch', 'shell']);
+const MUTATING_OPENCODE_TOOLS = new Set(['bash', 'edit', 'write', 'patch', 'multiedit']);
 const MUTATING_GEMINI_TOOLS = new Set(['write_file', 'replace', 'edit', 'run_shell_command']);
-const LIMIT_TEXT = /usage limit|rate[_ -]?limit|limit reached|hit your .{0,20}limit|quota (?:exceeded|exhausted)|resource[_ ]exhausted|too many requests|\b429\b/i;
-const AUTH_TEXT = /not (?:logged|signed) in|please (?:log|sign) in|invalid api key|authentication (?:failed|required)|\/login|unauthori[sz]ed|\b401\b/i;
+const LIMIT_TEXT = /usage limit|rate[_ -]?limit|limit reached|hit your .{0,20}limit|quota (?:exceeded|exhausted)|resource[_ ]exhausted|too many requests|ratelimiterror|\b429\b/i;
+const AUTH_TEXT = /not (?:logged|signed) in|please (?:log|sign) in|invalid api key|authentication (?:failed|required)|\/login|unauthori[sz]ed|incorrect api key|authenticationerror|not authenticated|api key (?:not found|required|missing)|\b401\b/i;
 
 function tokens(n) { return Number.isFinite(n) && n > 0 ? n : 0; }
 
@@ -144,6 +146,122 @@ const gemini = {
   }
 };
 
+// Cursor Agent CLI. Docs: https://cursor.com/docs/cli/headless and https://cursor.com/docs/cli/reference/output-format
+// (those pages moved while this was written; flags and event shapes are from them as last read plus the CLI's --help, not a live run).
+// `cursor-agent -p "<prompt>" --output-format stream-json`; --force allows edits and commands, --mode plan is read-only,
+// --resume <chatId> continues a chat, --model picks the model. The prompt is an argument, not stdin.
+// Events: system/init, assistant (message.content[].text), tool_call (subtype started|completed, call_id, tool_call.<name>ToolCall), result.
+const cursor = {
+  id: 'cursor',
+  args(p, { session, readOnly, prompt }) {
+    return ['-p', '--output-format', 'stream-json', ...(readOnly ? ['--mode', 'plan'] : ['--force']),
+      ...(p.model ? ['--model', p.model] : []), ...(session ? ['--resume', session] : []), prompt];
+  },
+  stdinPrompt: false,
+  handle(e, r) {
+    if (e.type === 'system' && e.subtype === 'init') { if (e.session_id) r.session(e.session_id); if (e.model) r.model(e.model); }
+    if (e.type === 'assistant') for (const part of e.message?.content || []) if (part.type === 'text') r.text(part.text);
+    if (e.type === 'tool_call') {
+      const key = Object.keys(e.tool_call || {})[0] || '';
+      const name = key.replace(/ToolCall$/, '');
+      const call = e.tool_call?.[key] || {};
+      if (MUTATING_CURSOR_TOOLS.has(name)) r.touch();
+      if (name === 'shell') {
+        if (e.subtype === 'started') r.command(e.call_id, call.args?.command);
+        else if (e.subtype === 'completed') {
+          const res = call.result?.success || call.result?.failure || {};
+          r.commandEnd(e.call_id, [res.stdout, res.stderr].filter(Boolean).join('\n'), res.exitCode ?? null, !!call.result?.failure || (res.exitCode != null && res.exitCode !== 0));
+        }
+      } else if (e.subtype === 'started') r.tool(name || 'Tool', call.args?.path || call.args?.pattern || '');
+    }
+    if (e.type === 'result') {
+      const u = e.usage || {};
+      r.usage({ input: tokens(u.inputTokens), output: tokens(u.outputTokens), cacheRead: tokens(u.cacheReadTokens), cacheWrite: tokens(u.cacheWriteTokens) });
+      if (e.session_id) r.session(e.session_id);
+      if (typeof e.result === 'string' && e.result) r.final(e.result);
+      if (!e.is_error && (!e.subtype || e.subtype === 'success')) r.complete();
+      else r.error(String(e.result || e.subtype || 'Cursor Agent reported an error.'));
+    }
+    if (e.type === 'error') r.error(e.message || e.error?.message || 'Cursor Agent reported an error.');
+  }
+};
+
+// OpenCode. Docs: https://opencode.ai/docs/cli/ (`opencode run`); the --format json event stream is documented by third-party
+// runners (https://takopi.pages.dev/reference/runners/opencode/stream-json-cheatsheet), not by opencode.ai itself.
+// `opencode run --format json [-m provider/model] [-s ses_id] [--agent plan] "<prompt>"`. Every event has type, sessionID and a part:
+// step_start, text, tool_use (emitted once finished), step_finish (reason "stop" on the last step; tokens, cost), error.
+const opencode = {
+  id: 'opencode',
+  args(p, { session, readOnly, prompt }) {
+    return ['run', '--format', 'json', ...(p.model ? ['--model', p.model] : []), ...(readOnly ? ['--agent', 'plan'] : []),
+      ...(session ? ['--session', session] : []), prompt];
+  },
+  stdinPrompt: false,
+  handle(e, r) {
+    if (e.sessionID) r.session(e.sessionID);
+    const part = e.part || {};
+    if (e.type === 'text' && typeof part.text === 'string') r.text(part.text);
+    if (e.type === 'tool_use') {
+      const tool = String(part.tool || '');
+      const st = part.state || {};
+      if (MUTATING_OPENCODE_TOOLS.has(tool)) r.touch();
+      if (tool === 'bash') { r.command(part.callID, st.input?.command); r.commandEnd(part.callID, st.output || '', st.metadata?.exit ?? null, st.status === 'error' || (st.metadata?.exit != null && st.metadata.exit !== 0)); }
+      else r.tool(tool || 'Tool', st.input?.filePath || st.input?.path || st.input?.pattern || '');
+    }
+    if (e.type === 'step_finish') {
+      const t = part.tokens || {};
+      r.usage({ input: tokens(t.input), output: tokens(t.output) + tokens(t.reasoning), cacheRead: tokens(t.cache?.read), cacheWrite: tokens(t.cache?.write) });
+      r.context(tokens(t.input) + tokens(t.cache?.read));
+      if (part.reason === 'stop') r.complete();
+    }
+    if (e.type === 'error') r.error(e.error?.data?.message || e.error?.message || e.error?.name || 'OpenCode reported an error.');
+  }
+};
+
+// GitHub Copilot CLI. Docs: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
+// `copilot -p "<prompt>" -s --no-ask-user --allow-all-tools`: -s prints only the answer, so this is a plain adapter. The docs show
+// --output-format json (JSONL) but not its event shape, so it is not used. Read-only is not a documented mode: deny rules override
+// --allow-all-tools, so readOnly denies the write and shell tool kinds (an inference from the docs; unverified). No session id is exposed.
+const copilot = {
+  id: 'copilot',
+  args(p, { readOnly, prompt }) {
+    return ['-p', prompt, '-s', '--no-ask-user', '--allow-all-tools', ...(readOnly ? ['--deny-tool=write', '--deny-tool=shell'] : []),
+      ...(p.model ? ['--model', p.model] : [])];
+  },
+  stdinPrompt: false,
+  plain: true,
+  handle() {}
+};
+
+// Qwen Code (a Gemini CLI fork). Docs: https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/
+// Its stream-json is Claude-shaped (system/init, assistant, user, result with subtype, is_error, session_id, usage), not Gemini's,
+// so it reuses the Claude parser. Flags: -o stream-json, --approval-mode plan|default|auto-edit|auto|yolo, -m, --resume <id>.
+// Like gemini it takes a short -p instruction and the real prompt on stdin (assumed from the fork; the page does not say).
+const qwen = {
+  id: 'qwen',
+  args(p, { session, readOnly }) {
+    return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : 'auto-edit',
+      ...(p.model ? ['-m', p.model] : []), ...(session ? ['--resume', session] : []), '-p', 'Complete the task described above.'];
+  },
+  stdinPrompt: true,
+  handle: (e, r) => claude.handle(e, r)
+};
+
+// Aider. Docs: https://aider.chat/docs/scripting.html and https://aider.chat/docs/config/options.html
+// `aider --message "<prompt>"` applies the edits and exits. Output is plain text. Aider has no documented read-only mode for editing
+// (it has chat modes, but they are not part of the scripting docs), so `readOnly: false` tells the router never to pick it for read-only steps.
+const aider = {
+  id: 'aider',
+  args(p, { prompt }) {
+    return ['--message', prompt, '--yes-always', '--no-stream', '--no-pretty', '--no-auto-commits', '--no-check-update', '--no-analytics',
+      ...(p.model ? ['--model', p.model] : [])];
+  },
+  stdinPrompt: false,
+  plain: true,
+  readOnly: false,
+  handle() {}
+};
+
 const stdio = {
   id: 'stdio',
   args(p) { return p.args; },
@@ -152,6 +270,6 @@ const stdio = {
   handle() {}
 };
 
-const ADAPTERS = { claude, codex, gemini, stdio };
+const ADAPTERS = { claude, codex, gemini, cursor, opencode, copilot, qwen, aider, stdio };
 
 module.exports = { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT };

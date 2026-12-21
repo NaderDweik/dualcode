@@ -107,11 +107,13 @@ function createEngine(deps) {
     return cd[p.account];
   }
 
+  const isReadOnly = (step, job) => step.phase !== 'work' && job.mode !== 'direct';
+
   function routeOptions(runState, step, exclude) {
     const cfg = config();
     const job = runState.job;
     return { role: step.role, preference: job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
-      inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, exclude, now: now(),
+      inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
   }
 
@@ -142,7 +144,7 @@ function createEngine(deps) {
       let result;
       try {
         result = await run(p, prompt.text, {
-          cwd, session: prompt.session, readOnly: step.phase !== 'work' && job.mode !== 'direct', signal: controller.signal,
+          cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: controller.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
             if (type === 'message') { if (job.mode === 'direct') log(cwd, { kind: 'agent', profile: p.id, text: data.text }); }

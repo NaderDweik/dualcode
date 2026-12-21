@@ -36,6 +36,15 @@ function parallelSpec(item, index) {
   return { scope: item.scope, dependencies: [...new Set(item.dependsOn)] };
 }
 
+// Files a package claims: its parallel scope plus the paths named in its "files" text. Two packages that claim the same file
+// (or one inside a folder the other claims) never run side by side.
+function fileTokens(text) {
+  return [...new Set(String(text || '').split(/[\s,;]+/).map(t => t.replace(/^[`'"(\[]+|[`'")\].:]+$/g, '').replace(/^\.\//, '').toLowerCase()).filter(t => /[./]/.test(t) && !/^v?\d+(\.\d+)+$/.test(t)))];
+}
+const claims = pkg => [...new Set([...(pkg.scope || []).map(p => p.toLowerCase()), ...fileTokens(pkg.files)])];
+const covers = (a, b) => a === b || (a.endsWith('/') ? b.startsWith(a) : b.startsWith(a + '/'));
+const clash = (a, b) => a.some(x => b.some(y => covers(x, y) || covers(y, x)));
+
 // The check role that should review this package next: only after the built-in reviewer verified it.
 function nextCheck(state, pkg) {
   if (!pkg.verified) return null;
@@ -52,19 +61,20 @@ function nextSteps(state, maxParallel = 3) {
   if (state.phase === 'done' || state.phase === 'blocked' || state.phase === 'approve') return [];
   if (state.phase === 'plan' || state.phase === 'final') return [{ id: stepId(state, 0, state.phase), phase: state.phase, role: 'lead' }];
   const ready = [];
-  const reserved = new Set();
+  let reserved = [];
   for (const [index, pkg] of state.packages.entries()) {
     if (pkg.status === 'done') continue;
     if (!pkg.scope && ready.length) break;
-    if (pkg.dependencies.some(i => state.packages[i].status !== 'done')) { if (!pkg.scope) break; continue; }
-    if (pkg.scope?.some(p => reserved.has(p.toLowerCase()))) continue;
+    const mine = claims(pkg);
+    if (pkg.dependencies.some(i => state.packages[i].status !== 'done')) { if (!pkg.scope) break; reserved = reserved.concat(mine); continue; }
+    if (clash(mine, reserved)) { reserved = reserved.concat(mine); continue; }
     const phase = pkg.status === 'review' ? 'review' : 'work';
     const check = phase === 'review' ? nextCheck(state, pkg) : null;
     // A custom builder serves a package until the escalation ladder moves it up (two failures); then normal routing takes over.
     const custom = check ? check.id : phase === 'work' && pkg.role && (pkg.failures || 0) < 2 ? pkg.role : undefined;
     ready.push({ id: stepId(state, index, phase, pkg), phase, index, role: phase === 'review' ? 'reviewer' : tierFor(pkg), ...(custom ? { custom } : {}), ...(check ? { check: true } : {}) });
     if (!pkg.scope || ready.length >= maxParallel) break;
-    for (const p of pkg.scope) reserved.add(p.toLowerCase());
+    reserved = reserved.concat(mine);
   }
   return ready;
 }
@@ -209,6 +219,40 @@ function approvePlan(state) {
   return { ...JSON.parse(JSON.stringify(state)), phase: 'work', approved: true, index: 0 };
 }
 
+// The user's edits to a plan that waits for approval. edits: [{ from?, goal, files, check, exclude?, role?, profile?, effort? }] in the new order.
+// "from" is the package's old index. A package keeps its parallel scope and dependencies only when its files are untouched; anything else runs serially.
+const EFFORT = /^[a-z][a-z-]{1,11}$/;
+function applyEdits(state, edits, { profiles } = {}) {
+  if (state.phase !== 'approve') throw new Error('The plan is not waiting for approval.');
+  if (!Array.isArray(edits) || !edits.length || edits.length > 8) throw new Error('A plan needs 1–8 packages.');
+  const pos = new Map();
+  edits.forEach((e, i) => { if (Number.isInteger(e?.from) && state.packages[e.from] && !pos.has(e.from)) pos.set(e.from, i); });
+  const s = JSON.parse(JSON.stringify(state));
+  s.packages = edits.map((e, i) => {
+    if (!e || typeof e !== 'object') throw new Error('Package ' + (i + 1) + ' is not valid.');
+    const old = Number.isInteger(e.from) && pos.get(e.from) === i ? state.packages[e.from] : null;
+    const name = k => { try { return text(e[k] ?? (k === 'exclude' ? old?.exclude ?? 'Nothing else.' : undefined), k, 400); } catch { throw new Error('Package ' + (i + 1) + ' needs ' + (k === 'check' ? 'a done-check' : k === 'files' ? 'files' : 'a ' + k) + '.'); } };
+    const brief = { goal: name('goal'), files: name('files'), exclude: name('exclude'), check: name('check') };
+    const keep = old && old.files === brief.files;
+    const spec = parallelSpec(keep ? { scope: old.scope, dependsOn: (old.dependencies || []).map(d => pos.get(d)).filter(d => d !== undefined).sort((a, b) => a - b) } : null, i);
+    const pkg = { ...spec, kind: old?.kind || 'code', complexity: old?.complexity || 'routine', status: 'work', failures: 0, report: '', review: '', by: '', verified: false, checked: [], notes: [], ...brief };
+    // Dependencies that moved below their package make it serial, which is always safe.
+    if (keep && old.scope && spec.scope === null) pkg.scope = null;
+    const role = typeof e.role === 'string' ? e.role : '';
+    if (role === 'worker' || role === 'supervisor') pkg.tier = role;
+    else if (role && (s.roles?.build || []).some(r => r.id === role)) pkg.role = role;
+    else if (role) throw new Error('Package ' + (i + 1) + ' has a role that does not exist.');
+    if (e.profile) {
+      if (typeof e.profile !== 'string' || (profiles && !profiles.includes(e.profile))) throw new Error('Package ' + (i + 1) + ' names a model that is not set up.');
+      pkg.profile = e.profile;
+    }
+    if (e.effort) { if (typeof e.effort !== 'string' || !EFFORT.test(e.effort)) throw new Error('Package ' + (i + 1) + ' has an invalid effort.'); pkg.effort = e.effort; }
+    return pkg;
+  });
+  s.phase = 'work'; s.approved = true; s.index = 0; s.edited = true;
+  return s;
+}
+
 function revisePlan(state, notes) {
   if (state.phase !== 'approve') return state;
   const s = JSON.parse(JSON.stringify(state));
@@ -223,4 +267,4 @@ function progress(state) {
   return { total, done, phase: state.phase };
 }
 
-module.exports = { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan, parse, progress, MAX_FAILURES };
+module.exports = { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, applyEdits, revisePlan, fileTokens, claims, clash, parse, progress, MAX_FAILURES };

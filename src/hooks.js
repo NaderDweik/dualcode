@@ -1,6 +1,7 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
-//   route   { step, profile, job, cfg, attempts, ranked }  may replace ctx.profile (model/effort) before a step runs; ranked = router order
+//   route   { step, profile, job, cfg, attempts, ranked, pool }  may replace ctx.profile (model/effort) before a step runs; ranked = router order;
+//                                                pool = every profile able to take the step now, in any role
 //                                                (eligible only: [{profile, score, reason}]); set ctx.note to add text to the route line
 //   plan    { workflow, job, cfg }               right after a plan is accepted; may replace ctx.workflow (e.g. merge packages)
 //   answer  { cwd, store, job, profile, now }   set ctx.answer for a cached direct reply

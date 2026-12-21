@@ -59,7 +59,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "for f in extension.js src/*.js media/panel.js; do node --check $f || exit 1; done",
+    "check": "for f in extension.js src/*.js src/features/*.js media/*.js media/features/*.js scripts/*.js; do node --check $f || exit 1; done",
     "demo": "node scripts/demo.js",
     "package": "npx --yes @vscode/vsce package --no-dependencies"
   },

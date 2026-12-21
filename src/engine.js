@@ -6,7 +6,7 @@
 const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, liveWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK, SAFETY } = require('./playbook');
-const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
+const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan, applyEdits } = require('./workflow');
 const isolation = require('./isolation');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
 
@@ -224,7 +224,7 @@ function createEngine(deps) {
     const cfg = config();
     const exclude = new Set();
     let recovery = !!job.pending[step.id];
-    let attempts = 0;
+    let attempts = 0, resume = null;
     for (;;) {
       if (controller.signal.aborted) throw Error(STOPPED);
       const { ranked, skipped } = rank(cfg.profiles, routeOptions(runState, step, exclude));
@@ -236,7 +236,9 @@ function createEngine(deps) {
       const { profile: chosen, reason } = ranked[0];
       // A per-role effort on the chain entry beats the profile's own effort.
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
-      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked });
+      // pool: every profile that could take this step right now, in any role (a feature may pin one of them).
+      const pool = rank(cfg.profiles, { ...routeOptions(runState, step, exclude), strictRoles: false }).ranked.map(r => r.profile);
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked, pool });
       const p = route.profile;
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
@@ -248,6 +250,9 @@ function createEngine(deps) {
       attempts++;
       if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);
       const prompt = await buildPrompt(runState, step, p, recovery, cwd);
+      // A step restarted to take a note continues its own CLI session when the same profile has one; otherwise it starts over with the full prompt.
+      if (resume?.session && resume.profile === p.id) { prompt.session = resume.session; prompt.text = 'Continue the same assignment from where you stopped. The user added a note, below. End with the same JSON answer the assignment asked for.'; }
+      resume = null;
       prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, home, store, text: prompt.text })).text;
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
@@ -258,10 +263,15 @@ function createEngine(deps) {
       const live = job.mode !== 'direct' && step.index != null;
       if (live) tailReset(step, p);
       const events = [];
+      // Each attempt has its own abort signal, so one package can be restarted (with a note) without stopping the others.
+      const own = new AbortController(), onStop = () => own.abort();
+      controller.signal.addEventListener('abort', onStop, { once: true });
+      const handle = { profile: p.id, restart: () => { handle.restarting = true; own.abort(); } };
+      if (step.index != null) runState.steps.set(step.index, handle);
       let result;
       try {
         result = await run(p, prompt.text, {
-          cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: controller.signal,
+          cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: own.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
             if (hooks.has('event') && (type === 'tool' || type === 'command')) events.push(hooks.run('event', { step, job, cwd, type, data }));
@@ -277,6 +287,8 @@ function createEngine(deps) {
           }
         });
       } finally {
+        controller.signal.removeEventListener('abort', onStop);
+        if (runState.steps.get(step.index) === handle) runState.steps.delete(step.index);
         if (live) tailFlush(home, step.index);
         await Promise.all(events);
         const n = (runState.inUse.get(p.account) || 1) - 1;
@@ -284,6 +296,7 @@ function createEngine(deps) {
       }
       await record(home, p, result, job);
       await hooks.run('result', { step, profile: p, job, result, cfg, cwd: home, stepCwd: cwd, signal: controller.signal });
+      if (handle.restarting && !controller.signal.aborted) { resume = { profile: p.id, session: result.sessionId }; recovery = recovery || result.touched; if (result.touched && !options.worktree) job.changes = await git(cwd); continue; }
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
@@ -471,7 +484,7 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
+    const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), steps: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
@@ -527,8 +540,15 @@ function createEngine(deps) {
     } finally { deciding = false; }
     return launch(cwd, { type: 'resume', quiet: true });
   }
-  function approve(cwd) {
-    return decide(cwd, approvePlan, { kind: 'notice', text: 'Plan approved. Building.' });
+  function approve(cwd, edits) {
+    if (!Array.isArray(edits)) return decide(cwd, approvePlan, { kind: 'notice', text: 'Plan approved. Building.' });
+    let err = '';
+    const ids = config().profiles.map(p => p.id);
+    const fn = w => { try { return applyEdits(w, edits, { profiles: ids }); } catch (e) { err = e.message; return w; } };
+    // Validate first: a bad edit keeps the plan waiting, with the reason in the log.
+    const job = getJob(cwd);
+    if (job?.workflow?.phase === 'approve') { fn(job.workflow); if (err) { log(cwd, { kind: 'notice', text: 'The plan was not changed: ' + err }); emit('state'); return; } }
+    return decide(cwd, fn, { kind: 'notice', text: 'Plan approved with your edits. Building.' });
   }
   function revise(cwd, notes) {
     notes = String(notes || '').trim();
@@ -586,7 +606,7 @@ function createEngine(deps) {
       job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0,
         status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
-          packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, check: p.check, status: p.status, failures: p.failures, kind: p.kind,
+          packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, exclude: p.exclude, check: p.check, profile: p.profile || '', effort: p.effort || '', tier: p.tier || '', complexity: p.complexity, status: p.status, failures: p.failures, kind: p.kind,
             by: p.by, report: p.report || '', review: p.review || '', role: p.role || '', verified: !!p.verified, notes: p.notes || [], tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
             running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
@@ -616,6 +636,9 @@ function createEngine(deps) {
     // For feature modules: add log lines, read the job, keep per-folder data.
     hooks, addLog: (cwd, entry) => { log(cwd, entry); emit('state'); }, job: cwd => getJob(cwd), store, global, config,
     stop: () => active?.controller.abort(),
+    // The running job (the live object, not a stored copy) and a way to restart just one package's current step.
+    live: cwd => (active?.cwd === cwd ? active.job : null),
+    restartStep: (cwd, index) => { const h = active?.cwd === cwd && active.steps.get(index); if (!h) return null; h.restart(); return h.profile; },
     isRunning: () => !!active,
     dispose: () => { clearTimer(timer); active?.controller.abort(); }
   };

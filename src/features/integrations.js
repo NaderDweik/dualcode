@@ -112,6 +112,7 @@ function integrations(ops = operations()) {
     },
     messages: { reviewPR: (_, ctx) => start(ctx, true), publishTask: publish },
     activate(ctx) {
+      if (!ctx.context?.subscriptions || !ctx.vscode?.commands) return; // headless (tests, background runner)
       const register = (id, fn) => ctx.context.subscriptions.push(ctx.vscode.commands.registerCommand(id, fn));
       register('dualcode.startIssue', () => start(ctx, false));
       register('dualcode.reviewPR', () => start(ctx, true));

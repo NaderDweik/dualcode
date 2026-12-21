@@ -197,6 +197,7 @@ const timelineState = { ...state, running: false, ext: { ...state.ext, timeline:
       'review-narrow': { tab: 'session', state: reviewState, entries, width: 300, data: rvData, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="0"] .rv').scrollIntoView({ block: 'start' }); } },
       timeline: { tab: 'session', state: timelineState, entries, after: () => { document.querySelector('.tl-dot[data-id="p3"]').click(); document.getElementById('scroll').scrollTop = 0; } },
       usage: { tab: 'usage', state, entries },
+      'drop': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: () => { document.getElementById('prompt').closest('.field').classList.add('dc-drop'); } },
       'kit-mention': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: async M => {
         const t = document.getElementById('prompt'); t.focus(); t.value = 'Review @eng'; t.setSelectionRange(11, 11); t.dispatchEvent(new Event('input', { bubbles: true }));
         await new Promise(r => setTimeout(r, 150)); window.postMessage({ type: 'mention:results', id: 1, items: M }, '*'); await new Promise(r => setTimeout(r, 100)); } },

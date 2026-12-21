@@ -25,7 +25,7 @@
 - Local models: Ollama and LM Studio can review, check and chat without plan limits (never build).
 
 **Context and team**
-- @ mentions in the task box: files, folders, symbols, your selection, git changes, problems.
+- @ mentions in the task box: files, folders, symbols, your selection, git changes, problems. Drag files or folders onto the task box to attach them the same way (files outside the folder, images and names with spaces go in as a path).
 - Project memory (`.dualcode/memory.md`) that every step reads and the lead extends after each task.
 - Recipes (`.dualcode/recipes/*.md`) that ask for their inputs and run a saved task; three built in.
 - Team chip: Fast and cheap, Best quality, Codex leads, Claude only, or your own saved teams, for the next task or as default. Export / import team settings and a project team file (secrets stripped).

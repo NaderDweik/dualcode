@@ -133,6 +133,7 @@ Other settings: `dualcode.customRoles`, `dualcode.playbook`, `dualcode.chatRole`
 - **Ctrl/Cmd+L** focuses the task box, **Ctrl/Cmd+.** stops the task
 - **Alt+1/2/3/4** switches between Session, Usage, Team and History
 - **@** in the task box attaches files, symbols, your selection or changes
+- **Drag files** from the Explorer or your file manager onto the task box to attach them (if the editor grabs the drop instead, hold **Shift** while dropping)
 - **Ctrl/Cmd+Alt+D** opens **DualCode: Ask…** from anywhere
 
 ## Limits

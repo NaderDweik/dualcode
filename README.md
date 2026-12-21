@@ -1,6 +1,10 @@
 # DualCode
 
-DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one team inside **Cursor** and **VSCodium**. Each CLI keeps its own subscription sign-in; DualCode never asks for API keys and never reads credential files.
+[![Open VSX](https://img.shields.io/open-vsx/v/naderdweik/dualcode?label=Open%20VSX)](https://open-vsx.org/extension/naderdweik/dualcode) [![Downloads](https://img.shields.io/open-vsx/dt/naderdweik/dualcode)](https://open-vsx.org/extension/naderdweik/dualcode)
+
+DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one team inside **VS Code**, **Cursor**, **Windsurf** and **VSCodium**. Each CLI keeps its own subscription sign-in; DualCode never asks for API keys and never reads credential files.
+
+![DualCode session view](https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-session.png)
 
 ## What it does
 
@@ -11,6 +15,10 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 - **Applies one playbook to every model.** The built-in rules (quality bar, evidence, root causes, escalation, token discipline, autonomy and hard boundaries) go to Claude, Codex, Gemini or a custom CLI alike. Add your own in settings or in `.dualcode/RULES.md`.
 - **Shows real numbers.** The Usage tab shows the same account-wide windows as your plan page, with reset times. Work done in this folder is shown separately.
 
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-usage.png" alt="Plan usage" width="340">
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/screenshots/dark-team.png" alt="Roles and playbook" width="340">
+
 ## Modes
 
 - **Orchestrate**: the lead plans 1–8 packages, workers build them (in parallel when their files do not overlap), reviewers verify each one against its done-check, and the lead does a final pass. A failed review is retried at the same tier with the reviewer's notes, then one tier up, then by the lead; a fourth failure blocks with the evidence. Items that need you (spending, accounts, publishing, commits, deploys, deletes) are never done; they are listed under **Left for you**. `.dualcode/PROGRESS.md` mirrors the checkpoint so any person or model can continue.
@@ -18,15 +26,15 @@ DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one tea
 
 ## Requirements
 
-- Cursor or VSCodium (VS Code 1.90 or newer)
+- VS Code 1.90 or newer, or an editor built on it (Cursor, Windsurf, VSCodium)
 - At least one of: `claude` (Claude Code), `codex`, `gemini`, signed in through its own login flow. Use **Sign in** on an account card if needed.
 
 ## Install
 
-```sh
-cursor --install-extension dualcode-0.4.0.vsix
-codium --install-extension dualcode-0.4.0.vsix
-```
+DualCode is published on [Open VSX](https://open-vsx.org/extension/naderdweik/dualcode).
+
+- **Cursor, Windsurf, VSCodium, Theia**: open Extensions, search **DualCode** (publisher Nader Dweik), Install. New releases can take a few hours to appear in Cursor and Windsurf. From a terminal: `cursor --install-extension naderdweik.dualcode` or `codium --install-extension naderdweik.dualcode`.
+- **Visual Studio Code**: VS Code searches only Microsoft's marketplace, where DualCode is not listed yet. Download the `.vsix` from the [Open VSX page](https://open-vsx.org/extension/naderdweik/dualcode) (Download button), then run **Extensions: Install from VSIX…** from the Command Palette, or `code --install-extension naderdweik.dualcode-<version>.vsix`.
 
 Reload the window and click the DualCode icon in the Activity Bar.
 

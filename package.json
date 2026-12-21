@@ -5,21 +5,46 @@
   "version": "0.4.1",
   "publisher": "naderdweik",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NaderDweik/dualcode.git"
+  },
+  "homepage": "https://github.com/NaderDweik/dualcode#readme",
+  "bugs": {
+    "url": "https://github.com/NaderDweik/dualcode/issues"
+  },
+  "galleryBanner": {
+    "color": "#1b1d21",
+    "theme": "dark"
+  },
   "author": "Nader Dweik",
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
     "AI",
+    "Chat",
     "Other"
   ],
   "keywords": [
     "claude",
+    "claude code",
+    "anthropic",
     "codex",
+    "openai",
     "gemini",
+    "gemini cli",
+    "ai",
     "agents",
+    "multi-agent",
     "orchestration",
-    "usage limits"
+    "ai assistant",
+    "coding assistant",
+    "usage limits",
+    "rate limits",
+    "subscription",
+    "llm",
+    "autonomous"
   ],
   "icon": "media/logo.png",
   "main": "./extension.js",
@@ -35,7 +60,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "check": "for f in extension.js src/*.js media/panel.js; do node --check $f || exit 1; done",
-    "package": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
   },
   "contributes": {
     "viewsContainers": {

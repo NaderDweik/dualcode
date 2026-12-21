@@ -1,0 +1,9 @@
+test/**
+scripts/**
+.preview/**
+media/.preview-*
+PROGRESS.md
+**/*.map
+.vscode/**
+node_modules/**
+docs/**

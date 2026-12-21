@@ -1,0 +1,166 @@
+'use strict';
+
+// Plan → build → review → final, as a validated state machine. Only validated model output changes
+// the checkpoint; raw transcripts never enter it. Pure functions: every transition returns a new state.
+
+const { tierFor } = require('./playbook');
+
+const MAX_FAILURES = 4;
+const KINDS = ['code', 'visual', 'docs', 'research'];
+const COMPLEXITY = ['routine', 'medium', 'hard'];
+
+function text(value, name, max) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Expected ' + name + ' to be text.');
+  return value.trim().slice(0, max);
+}
+function list(value, max = 8, len = 200) {
+  return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim()).slice(0, max).map(v => v.trim().slice(0, len)) : [];
+}
+
+function createWorkflow(goal) {
+  return { version: 2, goal: text(goal, 'goal', 24000), phase: 'plan', index: 0, packages: [], result: '',
+    summary: '', assumptions: [], risks: [], decisions: [], deferred: [], firstLook: '' };
+}
+
+function parallelSpec(item, index) {
+  const serial = { scope: null, dependencies: Array.from({ length: index }, (_, i) => i) };
+  if (!item || !Array.isArray(item.scope) || !item.scope.length || item.scope.length > 20 ||
+      !Array.isArray(item.dependsOn) || !item.dependsOn.every(i => Number.isInteger(i) && i >= 0 && i < index)) return serial;
+  if (!item.scope.every(p => typeof p === 'string' && p.length <= 240 &&
+      p.split('/').every(part => /^[a-zA-Z0-9_. @+-]+$/.test(part) && part !== '.' && part !== '..'))) return serial;
+  return { scope: item.scope, dependencies: [...new Set(item.dependsOn)] };
+}
+
+function stepId(state, index, phase, pkg) {
+  return pkg ? [index, phase, pkg.failures, state.finalRepair ? 1 : 0].join('/') : phase + (state.finalRepair ? '/repair' : '');
+}
+
+function nextSteps(state, maxParallel = 3) {
+  if (state.phase === 'done' || state.phase === 'blocked') return [];
+  if (state.phase === 'plan' || state.phase === 'final') return [{ id: stepId(state, 0, state.phase), phase: state.phase, role: 'lead' }];
+  const ready = [];
+  const reserved = new Set();
+  for (const [index, pkg] of state.packages.entries()) {
+    if (pkg.status === 'done') continue;
+    if (!pkg.scope && ready.length) break;
+    if (pkg.dependencies.some(i => state.packages[i].status !== 'done')) { if (!pkg.scope) break; continue; }
+    if (pkg.scope?.some(p => reserved.has(p.toLowerCase()))) continue;
+    const phase = pkg.status === 'review' ? 'review' : 'work';
+    ready.push({ id: stepId(state, index, phase, pkg), phase, index, role: phase === 'review' ? 'reviewer' : tierFor(pkg) });
+    if (!pkg.scope || ready.length >= maxParallel) break;
+    for (const p of pkg.scope) reserved.add(p.toLowerCase());
+  }
+  return ready;
+}
+
+function parse(response) {
+  if (response && typeof response === 'object') return response;
+  const raw = String(response || '').trim();
+  const fenced = raw.match(/```(?:json)?\s*\n([\s\S]*?)\n```/i);
+  const candidates = [fenced?.[1], raw];
+  // Models sometimes add a sentence around the object; take the outermost braces as a last resort.
+  const a = raw.indexOf('{'), b = raw.lastIndexOf('}');
+  if (a >= 0 && b > a) candidates.push(raw.slice(a, b + 1));
+  for (const c of candidates) {
+    if (!c) continue;
+    try { const v = JSON.parse(c); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch {}
+  }
+  throw new Error('The model did not return the JSON the step asked for.');
+}
+
+function addUnique(target, items, max) {
+  for (const i of items) if (!target.includes(i)) target.push(i);
+  if (target.length > max) target.splice(0, target.length - max);
+}
+
+function advance(state, response, step) {
+  if (!step || state.phase === 'done' || state.phase === 'blocked') throw new Error('Workflow has stopped.');
+  const index = step.index ?? 0;
+  const current = step.phase === 'work' || step.phase === 'review' ? state.packages[index] : null;
+  const phase = current ? (current.status === 'review' ? 'review' : 'work') : state.phase;
+  if (current?.status === 'done' || stepId(state, index, phase, current) !== step.id) throw new Error('Stale workflow response.');
+  const data = parse(response);
+  const s = JSON.parse(JSON.stringify(state));
+  if (Object.hasOwn(data, 'blocked')) {
+    s.blockedAt = { index, phase };
+    s.result = text(data.blocked, 'blocked', 1000);
+    s.phase = 'blocked';
+    return s;
+  }
+  addUnique(s.decisions, list(data.decisions), 24);
+  addUnique(s.deferred, list(data.deferred), 24);
+  const p = s.packages[index];
+  switch (phase) {
+    case 'plan': {
+      if (!Array.isArray(data.packages) || !data.packages.length || data.packages.length > 8) throw new Error('Expected 1–8 packages.');
+      s.summary = typeof data.summary === 'string' ? data.summary.trim().slice(0, 1200) : '';
+      s.assumptions = list(data.assumptions);
+      s.risks = list(data.risks);
+      s.packages = data.packages.map((item, i) => {
+        const brief = { ...parallelSpec(item, i), kind: KINDS.includes(item?.kind) ? item.kind : 'code',
+          complexity: COMPLEXITY.includes(item?.complexity) ? item.complexity : 'routine', status: 'work', failures: 0, report: '', review: '', by: '' };
+        for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
+        return brief;
+      });
+      s.phase = 'work';
+      break;
+    }
+    case 'work':
+      p.report = text(data.report, 'report', 1000);
+      p.status = 'review';
+      p.by = step.profile || p.by;
+      break;
+    case 'review':
+      if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean pass verdict.');
+      p.review = text(data.evidence, 'evidence', 1000);
+      if (data.pass) p.status = 'done';
+      else if (++p.failures >= MAX_FAILURES) { s.blockedAt = { index, phase: 'work' }; s.phase = 'blocked'; s.result = p.review; }
+      else p.status = 'work';
+      break;
+    case 'final':
+      if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean final verdict.');
+      s.result = text(data.report, 'report', 5000);
+      if (typeof data.firstLook === 'string') s.firstLook = data.firstLook.trim().slice(0, 600);
+      if (!data.pass && Number.isInteger(data.repair) && s.packages[data.repair] && !s.finalRepair) {
+        const repair = s.packages[data.repair];
+        repair.review = s.result.slice(0, 1000);
+        repair.status = 'work';
+        repair.failures = Math.max(repair.failures, 2);
+        s.finalRepair = true;
+        s.phase = 'work';
+      } else {
+        s.phase = data.pass ? 'done' : 'blocked';
+        if (!data.pass) s.blockedAt = { index, phase };
+      }
+      break;
+  }
+  if (s.packages.length && s.phase !== 'blocked' && s.phase !== 'done') {
+    const pending = s.packages.findIndex(pkg => pkg.status !== 'done');
+    s.index = pending < 0 ? s.packages.length : pending;
+    s.phase = pending < 0 ? 'final' : s.packages[pending].status;
+  }
+  return s;
+}
+
+// After an explicit resume, a blocked workflow continues at the step that blocked, keeping all evidence.
+function resumeWorkflow(state) {
+  if (state.phase !== 'blocked' || !state.blockedAt) return state;
+  const s = JSON.parse(JSON.stringify(state));
+  s.phase = s.blockedAt.phase;
+  s.index = s.blockedAt.index;
+  if (s.phase === 'work' || s.phase === 'review') {
+    const pkg = s.packages[s.index];
+    if (pkg) { pkg.status = s.phase; if (pkg.failures >= MAX_FAILURES) pkg.failures = MAX_FAILURES - 1; }
+    else s.phase = 'plan';
+  }
+  delete s.blockedAt;
+  return s;
+}
+
+function progress(state) {
+  const total = state.packages.length;
+  const done = state.packages.filter(p => p.status === 'done').length;
+  return { total, done, phase: state.phase };
+}
+
+module.exports = { createWorkflow, nextSteps, advance, resumeWorkflow, parse, progress, MAX_FAILURES };

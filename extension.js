@@ -1,287 +1,161 @@
+'use strict';
+
+// VS Code glue: settings, storage, the webview and commands. All orchestration lives in src/engine.js.
+
 const vscode = require('vscode');
-const cp = require('child_process');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const { profiles, roleChains, findCli, envFor, CLI_INFO } = require('./src/profiles');
+const { probeAccount } = require('./src/usage');
+const { runCli } = require('./src/runner');
+const { createEngine } = require('./src/engine');
+const { changedFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
-const LIMIT = /rate.?limit|usage.?limit|quota|limit reached|too many requests|try again (?:after|at)/i;
-let view;
-let task;
-let store;
+let view = null, engine = null, ctx = null, pollTimer = null;
+const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 
-function cli(name) {
-  const candidates = name === 'claude'
-    ? [path.join(os.homedir(), '.local/bin/claude'), 'claude']
-    : [path.join(os.homedir(), '.nvm/versions/node'), 'codex'];
-  if (name === 'codex' && fs.existsSync(candidates[0])) {
-    const versions = fs.readdirSync(candidates[0]).sort().reverse();
-    for (const version of versions) {
-      const binary = path.join(candidates[0], version, 'bin/codex');
-      if (fs.existsSync(binary)) return binary;
-    }
-  }
-  return fs.existsSync(candidates[0]) && name === 'claude' ? candidates[0] : candidates.at(-1);
+function settings() {
+  const c = vscode.workspace.getConfiguration('dualcode');
+  const problems = [];
+  const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && t.trim());
+  const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
+  return {
+    profiles: list, problems,
+    chains: roleChains(list, c.get('roles') || {}),
+    chatRole: c.get('chatRole') || 'supervisor',
+    reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
+    strictRoles: !!c.get('strictRoles'),
+    maxParallel: Math.max(1, Math.min(4, c.get('maxParallel') ?? 3)),
+    autoResume: c.get('autoResume') !== false,
+    rolloverTokens: c.get('rolloverTokens') || 0,
+    extraRules: c.get('rules') || '',
+    useProjectRules: c.get('useProjectRules') !== false,
+    progressFile: c.get('progressFile') ?? '.dualcode/PROGRESS.md',
+    idleMs: (c.get('idleTimeoutMinutes') ?? 20) * 60000,
+    packetBudget: 9000,
+    handoffBudget: 6000,
+    limitCooldownMs: 15 * 60000,
+    maxAttempts: 3,
+    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 5) * 60000
+  };
 }
 
-function send(type, data = {}) { view?.webview.postMessage({ type, ...data }); }
-function root() { return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
-function key(provider) { return `session:${root()}:${provider}`; }
-function statsKey(provider) { return `stats:${root()}:${provider}`; }
-function getStats(provider) {
-  return store.stats[statsKey(provider)] || store.context.workspaceState.get(statsKey(provider), { runs: 0, commands: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, durationMs: 0, lastRun: null, sessionId: null });
-}
-function updateStats(provider, patch) {
-  const next = { ...getStats(provider), ...patch };
-  store.stats[statsKey(provider)] = next;
-  store.context.workspaceState.update(statsKey(provider), next);
-  send('stats', { stats: { claude: getStats('claude'), codex: getStats('codex'), [provider]: next } });
-}
-function sendStats() { send('stats', { stats: { claude: getStats('claude'), codex: getStats('codex') } }); }
-function gitStatus(cwd) {
-  const r = cp.spawnSync('git', ['status', '--porcelain', '-uall'], { cwd, encoding: 'utf8', timeout: 5000 });
-  return r.status === 0 ? r.stdout : null;
+function scoped(memento) {
+  return { get: (k, d) => memento.get(k, d), update: (k, v) => memento.update(k, v) };
 }
 
-function commandStatus(command, args) {
-  return new Promise(resolve => {
-    const p = cp.spawn(command, args, { timeout: 10000 });
-    let output = '';
-    p.stdout.on('data', chunk => { output += chunk; });
-    p.stderr.on('data', chunk => { output += chunk; });
-    p.on('error', () => resolve({ ok: false, text: 'CLI not found' }));
-    p.on('close', code => resolve({ ok: code === 0, text: output.trim() }));
-  });
+function pushState() {
+  if (!view) return;
+  post('state', { state: { ...engine.view(root()), trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '' } });
 }
 
-function codexLimits() {
-  return new Promise(resolve => {
-    const child = cp.spawn(cli('codex'), ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
-    let buffer = '';
-    let done = false;
-    const timer = setTimeout(() => finish(null), 8000);
-    function finish(value) {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      child.kill();
-      resolve(value);
-    }
-    child.on('error', () => finish(null));
-    child.on('close', () => finish(null));
-    child.stdout.on('data', chunk => {
-      buffer += chunk.toString();
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + 1);
-        let event;
-        try { event = JSON.parse(line); } catch { continue; }
-        if (event.id === 0 && !event.error) {
-          child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n');
-          child.stdin.write(JSON.stringify({ id: 1, method: 'account/rateLimits/read' }) + '\n');
-        }
-        if (event.id === 1) finish(event.result?.rateLimits || null);
-      }
-    });
-    child.stdin.write(JSON.stringify({ id: 0, method: 'initialize', params: { clientInfo: { name: 'dualcode_local', title: 'DualCode', version: '0.3.0' } } }) + '\n');
-  });
+function html(webview) {
+  const uri = f => webview.asWebviewUri(vscode.Uri.file(path.join(ctx.extensionPath, 'media', f))).toString();
+  const nonce = randomBytes(16).toString('base64');
+  return fs.readFileSync(path.join(ctx.extensionPath, 'media', 'panel.html'), 'utf8')
+    .replaceAll('{{CSP}}', webview.cspSource).replaceAll('{{NONCE}}', nonce)
+    .replaceAll('{{STYLE}}', uri('panel.css')).replaceAll('{{SCRIPT}}', uri('panel.js'));
 }
 
-async function refresh() {
-  const [claude, codex, limits] = await Promise.all([
-    commandStatus(cli('claude'), ['auth', 'status']),
-    commandStatus(cli('codex'), ['login', 'status']),
-    codexLimits()
-  ]);
-  let auth = {};
-  try { auth = JSON.parse(claude.text); } catch {}
-  send('status', {
-    project: root() || 'Open a folder to begin',
-    busy: task?.provider || null,
-    claude: { connected: !!auth.loggedIn, detail: auth.loggedIn ? `${auth.authMethod || 'signed in'}${auth.loginExpiresAt ? ` · login ends ${new Date(auth.loginExpiresAt).toLocaleDateString()}` : ''}` : claude.text.slice(0, 100) },
-    codex: { connected: codex.ok && /logged in/i.test(codex.text), detail: codex.text.slice(0, 100), limits },
-    cooldown: store.cooldown,
-    sessions: { claude: !!store.context.workspaceState.get(key('claude')), codex: !!store.context.workspaceState.get(key('codex')) }
-  });
-  sendStats();
+function signIn(profileId) {
+  const p = settings().profiles.find(x => x.id === profileId);
+  if (!p || p.cli === 'stdio' || !vscode.workspace.isTrusted) return;
+  const bin = findCli(p.command);
+  if (!bin) { vscode.window.showWarningMessage(CLI_INFO[p.cli].label + ' is not installed or not on PATH.'); return; }
+  const args = p.cli === 'claude' ? ['auth', 'login', '--claudeai'] : p.cli === 'codex' ? ['login'] : [];
+  const env = {};
+  const name = CLI_INFO[p.cli].configEnv;
+  if (name && p.configDir) env[name] = envFor(p)[name];
+  vscode.window.createTerminal({ name: 'Sign in · ' + p.label, shellPath: bin, shellArgs: args, env }).show();
 }
 
-function stream(provider, prompt, cwd) {
-  return new Promise(resolve => {
-    const session = store.context.workspaceState.get(key(provider));
-    const args = provider === 'claude'
-      ? ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', ...(session ? ['--resume', session] : [])]
-      : session
-        ? ['exec', 'resume', '--json', session, prompt]
-        : ['exec', '--json', '-C', cwd, '--sandbox', 'workspace-write', prompt];
-    const child = cp.spawn(cli(provider), args, { cwd, env: process.env });
-    child.stdin.end();
-    task = { provider, child };
-    send('running', { provider });
-    let buffer = '';
-    let errors = '';
-    let sawLimit = false;
-    let completed = false;
-    let sawAssistantText = false;
-    const commands = new Set();
-    const started = Date.now();
-    function commandStart(id, command) {
-      if (!id || commands.has(id)) return;
-      commands.add(id);
-      send('command', { id: `${provider}:${id}`, provider, command: String(command || ''), status: 'running' });
-      updateStats(provider, { commands: getStats(provider).commands + 1 });
-    }
-    function commandEnd(id, output, exitCode, failed) {
-      if (!id || !commands.has(id)) return;
-      send('command-update', { id: `${provider}:${id}`, output: String(output || ''), exitCode: exitCode ?? null, status: failed ? 'failed' : 'done' });
-    }
-    function handleLine(line) {
-      if (!line.trim()) return;
-      let event;
-      try { event = JSON.parse(line); } catch { send('log', { text: line }); return; }
-      if (provider === 'claude') {
-        if (event.type === 'system' && event.session_id) {
-          store.context.workspaceState.update(key(provider), event.session_id);
-          updateStats(provider, { sessionId: event.session_id });
-        }
-        if (event.type === 'assistant') {
-          for (const part of event.message?.content || []) {
-            if (part.type === 'text') { sawAssistantText = true; send('log', { text: part.text + '\n' }); }
-            if (part.type === 'tool_use' && part.name === 'Bash') commandStart(part.id, part.input?.command);
-            else if (part.type === 'tool_use') send('tool', { text: `${part.name}: ${JSON.stringify(part.input).slice(0, 200)}` });
-          }
-        }
-        if (event.type === 'user') {
-          for (const part of event.message?.content || []) {
-            if (part.type === 'tool_result' && commands.has(part.tool_use_id)) {
-              const output = typeof part.content === 'string' ? part.content : (part.content || []).map(x => x.text || '').join('\n');
-              commandEnd(part.tool_use_id, output, null, !!part.is_error);
-            }
-          }
-        }
-        if (event.type === 'result') {
-          completed = !event.is_error && event.subtype === 'success';
-          if (event.result && !sawAssistantText) send('result', { text: event.result });
-          if (event.errors) errors += JSON.stringify(event.errors);
-          const usage = event.usage || {};
-          const old = getStats(provider);
-          updateStats(provider, {
-            runs: old.runs + 1,
-            inputTokens: old.inputTokens + (usage.input_tokens || 0),
-            outputTokens: old.outputTokens + (usage.output_tokens || 0),
-            cacheReadTokens: old.cacheReadTokens + (usage.cache_read_input_tokens || 0),
-            durationMs: old.durationMs + (event.duration_ms || Date.now() - started),
-            lastRun: Date.now(),
-            costUsd: (old.costUsd || 0) + (event.total_cost_usd || 0)
-          });
-        }
-      } else {
-        if (event.type === 'thread.started' && event.thread_id) {
-          store.context.workspaceState.update(key(provider), event.thread_id);
-          updateStats(provider, { sessionId: event.thread_id });
-        }
-        if (event.type === 'item.completed' && event.item?.type === 'agent_message') send('log', { text: event.item.text + '\n' });
-        if (event.type === 'item.started' && event.item?.type === 'command_execution') commandStart(event.item.id, event.item.command);
-        if (event.type === 'item.completed' && event.item?.type === 'command_execution') {
-          commandStart(event.item.id, event.item.command);
-          commandEnd(event.item.id, event.item.aggregated_output || event.item.output, event.item.exit_code, event.item.status !== 'completed' || event.item.exit_code !== 0);
-        }
-        if (event.type === 'turn.completed') {
-          completed = true;
-          const usage = event.usage || {};
-          const old = getStats(provider);
-          updateStats(provider, {
-            runs: old.runs + 1,
-            inputTokens: old.inputTokens + (usage.input_tokens || 0),
-            outputTokens: old.outputTokens + (usage.output_tokens || 0),
-            cacheReadTokens: old.cacheReadTokens + (usage.cached_input_tokens || 0),
-            durationMs: old.durationMs + Date.now() - started,
-            lastRun: Date.now()
-          });
-        }
-        if (event.type === 'turn.failed' || event.type === 'error') errors += JSON.stringify(event);
-      }
-      if (LIMIT.test(line) && (event.type === 'error' || event.type === 'turn.failed' || event.type === 'result' || event.type === 'rate_limit_event')) sawLimit = true;
-    }
-    child.stdout.on('data', chunk => {
-      buffer += chunk.toString();
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) { handleLine(buffer.slice(0, index)); buffer = buffer.slice(index + 1); }
-    });
-    child.stderr.on('data', chunk => { const s = chunk.toString(); errors += s; send('tool', { text: s.trim() }); });
-    child.on('error', e => { errors += e.message; });
-    child.on('close', code => {
-      if (buffer.trim()) handleLine(buffer);
-      task = null;
-      resolve({ ok: code === 0 && completed, limit: sawLimit || LIMIT.test(errors), error: errors.slice(-1000), code });
-    });
-  });
-}
-
-async function run(prompt, preference) {
+async function onMessage(m) {
   const cwd = root();
-  if (!cwd) { send('notice', { text: 'Open a project folder first.' }); return; }
-  if (task) { send('notice', { text: 'A task is already running.' }); return; }
-  const order = preference === 'auto' ? ['claude', 'codex'] : [preference];
-  for (const provider of order) {
-    if (store.cooldown[provider] > Date.now()) continue;
-    const before = gitStatus(cwd);
-    send('log', { text: `\n▶ ${provider.toUpperCase()}\n` });
-    const result = await stream(provider, prompt, cwd);
-    if (result.ok) { send('done', { text: `${provider} finished.` }); await refresh(); return; }
-    if (result.limit) {
-      store.cooldown[provider] = Date.now() + 30 * 60 * 1000;
-      if (preference === 'auto' && provider === 'claude' && before === '' && gitStatus(cwd) === '') {
-        send('notice', { text: 'Claude reached a limit. Trying Codex.' });
-        continue;
+  switch (m?.type) {
+    case 'ready': post('log', { entries: cwd ? engine.log(cwd) : [] }); pushState(); engine.refreshUsage(false).then(pushState); return;
+    case 'refresh': await engine.refreshUsage(true); pushState(); return;
+    case 'ready-usage': engine.refreshUsage(false).then(pushState); return;
+    case 'run':
+      if (!cwd || !vscode.workspace.isTrusted) return post('toast', { text: 'Open and trust a folder to run a task.' });
+      return engine.launch(cwd, { type: 'run', prompt: m.prompt, mode: m.mode === 'direct' ? 'direct' : 'workflow', preference: String(m.preference || 'auto') });
+    case 'resume': if (cwd) return engine.launch(cwd, { type: 'resume' }); return;
+    case 'stop': engine.stop(); return;
+    case 'close': if (cwd) await engine.close(cwd); return;
+    case 'forget': if (cwd) await engine.forget(cwd); post('log', { entries: engine.log(cwd) }); pushState(); return;
+    case 'signin': return signIn(m.profile);
+    case 'settings': return vscode.commands.executeCommand('workbench.action.openSettings', '@ext:naderdweik.dualcode');
+    case 'openFolder': return vscode.commands.executeCommand('vscode.openFolder');
+    case 'openProgress': {
+      const rel = settings().progressFile;
+      if (cwd && rel) { try { await vscode.window.showTextDocument(vscode.Uri.file(path.join(cwd, rel))); } catch { post('toast', { text: 'No progress file yet. It appears once an orchestrated task starts.' }); } }
+      return;
+    }
+    case 'openRules': {
+      if (!cwd) return;
+      const file = vscode.Uri.file(path.join(cwd, '.dualcode', 'RULES.md'));
+      try { await vscode.workspace.fs.stat(file); } catch {
+        await vscode.workspace.fs.writeFile(file, Buffer.from('# Project rules for DualCode\n\nAdd rules every model should follow in this project. They are appended to the built-in playbook and can never widen its boundaries.\n\n- \n'));
       }
-      send('done', { text: `${provider} reached a limit. Check the worktree before retrying.` });
-    } else send('done', { text: `${provider} stopped (${result.code ?? 'error'}). ${result.error}` });
-    await refresh();
-    return;
+      return vscode.window.showTextDocument(file);
+    }
+    case 'terminal': return vscode.window.createTerminal({ name: 'DualCode', cwd: cwd || undefined }).show();
   }
-  send('done', { text: 'Both providers are cooling down.' });
 }
 
 function activate(context) {
-  store = { context, cooldown: { claude: 0, codex: 0 }, stats: {} };
-  context.subscriptions.push(vscode.window.registerWebviewViewProvider('dualcode.panel', {
-    resolveWebviewView(panel) {
-      view = panel;
-      panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, 'media'))] };
-      const nonce = Math.random().toString(36).slice(2);
-      const script = panel.webview.asWebviewUri(vscode.Uri.file(path.join(context.extensionPath, 'media/panel.js')));
-      const style = panel.webview.asWebviewUri(vscode.Uri.file(path.join(context.extensionPath, 'media/panel.css')));
-      panel.webview.html = fs.readFileSync(path.join(context.extensionPath, 'media/panel.html'), 'utf8')
-        .replaceAll('{{CSP}}', panel.webview.cspSource)
-        .replaceAll('{{NONCE}}', nonce)
-        .replaceAll('{{STYLE}}', style.toString())
-        .replaceAll('{{SCRIPT}}', script.toString());
-      panel.webview.onDidReceiveMessage(async message => {
-        if (message.type === 'refresh') await refresh();
-        if (message.type === 'run' && typeof message.prompt === 'string' && message.prompt.trim() && ['auto', 'claude', 'codex'].includes(message.provider)) run(message.prompt.trim(), message.provider);
-        if (message.type === 'stop' && task) { task.child.kill('SIGTERM'); send('notice', { text: 'Stopping task…' }); }
-        if (message.type === 'login' && ['claude', 'codex'].includes(message.provider)) {
-          const terminal = vscode.window.createTerminal(`Sign in to ${message.provider}`);
-          terminal.show();
-          terminal.sendText(message.provider === 'claude' ? `${cli('claude')} auth login --claudeai` : `${cli('codex')} login`);
-        }
-        if (message.type === 'openFolder') vscode.commands.executeCommand('vscode.openFolder');
-        if (message.type === 'openTerminal') {
-          const terminal = vscode.window.createTerminal({ name: 'DualCode Terminal', cwd: root() });
-          terminal.show();
-        }
-      });
-      refresh();
+  ctx = context;
+  engine = createEngine({
+    store: scoped(context.workspaceState),
+    global: scoped(context.globalState),
+    run: runCli,
+    probe: probeAccount,
+    git: changedFiles,
+    progress: writeProgress,
+    rules: readProjectRules,
+    config: settings,
+    emit: (type, data) => {
+      if (type === 'entry') { if (data.cwd === root()) post('entry', { entry: data.entry }); return; }
+      if (type === 'entry-update') { if (data.cwd === root()) post('entry-update', { id: data.id, patch: data.patch }); return; }
+      if (type === 'running') { if (data.cwd === root()) post('running', data); return; }
+      if (type === 'probing') { post('probing', data); return; }
+      pushState();
     }
-  }));
-  context.subscriptions.push(vscode.commands.registerCommand('dualcode.open', () => vscode.commands.executeCommand('workbench.view.extension.dualcode')));
-  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => refresh()));
-  if (!context.globalState.get('firstOpenComplete')) {
-    context.globalState.update('firstOpenComplete', true);
-    setTimeout(() => vscode.commands.executeCommand('workbench.view.extension.dualcode'), 1200);
-  }
+  });
+
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('dualcode.panel', {
+      resolveWebviewView(panel) {
+        view = panel;
+        panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, 'media'))] };
+        panel.webview.html = html(panel.webview);
+        panel.webview.onDidReceiveMessage(m => onMessage(m).catch(err => post('toast', { text: String(err.message || err) })));
+        panel.onDidChangeVisibility(() => { if (panel.visible) { pushState(); engine.refreshUsage(false).then(pushState); } });
+        panel.onDidDispose(() => { if (view === panel) view = null; });
+        clearInterval(pollTimer);
+        // Keep reset countdowns and account numbers current while the panel is open.
+        pollTimer = setInterval(() => { if (view?.visible) engine.refreshUsage(false).then(pushState); }, 60000);
+        const cwd = root();
+        if (cwd) engine.schedule(cwd);
+      }
+    }, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.commands.registerCommand('dualcode.open', () => vscode.commands.executeCommand('workbench.view.extension.dualcode')),
+    vscode.commands.registerCommand('dualcode.resume', () => root() && engine.launch(root(), { type: 'resume' })),
+    vscode.commands.registerCommand('dualcode.stop', () => engine.stop()),
+    vscode.commands.registerCommand('dualcode.closeTask', () => root() && engine.close(root())),
+    vscode.commands.registerCommand('dualcode.refreshUsage', () => engine.refreshUsage(true).then(pushState)),
+    vscode.commands.registerCommand('dualcode.openProgress', () => onMessage({ type: 'openProgress' })),
+    vscode.commands.registerCommand('dualcode.editRules', () => onMessage({ type: 'openRules' })),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('dualcode')) { pushState(); engine.refreshUsage(false).then(pushState); } }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => { post('log', { entries: root() ? engine.log(root()) : [] }); pushState(); }),
+    vscode.workspace.onDidGrantWorkspaceTrust(pushState),
+    { dispose: () => clearInterval(pollTimer) }
+  );
+  // A task waiting for capacity resumes even if the panel is never opened again.
+  if (root()) engine.schedule(root());
 }
 
-function deactivate() { if (task) task.child.kill('SIGTERM'); }
+function deactivate() { clearInterval(pollTimer); engine?.dispose(); }
+
 module.exports = { activate, deactivate };

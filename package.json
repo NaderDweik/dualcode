@@ -1,16 +1,289 @@
 {
   "name": "dualcode",
   "displayName": "DualCode",
-  "description": "Claude Code and Codex subscriptions in Cursor and VSCodium",
-  "version": "0.3.0",
-  "publisher": "local",
+  "description": "Run Claude Code, Codex, Gemini CLI and any coding CLI as one team: role-based routing across your subscriptions, real plan usage, and work that survives limits.",
+  "version": "0.4.1",
+  "publisher": "naderdweik",
   "license": "MIT",
-  "engines": { "vscode": "^1.90.0" },
+  "author": "Nader Dweik",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "codex",
+    "gemini",
+    "agents",
+    "orchestration",
+    "usage limits"
+  ],
+  "icon": "media/logo.png",
   "main": "./extension.js",
-  "activationEvents": ["onView:dualcode.panel", "onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Tasks only run in trusted folders."
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "for f in extension.js src/*.js media/panel.js; do node --check $f || exit 1; done",
+    "package": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
   "contributes": {
-    "viewsContainers": { "activitybar": [{ "id": "dualcode", "title": "DualCode", "icon": "media/icon.svg" }] },
-    "views": { "dualcode": [{ "id": "dualcode.panel", "name": "Claude + Codex", "type": "webview" }] },
-    "commands": [{ "command": "dualcode.open", "title": "DualCode: Open Panel" }]
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dualcode",
+          "title": "DualCode",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "dualcode": [
+        {
+          "id": "dualcode.panel",
+          "name": "DualCode",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dualcode.open",
+        "title": "Open Panel",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.resume",
+        "title": "Resume Task",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.stop",
+        "title": "Stop Task",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.closeTask",
+        "title": "Close Open Task",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.refreshUsage",
+        "title": "Refresh Plan Usage",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.openProgress",
+        "title": "Open Progress File",
+        "category": "DualCode"
+      },
+      {
+        "command": "dualcode.editRules",
+        "title": "Edit Project Rules",
+        "category": "DualCode"
+      }
+    ],
+    "configuration": {
+      "title": "DualCode",
+      "properties": {
+        "dualcode.profiles": {
+          "type": "array",
+          "markdownDescription": "Models DualCode can use. Each profile is one CLI + model + subscription. Profiles with the same `cli` and `configDir` share one plan. To add a second subscription of the same CLI, give its profiles their own `configDir` (sign in once from the Usage tab). Leave empty for the defaults: Opus (lead), Sonnet (supervisor, reviewer), Haiku (worker), Codex and Gemini.",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "cli"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+                "description": "Short id, e.g. opus or codex-work."
+              },
+              "label": {
+                "type": "string",
+                "description": "Name shown in the panel."
+              },
+              "cli": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "gemini",
+                  "stdio"
+                ],
+                "description": "Which CLI runs this profile."
+              },
+              "model": {
+                "type": "string",
+                "description": "Model passed to the CLI, e.g. opus, sonnet, gpt-5-codex, gemini-2.5-pro."
+              },
+              "effort": {
+                "type": "string",
+                "description": "Reasoning effort, when the CLI supports it (low, medium, high)."
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "lead",
+                    "supervisor",
+                    "worker",
+                    "reviewer"
+                  ]
+                },
+                "description": "Roles this profile is good for, in the team."
+              },
+              "account": {
+                "type": "string",
+                "description": "Optional account id to group profiles that share one subscription."
+              },
+              "configDir": {
+                "type": "string",
+                "description": "CLI config folder for a second subscription (sets CLAUDE_CONFIG_DIR, CODEX_HOME or GEMINI_CLI_HOME)."
+              },
+              "command": {
+                "type": "string",
+                "description": "Executable. Required for stdio; optional path override for the others."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments for a stdio profile. The prompt arrives on stdin."
+              },
+              "contextWindow": {
+                "type": "number",
+                "description": "Context window in tokens, used to decide when to roll a chat over."
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          }
+        },
+        "dualcode.roles": {
+          "type": "object",
+          "markdownDescription": "Optional order of profiles per role, first choice first, e.g. `{ \"lead\": [\"opus\", \"codex\"], \"worker\": [\"haiku\", \"codex\", \"gemini\"] }`. Unset roles use the `roles` listed on each profile.",
+          "default": {},
+          "properties": {
+            "lead": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "supervisor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "worker": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "reviewer": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "dualcode.chatRole": {
+          "type": "string",
+          "enum": [
+            "lead",
+            "supervisor",
+            "worker"
+          ],
+          "default": "supervisor",
+          "description": "Which role answers in Chat mode when the profile is Auto."
+        },
+        "dualcode.reserveLeadCapacityAbove": {
+          "type": "number",
+          "default": 80,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "When the lead's account is above this percent of any window, other roles move to other accounts if they can."
+        },
+        "dualcode.strictRoles": {
+          "type": "boolean",
+          "default": false,
+          "description": "Only use profiles assigned to a role. Off: any available profile can stand in when the assigned ones are out."
+        },
+        "dualcode.maxParallel": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Packages that may run at the same time when their files do not overlap."
+        },
+        "dualcode.autoResume": {
+          "type": "boolean",
+          "default": true,
+          "description": "When every account is at its limit, resume automatically at the earliest reset."
+        },
+        "dualcode.rolloverTokens": {
+          "type": "number",
+          "default": 0,
+          "description": "Start a fresh chat session with a compact handoff once the old one reaches this many context tokens. 0 means 60% of the model's window."
+        },
+        "dualcode.rules": {
+          "type": "string",
+          "default": "",
+          "editPresentation": "multilineText",
+          "description": "Your own rules, added to the built-in playbook for every model."
+        },
+        "dualcode.useProjectRules": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also apply .dualcode/RULES.md from the open folder."
+        },
+        "dualcode.progressFile": {
+          "type": "string",
+          "default": ".dualcode/PROGRESS.md",
+          "description": "Readable progress file kept in the workspace during orchestrated tasks. Empty to turn off."
+        },
+        "dualcode.idleTimeoutMinutes": {
+          "type": "number",
+          "default": 20,
+          "minimum": 0,
+          "description": "Stop a CLI that prints nothing for this long and hand the step on. 0 turns it off."
+        },
+        "dualcode.usageRefreshMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "How often plan usage is re-read while the panel is open."
+        },
+        "dualcode.claudeAllowedTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Commands Claude Code may run without asking during build steps, in Claude Code's `--allowedTools` syntax, e.g. `[\"Bash(npm test:*)\", \"Bash(npm run build:*)\"]`. Empty: Claude edits files but cannot run commands in headless mode. Codex runs commands inside its workspace sandbox."
+        }
+      }
+    }
   }
 }

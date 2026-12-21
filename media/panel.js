@@ -1,246 +1,396 @@
-const vscode = acquireVsCodeApi();
-const $ = id => document.getElementById(id);
-const state = vscode.getState() || { messages: [] };
-state.commands ||= [];
-let running = false;
-let stats = { claude: {}, codex: {} };
-let codexLimits = null;
+// DualCode panel script. Receives the whole view model as `state`, and log entries one at a time.
+(function () {
+  'use strict';
+  const vscode = acquireVsCodeApi();
+  const $ = id => document.getElementById(id);
+  const saved = vscode.getState() || {};
+  const ui = { tab: saved.tab || 'session', mode: saved.mode || 'workflow', preference: saved.preference || 'auto', draft: saved.draft || '' };
+  let state = null, entries = [], probing = false, toastTimer = 0;
+  const persist = () => vscode.setState({ ...ui, draft: $('prompt').value });
 
-function selectTab(name) {
-  for (const tab of ['chat', 'terminal', 'stats']) {
-    const active = tab === name;
-    $(`tab-${tab}`).classList.toggle('active', active);
-    $(`tab-${tab}`).setAttribute('aria-selected', String(active));
-    $(`${tab}-pane`).classList.toggle('active', active);
-    $(`${tab}-pane`).hidden = !active;
+  const PHASES = [['plan', 'Plan'], ['work', 'Build'], ['review', 'Review'], ['final', 'Final']];
+  const ROLE_TEXT = {
+    lead: ['Lead', 'Plans, decides, final pass'], supervisor: ['Supervisor', 'Builds medium work'],
+    worker: ['Worker', 'Builds from a spec'], reviewer: ['Reviewer', 'Verifies every package']
+  };
+  const ICON = {
+    check: '<svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>',
+    arrow: '<svg viewBox="0 0 16 16"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"/></svg>',
+    info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5M8 5.1v.01"/></svg>',
+    warn: '<svg viewBox="0 0 16 16"><path d="M8 2.75 14 13.25H2z"/><path d="M8 6.75v3M8 11.6v.01"/></svg>',
+    x: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="m6 6 4 4M10 6l-4 4"/></svg>',
+    clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.25l2 1.25"/></svg>',
+    tool: '<svg viewBox="0 0 16 16"><path d="M5.5 3.5h-2v9h2M10.5 3.5h2v9h-2"/></svg>'
+  };
+
+  // ——— formatting ———
+  const escRaw = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // The engine writes times as ISO strings; show them in the reader's own clock.
+  const esc = s => escRaw(s).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, t => clock(Date.parse(t)));
+  const now = () => Date.now();
+  function duration(ms) {
+    const m = Math.max(1, Math.round(ms / 60000));
+    if (m < 60) return m + ' min';
+    const h = Math.floor(m / 60), r = m % 60;
+    if (h < 24) return h + ' hr' + (r ? ' ' + r + ' min' : '');
+    const d = Math.floor(h / 24), hr = h % 24;
+    return d + ' day' + (d > 1 ? 's' : '') + (hr ? ' ' + hr + ' hr' : '');
   }
-  state.tab = name;
-  vscode.setState(state);
-}
+  function short(ms) {
+    const m = Math.max(1, Math.round(ms / 60000));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + 'h ' + String(m % 60).padStart(2, '0') + 'm';
+    return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+  }
+  function clock(t) {
+    const d = new Date(t), today = new Date();
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === today.toDateString()) return time;
+    return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + time;
+  }
+  function resetText(iso) {
+    if (!iso) return '';
+    const t = Date.parse(iso), left = t - now();
+    if (left <= 0) return 'Reset ' + clock(t);
+    return left < 24 * 36e5 ? 'Resets in ' + duration(left) : 'Resets ' + clock(t);
+  }
+  function ago(iso) {
+    if (!iso) return '';
+    const ms = now() - (typeof iso === 'number' ? iso : Date.parse(iso));
+    if (ms < 60000) return 'just now';
+    return duration(ms) + ' ago';
+  }
+  const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n || 0);
+  const level = p => (p >= 100 ? 'full' : p >= 80 ? 'high' : 'ok');
+  const pct = p => (p < 10 && p % 1 ? p.toFixed(1) : Math.round(p)) + '%';
 
-document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => selectTab(button.dataset.tab)));
-document.querySelector('.tabs').addEventListener('keydown', event => {
-  const names = ['chat', 'terminal', 'stats'];
-  const current = names.indexOf(state.tab || 'chat');
-  let next = current;
-  if (event.key === 'ArrowRight') next = (current + 1) % names.length;
-  if (event.key === 'ArrowLeft') next = (current + names.length - 1) % names.length;
-  if (event.key === 'Home') next = 0;
-  if (event.key === 'End') next = names.length - 1;
-  if (next !== current) { event.preventDefault(); selectTab(names[next]); $(`tab-${names[next]}`).focus(); }
-});
-selectTab(['chat', 'terminal', 'stats'].includes(state.tab) ? state.tab : 'chat');
-
-function renderCommand(item) {
-  const card = document.createElement('details');
-  card.className = 'command-card';
-  card.dataset.id = item.id;
-  const summary = document.createElement('summary');
-  const provider = document.createElement('span');
-  provider.className = `command-provider ${item.provider}`;
-  provider.textContent = item.provider === 'claude' ? '✳ CLAUDE' : '◈ CODEX';
-  const command = document.createElement('code');
-  command.textContent = item.command || '(command unavailable)';
-  const status = document.createElement('span');
-  status.className = `command-status ${item.status}`;
-  status.textContent = item.status === 'running' ? 'RUNNING' : item.status === 'failed' ? 'FAILED' : 'DONE';
-  summary.append(provider, command, status);
-  const output = document.createElement('pre');
-  output.textContent = item.output || (item.status === 'running' ? 'Waiting for output…' : 'No output');
-  const meta = document.createElement('div');
-  meta.className = 'command-meta';
-  meta.textContent = item.exitCode == null ? item.status : `Exit code ${item.exitCode}`;
-  card.append(summary, output, meta);
-  $('terminal-list').append(card);
-  return card;
-}
-
-function updateCommand(item) {
-  const index = state.commands.findIndex(x => x.id === item.id);
-  if (index < 0) state.commands.push(item);
-  else state.commands[index] = { ...state.commands[index], ...item };
-  const current = state.commands[index < 0 ? state.commands.length - 1 : index];
-  const old = [...$('terminal-list').children].find(x => x.dataset.id === item.id);
-  const open = old?.open;
-  const next = old?.nextSibling;
-  if (old) old.remove();
-  const card = renderCommand(current);
-  if (next) $('terminal-list').insertBefore(card, next);
-  card.open = open ?? current.status === 'running';
-  $('terminal-empty').hidden = state.commands.length > 0;
-  $('command-count').textContent = String(state.commands.length);
-  vscode.setState(state);
-}
-
-for (const command of state.commands) renderCommand(command);
-$('terminal-empty').hidden = state.commands.length > 0;
-$('command-count').textContent = String(state.commands.length);
-
-function statCell(label, value) {
-  const cell = document.createElement('div');
-  cell.className = 'stat-cell';
-  const number = document.createElement('strong');
-  number.textContent = value;
-  const caption = document.createElement('span');
-  caption.textContent = label;
-  cell.append(number, caption);
-  return cell;
-}
-
-function renderStats() {
-  const list = $('stats-list');
-  list.replaceChildren();
-  for (const provider of ['claude', 'codex']) {
-    const data = stats[provider] || {};
-    const card = document.createElement('article');
-    card.className = `stats-card ${provider}`;
-    const title = document.createElement('div');
-    title.className = 'stats-title';
-    title.textContent = provider === 'claude' ? '✳ Claude Code' : '◈ Codex';
-    const subtitle = document.createElement('small');
-    subtitle.textContent = data.sessionId ? `Session ${data.sessionId.slice(0, 8)}…` : 'No session recorded yet';
-    const grid = document.createElement('div');
-    grid.className = 'stats-grid';
-    grid.append(
-      statCell('Turns', String(data.runs || 0)),
-      statCell('Commands', String(data.commands || 0)),
-      statCell('Input tokens', Number(data.inputTokens || 0).toLocaleString()),
-      statCell('Output tokens', Number(data.outputTokens || 0).toLocaleString())
-    );
-    const foot = document.createElement('div');
-    foot.className = 'stats-foot';
-    const duration = Math.round((data.durationMs || 0) / 1000);
-    const lastRun = data.lastRun ? new Date(data.lastRun).toLocaleString() : 'No completed turn';
-    foot.textContent = `${duration}s active · Last turn: ${lastRun}`;
-    card.append(title, subtitle, grid, foot);
-    if (provider === 'codex' && codexLimits?.primary) {
-      const limit = document.createElement('div');
-      limit.className = 'stats-limit';
-      limit.textContent = `Plan window: ${Math.round(codexLimits.primary.usedPercent)}% used`;
-      card.append(limit);
+  // Small, safe Markdown: fences, lists, headings, paragraphs, inline code and bold. Everything is escaped first.
+  function markdown(src) {
+    const inline = t => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    const out = [];
+    let para = [], list = null, fence = null;
+    const flush = () => {
+      if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; }
+      if (list) { out.push('<' + list.tag + '>' + list.items.map(i => '<li>' + inline(i) + '</li>').join('') + '</' + list.tag + '>'); list = null; }
+    };
+    for (const line of String(src || '').replace(/\r/g, '').split('\n')) {
+      if (fence) {
+        if (/^\s*```/.test(line)) { out.push('<pre><code>' + escRaw(fence.join('\n')) + '</code></pre>'); fence = null; } else fence.push(line);
+        continue;
+      }
+      if (/^\s*```/.test(line)) { flush(); fence = []; continue; }
+      if (!line.trim()) { flush(); continue; }
+      const ul = line.match(/^\s*[-*•] (.*)$/), ol = line.match(/^\s*\d+[.)] (.*)$/), h = line.match(/^#{1,4} (.*)$/);
+      if (ul || ol) {
+        const tag = ul ? 'ul' : 'ol';
+        if (para.length || (list && list.tag !== tag)) flush();
+        list = list || { tag, items: [] };
+        list.items.push((ul || ol)[1]);
+        continue;
+      }
+      if (h) { flush(); out.push('<h4>' + inline(h[1]) + '</h4>'); continue; }
+      if (list) flush();
+      para.push(line);
     }
-    list.append(card);
+    if (fence) out.push('<pre><code>' + escRaw(fence.join('\n')) + '</code></pre>');
+    flush();
+    return out.join('');
   }
-}
-renderStats();
 
-function renderMessage(kind, text) {
-  $('welcome').hidden = true;
-  const item = document.createElement('div');
-  item.className = `message ${kind}`;
-  if (kind === 'user') {
-    const label = document.createElement('span');
-    label.className = 'message-label';
-    label.textContent = 'YOU';
-    item.append(label);
+  // ——— naming ———
+  const profileById = id => state?.profiles.find(p => p.id === id);
+  const label = id => profileById(id)?.label || id || '';
+  function accountName(id) {
+    const [cli, dir] = id.split(':');
+    const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }[cli];
+    if (!base) return label(id);
+    return dir ? base + ' · ' + dir.split(/[\\/]/).filter(Boolean).pop().replace(/^\./, '') : base;
   }
-  const content = document.createElement('div');
-  content.textContent = text;
-  item.append(content);
-  $('conversation').append(item);
-  $('conversation').scrollTop = $('conversation').scrollHeight;
-}
-
-function add(kind, text) {
-  state.messages.push({ kind, text });
-  state.messages = state.messages.slice(-250);
-  vscode.setState(state);
-  renderMessage(kind, text);
-  if (kind === 'system') $('live-status').textContent = text;
-}
-
-for (const message of state.messages) renderMessage(message.kind, message.text);
-
-function setRunning(value) {
-  running = value;
-  $('send').disabled = value;
-  $('stop').disabled = !value;
-  $('prompt').disabled = value;
-  $('send').textContent = value ? 'Working…' : 'Send ↗';
-  if (!value) $('prompt').focus();
-}
-
-function sendPrompt() {
-  const prompt = $('prompt').value.trim();
-  if (!prompt || running) return;
-  add('user', prompt);
-  $('prompt').value = '';
-  setRunning(true);
-  vscode.postMessage({ type: 'run', prompt, provider: $('provider').value });
-}
-
-$('send').addEventListener('click', sendPrompt);
-$('stop').addEventListener('click', () => vscode.postMessage({ type: 'stop' }));
-$('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
-$('open-folder').addEventListener('click', () => vscode.postMessage({ type: 'openFolder' }));
-$('open-terminal').addEventListener('click', () => vscode.postMessage({ type: 'openTerminal' }));
-document.querySelectorAll('[data-login]').forEach(button => button.addEventListener('click', () => vscode.postMessage({ type: 'login', provider: button.dataset.login })));
-document.querySelectorAll('[data-suggestion]').forEach(button => button.addEventListener('click', () => {
-  $('prompt').value = button.dataset.suggestion;
-  $('prompt').focus();
-}));
-
-document.addEventListener('keydown', event => {
-  if (event.isComposing || event.keyCode === 229) return;
-  const modifier = event.ctrlKey || event.metaKey;
-  if (event.target === $('prompt') && event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    sendPrompt();
-    return;
+  function accountsInOrder() {
+    const seen = [];
+    for (const p of state.profiles) if (p.enabled && !seen.includes(p.account)) seen.push(p.account);
+    return seen;
   }
-  if (modifier && event.key.toLowerCase() === 'l') {
-    event.preventDefault();
-    $('prompt').focus();
-    return;
+  function liveWindows(acct) {
+    return (acct?.windows || []).map(w => (w.resetsAt && Date.parse(w.resetsAt) <= now() ? { ...w, usedPercent: 0, expired: true } : w));
   }
-  if (modifier && event.key === '.' && running) {
-    event.preventDefault();
-    $('stop').click();
-    return;
+  function accountStatus(acct) {
+    if (!acct) return { tone: '', text: 'Checking…' };
+    if (acct.installed === false) return { tone: 'bad', text: 'Not installed' };
+    if (acct.connected === false) return { tone: 'bad', text: 'Signed out' };
+    if (acct.cooldownUntil) return { tone: 'wait', text: 'At limit · back ' + clock(acct.cooldownUntil) };
+    if (acct.connected) return { tone: 'ok', text: acct.detail && acct.detail !== 'Subscription' ? acct.detail : 'Signed in' };
+    return { tone: '', text: acct.installed ? 'Installed' : 'Unknown' };
   }
-  if (event.altKey && ['1', '2', '3'].includes(event.key)) {
-    event.preventDefault();
-    $('provider').value = { '1': 'auto', '2': 'claude', '3': 'codex' }[event.key];
-    $('prompt').focus();
-    $('live-status').textContent = `${$('provider').selectedOptions[0].textContent} selected`;
-  }
-});
 
-window.addEventListener('message', event => {
-  const m = event.data;
-  if (m.type === 'status') {
-    $('project').textContent = m.project;
-    const projectName = m.project.split('/').filter(Boolean).pop();
-    $('project-name').textContent = projectName || 'Open a project';
-    for (const provider of ['claude', 'codex']) {
-      $(`${provider}-dot`).classList.toggle('on', m[provider].connected);
-      $(`${provider}-dot`).setAttribute('aria-label', m[provider].connected ? 'Connected' : 'Disconnected');
-      $(`${provider}-detail`).textContent = m[provider].connected ? m[provider].detail : 'Not signed in';
-      document.querySelector(`[data-login="${provider}"]`).textContent = m[provider].connected ? 'Reconnect' : 'Connect';
+  // ——— render ———
+  function render() {
+    if (!state) return;
+    const app = $('app');
+    app.classList.toggle('running', state.running);
+    $('folder').textContent = state.folder || 'No folder open';
+    const job = state.job;
+    const tone = state.running ? 'run' : job?.wake ? 'wait' : job?.workflow?.phase === 'blocked' ? 'bad' : 'idle';
+    $('state').dataset.tone = tone;
+    $('state-text').textContent = state.running ? 'Working' : job?.wake ? 'Waiting for capacity' : job?.workflow?.phase === 'blocked' ? 'Blocked' : state.busyElsewhere ? 'Busy in another folder' : 'Idle';
+    $('btn-send').hidden = state.running;
+    $('btn-stop').hidden = !state.running;
+    $('composer').classList.toggle('locked', !state.cwd || !state.trusted);
+    $('prompt').placeholder = !state.cwd ? 'Open a folder to start' : !state.trusted ? 'Trust this folder to run tasks' : ui.mode === 'direct' ? 'Ask or instruct one model' : 'Describe the outcome you want';
+    updateSend();
+    renderPicker();
+    renderCapacity();
+    renderTask();
+    renderEmpty();
+    renderUsage();
+    renderTeam();
+  }
+
+  function renderPicker() {
+    const sel = $('preference');
+    const opts = [['auto', 'Auto · balanced']]
+      .concat(state.profiles.filter(p => p.enabled).map(p => [p.id, p.label]));
+    const html = opts.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + '</option>').join('');
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    if (!opts.some(o => o[0] === ui.preference)) ui.preference = 'auto';
+    sel.value = ui.preference;
+    document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.mode === ui.mode)));
+  }
+
+  function meter(p, stale) {
+    return '<div class="meter" data-level="' + level(p) + '"' + (stale ? ' data-stale="true"' : '') + ' role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(p) + '"><i style="width:' + Math.min(100, p) + '%"></i></div>';
+  }
+
+  function renderCapacity() {
+    const rows = accountsInOrder().map(id => {
+      const acct = state.accounts[id];
+      const st = accountStatus(acct);
+      // The strip shows the account-wide window closest to its limit; per-model windows are on the Usage tab.
+      const windows = liveWindows(acct).filter(w => w.appliesTo === 'all');
+      const firstProfile = state.profiles.find(p => p.account === id);
+      if (st.tone === 'bad') return '<div class="cap off"><b>' + esc(accountName(id)) + '</b><span>' + esc(st.text) + '</span>' +
+        (acct?.installed !== false && firstProfile?.cli !== 'stdio' ? '<button class="link" data-signin="' + esc(firstProfile.id) + '">Sign in</button>' : '<span></span>') + '</div>';
+      if (!windows.length) return '<div class="cap"><b>' + esc(accountName(id)) + '</b><span></span><span class="num">' + (acct?.cooldownUntil ? 'back ' + esc(clock(acct.cooldownUntil)) : acct ? 'not reported' : '…') + '</span></div>';
+      const bind = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+      const left = bind.resetsAt ? Date.parse(bind.resetsAt) - now() : 0;
+      return '<div class="cap" title="' + esc(bind.label + ' · ' + pct(bind.usedPercent) + ' used' + (bind.resetsAt ? ' · ' + resetText(bind.resetsAt) : '')) + '"><b>' + esc(accountName(id)) + '</b>' +
+        meter(bind.usedPercent, bind.expired) + '<span class="num">' + pct(bind.usedPercent) + (left > 0 ? ' · ' + short(left) : '') + '</span></div>';
+    });
+    $('capacity').innerHTML = rows.join('');
+  }
+
+  function renderTask() {
+    const job = state.job, el = $('task');
+    const show = job && (!job.finished || job.workflow?.phase === 'blocked') && job.mode === 'workflow';
+    el.hidden = !show;
+    if (!show) return;
+    const w = job.workflow;
+    const order = PHASES.map(p => p[0]);
+    const cur = w.phase === 'done' ? 4 : w.phase === 'blocked' ? -1 : order.indexOf(w.phase === 'review' ? 'review' : w.phase);
+    const track = PHASES.map(([id], i) => '<i class="' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"></i>').join('');
+    const labels = PHASES.map(([, t], i) => '<span class="' + (i === cur ? 'now' : '') + '">' + t + '</span>').join('');
+    const pkgs = w.packages.map(p => {
+      const m = p.running ? 'run' : p.status === 'done' ? 'done' : p.status === 'review' ? 'review' : p.failures ? 'rework' : '';
+      return '<li class="pkg ' + (p.status === 'done' ? 'done' : '') + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span></li>';
+    }).join('');
+    const actions = [];
+    if (state.canResume) actions.push('<button class="btn primary" data-act="resume">Resume</button>');
+    if (!state.running && !job.finished) actions.push('<button class="btn" data-act="close">Close task</button>');
+    actions.push('<button class="btn" data-act="openProgress">Progress file</button>');
+    el.innerHTML = '<div class="task-goal">' + esc(job.goal) + '</div>' +
+      '<div class="task-status">' + esc(job.status) + '</div>' +
+      '<div class="track" aria-hidden="true">' + track + '</div><div class="track-labels">' + labels + '</div>' +
+      (pkgs ? '<ol class="pkgs">' + pkgs + '</ol>' : '') +
+      (job.next && !state.running ? '<div class="task-next">' + esc(job.wake ? 'Resumes on its own ' + clock(job.wake) + ' when capacity returns.' : job.next) + '</div>' : '') +
+      '<div class="task-actions">' + actions.join('') + '</div>';
+  }
+
+  function renderEmpty() {
+    const el = $('empty');
+    el.hidden = entries.length > 0 || !!(state.job && !state.job.finished);
+    if (el.hidden) return;
+    const names = role => (state.chains[role] || []).slice(0, 2).map(label).join(', ') || 'none';
+    el.innerHTML = ui.mode === 'direct'
+      ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
+      : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
+        '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>';
+  }
+
+  function renderUsage() {
+    const cards = accountsInOrder().map(id => {
+      const acct = state.accounts[id];
+      const st = accountStatus(acct);
+      const names = state.profiles.filter(p => p.account === id).map(p => p.label);
+      const models = names.length === 1 && names[0] === accountName(id) ? '' : names.join(' · ');
+      const first = state.profiles.find(p => p.account === id);
+      const windows = liveWindows(acct);
+      const body = windows.length ? '<div class="windows">' + windows.map(w =>
+        '<div class="w"><div class="w-top"><span>' + esc(w.label) + '</span><span class="pct num">' + pct(w.usedPercent) + ' used</span></div>' +
+        meter(w.usedPercent, w.expired) +
+        '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
+        : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
+      const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span>' +
+        (acct?.connected === false && acct?.installed !== false && first?.cli !== 'stdio' ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</div>';
+      return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
+        '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';
+    });
+    $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + cards.join('');
+    const rows = state.profiles.map(p => [p, state.stats[p.id]]).filter(([, s]) => s && (s.turns || s.failed));
+    if (!rows.length) { $('activity').innerHTML = '<div class="note">Nothing has run in this folder yet.</div>'; return; }
+    const tot = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const tr = rows.map(([p, s]) => {
+      for (const k of Object.keys(tot)) tot[k] += s[k] || 0;
+      const read = (s.input || 0) + (s.cacheRead || 0) + (s.cacheWrite || 0);
+      const reuse = read ? Math.round((s.cacheRead || 0) / read * 100) : 0;
+      return '<tr><td>' + esc(p.label) + '<small>' + (s.lastRun ? esc(ago(s.lastRun)) : '') + '</small></td><td>' + s.turns + (s.failed ? '<small>' + s.failed + ' failed</small>' : '') + '</td><td>' + fmt(read) + '<small>' + reuse + '% cached</small></td><td>' + fmt(s.output) + '</td></tr>';
+    }).join('');
+    const read = tot.input + tot.cacheRead + tot.cacheWrite;
+    $('activity').innerHTML = '<table class="table"><thead><tr><th>Model</th><th>Turns</th><th>Read</th><th>Written</th></tr></thead><tbody>' + tr + '</tbody>' +
+      (rows.length > 1 ? '<tfoot><tr><td>Total</td><td>' + tot.turns + '</td><td>' + fmt(read) + '<small>' + (read ? Math.round(tot.cacheRead / read * 100) : 0) + '% cached</small></td><td>' + fmt(tot.output) + '</td></tr></tfoot>' : '') + '</table>';
+  }
+
+  function renderTeam() {
+    const dot = id => {
+      const p = profileById(id), st = accountStatus(state.accounts[p?.account]);
+      return '<span class="d ' + st.tone + '"></span>';
+    };
+    const roles = Object.keys(ROLE_TEXT).map(r => '<div class="role"><div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div><div class="chain">' +
+      (state.chains[r] || []).map((id, i) => (i ? '<span class="sep">then</span>' : '') + '<span class="chip">' + dot(id) + esc(label(id)) + '</span>').join('') + '</div></div>').join('');
+    const rules = [['Quality', 'Holds up next to the best real product; nothing generic.'], ['Evidence', 'Done means a check that actually ran and passed.'],
+      ['Escalation', 'Retry with review notes, then one tier up, then the lead.'], ['Tokens', 'Bounded handoffs, no transcripts, cached sessions reused.'],
+      ['Autonomy', 'No questions mid-run; decisions are logged.'], ['Boundaries', 'No spending, accounts, publishing, commits or deletes. Listed for you instead.']];
+    $('team').innerHTML = '<div class="section-head"><h2>Roles</h2><span class="hint">First choice first</span></div><div class="roles">' + roles + '</div>' +
+      (state.problems.length ? '<div class="problems">' + state.problems.map(esc).join('<br>') + '</div>' : '') +
+      '<div class="row-actions"><button class="btn" data-act="settings">Edit profiles and roles</button></div>' +
+      '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div><ul class="rules">' +
+      rules.map(([k, v]) => '<li><b>' + k + '</b><span>' + v + '</span></li>').join('') + '</ul>' +
+      '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
+      '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>';
+  }
+
+  // ——— log ———
+  function entryHtml(e, prev) {
+    const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';
+    switch (e.kind) {
+      case 'user': return '<li class="e-user"><span class="meta">' + (e.mode === 'direct' ? 'Chat' : 'Orchestrate') + (e.preference && e.preference !== 'auto' ? ' · ' + esc(label(e.preference)) : '') + '</span>' + esc(e.text) + '</li>';
+      case 'agent': {
+        const same = prev && prev.kind === 'agent' && prev.profile === e.profile;
+        return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div></li>';
+      }
+      case 'command': return '<li><details class="cmd" data-id="' + esc(e.id) + '" data-status="' + esc(e.status || 'running') + '"><summary><span class="sd"></span><span class="c">$ ' + escRaw(e.text) + '</span><span class="x">' + (e.exitCode != null ? 'exit ' + e.exitCode : '') + '</span></summary><pre>' + escRaw(e.output || '') + '</pre></details></li>';
+      case 'tool': return '<li class="line e-tool">' + ICON.tool + '<span class="t">' + p + esc(e.text) + '</span></li>';
+      case 'route': return '<li class="line e-route">' + ICON.arrow + '<span class="t">' + p + esc((e.phase && e.phase !== 'direct' ? phaseName(e.phase, e.index) + ' · ' : '') + e.text) + '</span></li>';
+      case 'step': return '<li class="line e-step">' + ICON.check + '<span class="t">' + p + esc(e.text) + '</span></li>';
+      case 'warn': return '<li class="line e-warn">' + ICON.warn + '<span class="t">' + p + esc(e.text) + '</span></li>';
+      case 'wait': return '<li class="line e-wait">' + ICON.clock + '<span class="t">' + esc(e.text) + '</span></li>';
+      case 'error': return '<li class="line e-error">' + ICON.x + '<span class="t">' + p + esc(e.text) + '</span></li>';
+      case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
+        (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
+        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + '</div></li>';
+      default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
     }
-    const limits = m.codex.limits;
-    codexLimits = limits;
-    if (limits) {
-      const windows = [limits.primary, limits.secondary].filter(Boolean).map(window => {
-        const reset = window.resetsAt ? new Date(window.resetsAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '?';
-        return `${Math.round(window.usedPercent)}% used · resets ${reset}`;
-      });
-      if (windows.length) $('codex-detail').textContent = windows.join(' / ');
-      const used = Math.max(0, Math.min(100, Number(limits.primary?.usedPercent) || 0));
-      $('codex-usage-fill').style.width = `${used}%`;
-      $('codex-usage').setAttribute('aria-valuenow', String(Math.round(used)));
-      $('codex-note').textContent = 'Primary usage window';
-    }
-    $('claude-note').textContent = m.sessions?.claude ? 'Session saved for this workspace' : 'Ready for a new session';
-    renderStats();
-    if (m.busy) setRunning(true);
   }
-  if (m.type === 'stats') { stats = m.stats || stats; renderStats(); }
-  if (m.type === 'command' || m.type === 'command-update') updateCommand(m);
-  if (m.type === 'running') { setRunning(true); add('system', `${m.provider} is working…`); }
-  if (m.type === 'log') add('agent', m.text);
-  if (m.type === 'tool') add('tool', m.text);
-  if (m.type === 'result') add('result', m.text);
-  if (m.type === 'notice') add('system', m.text);
-  if (m.type === 'done') { add('system', m.text); setRunning(false); }
-});
+  function phaseName(phase, index) {
+    const n = index != null ? ' ' + (index + 1) : '';
+    return { plan: 'Plan', work: 'Build' + n, review: 'Review' + n, final: 'Final pass' }[phase] || phase;
+  }
+  function nearBottom() { const s = $('scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; }
+  function toBottom() { const s = $('scroll'); s.scrollTop = s.scrollHeight; }
+  function renderLog() {
+    $('log').innerHTML = entries.map((e, i) => entryHtml(e, entries[i - 1])).join('');
+    if (state) renderEmpty();
+  }
+  function appendEntry(e) {
+    const stick = nearBottom();
+    entries.push(e);
+    if (entries.length > 300) { entries.splice(0, entries.length - 300); renderLog(); }
+    else $('log').insertAdjacentHTML('beforeend', entryHtml(e, entries[entries.length - 2]));
+    if (state) renderEmpty();
+    if (stick) toBottom();
+  }
+
+  // ——— input ———
+  function updateSend() {
+    const v = $('prompt').value.trim();
+    $('btn-send').disabled = !v || !state?.cwd || !state?.trusted || state?.running || state?.busyElsewhere;
+  }
+  function grow() { const t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
+  function send() {
+    const text = $('prompt').value.trim();
+    if (!text || $('btn-send').disabled) return;
+    vscode.postMessage({ type: 'run', prompt: text, mode: ui.mode, preference: ui.preference });
+    $('prompt').value = ''; grow(); persist(); updateSend();
+  }
+  function selectTab(name) {
+    ui.tab = name; persist();
+    for (const t of ['session', 'usage', 'team']) {
+      $('tab-' + t).setAttribute('aria-selected', String(t === name));
+      $('tab-' + t).tabIndex = t === name ? 0 : -1;
+      $('panel-' + t).hidden = t !== name;
+    }
+    $('composer').hidden = name !== 'session';
+    if (name === 'usage') vscode.postMessage({ type: 'ready-usage' });
+  }
+  function toast(text) {
+    const el = $('toast');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+  }
+
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
+    if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
+    if (t.dataset.mode) { ui.mode = t.dataset.mode; persist(); render(); return; }
+    if (t.getAttribute('role') === 'tab') return selectTab(t.id.slice(4));
+  });
+  document.querySelector('.tabs').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const order = ['session', 'usage', 'team'];
+    const next = order[(order.indexOf(ui.tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+    selectTab(next); $('tab-' + next).focus();
+  });
+  $('btn-send').addEventListener('click', send);
+  $('btn-stop').addEventListener('click', () => vscode.postMessage({ type: 'stop' }));
+  $('btn-settings').addEventListener('click', () => vscode.postMessage({ type: 'settings' }));
+  $('btn-refresh').addEventListener('click', () => { probing = true; $('btn-refresh').classList.add('spin'); vscode.postMessage({ type: 'refresh' }); });
+  $('preference').addEventListener('change', e => { ui.preference = e.target.value; persist(); });
+  $('prompt').addEventListener('input', () => { grow(); updateSend(); persist(); });
+  $('prompt').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  document.addEventListener('keydown', e => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key === '.') { e.preventDefault(); vscode.postMessage({ type: 'stop' }); }
+    if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); selectTab('session'); $('prompt').focus(); }
+    if (e.altKey && ['1', '2', '3'].includes(e.key)) { e.preventDefault(); selectTab(['session', 'usage', 'team'][Number(e.key) - 1]); }
+  });
+
+  window.addEventListener('message', ({ data: m }) => {
+    switch (m.type) {
+      case 'state': { const first = !state; state = m.state; render(); if (first && entries.length) renderLog(); } if (probing) { probing = false; $('btn-refresh').classList.remove('spin'); } break;
+      case 'log': entries = m.entries || []; renderLog(); toBottom(); break;
+      case 'entry': appendEntry(m.entry); break;
+      case 'entry-update': {
+        const e = entries.find(x => x.id === m.id);
+        if (!e) break;
+        Object.assign(e, m.patch);
+        const el = document.querySelector('.cmd[data-id="' + CSS.escape(m.id) + '"]');
+        if (el) { el.dataset.status = e.status; el.querySelector('.x').textContent = e.exitCode != null ? 'exit ' + e.exitCode : ''; el.querySelector('pre').textContent = e.output || ''; }
+        break;
+      }
+      case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
+      case 'toast': toast(m.text); break;
+    }
+  });
+
+  // Countdowns and "updated … ago" stay honest without new data.
+  setInterval(() => { if (state) { renderCapacity(); renderUsage(); renderTask(); } }, 30000);
+
+  $('prompt').value = ui.draft; grow();
+  selectTab(ui.tab);
+  vscode.postMessage({ type: 'ready' });
+})();

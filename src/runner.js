@@ -1,0 +1,125 @@
+'use strict';
+
+const cp = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { findCli, envFor } = require('./profiles');
+const { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT } = require('./adapters');
+
+const MAX_ANSWER = 96000;
+
+// Runs one prompt through one profile's CLI and returns a normalized result.
+// Never throws: spawn errors, stalls and aborts come back as {ok:false, ...}.
+function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () => {}, idleMs = 20 * 60000, binary } = {}) {
+  const adapter = ADAPTERS[profile.cli];
+  const streamId = randomUUID().slice(0, 8);
+  const started = Date.now();
+  const commands = new Set();
+  const out = { touched: false, completed: false, limit: null, answer: '', final: '', errors: '', sessionId: undefined,
+    model: '', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: 0, windows: [], tools: 0 };
+  const emit = (type, fields) => { try { onEvent(type, { profile: profile.id, ...fields }); } catch {} };
+  let pending = '';
+  const flushDelta = () => { if (pending.trim()) emit('message', { text: pending }); pending = ''; };
+  const r = {
+    session: id => { out.sessionId = String(id); },
+    model: m => { out.model = String(m); },
+    text: t => { if (typeof t !== 'string' || !t) return; flushDelta(); out.answer = (out.answer + t + '\n').slice(-MAX_ANSWER); emit('message', { text: t }); },
+    delta: t => { out.answer = (out.answer + t).slice(-MAX_ANSWER); pending += t; if (/\n\s*$/.test(pending) || pending.length > 400) flushDelta(); },
+    final: t => { out.final = String(t).slice(-MAX_ANSWER); },
+    tool: (name, detail) => { out.tools++; emit('tool', { name: String(name || 'Tool'), detail: String(detail || '').slice(0, 200) }); },
+    touch: () => { out.touched = true; },
+    command: (id, text) => {
+      if (!id || commands.has(id)) return;
+      commands.add(id);
+      emit('command', { id: streamId + ':' + id, command: String(text || '').slice(0, 4000), status: 'running' });
+    },
+    commandEnd: (id, output, exitCode, failed) => {
+      if (!commands.has(id)) return;
+      emit('command-update', { id: streamId + ':' + id, output: String(output || '').slice(-16000), exitCode, status: failed ? 'failed' : 'done' });
+    },
+    usage: u => { for (const k of Object.keys(out.usage)) out.usage[k] += u[k] || 0; },
+    context: n => { if (n > 0) out.contextTokens = n; },
+    window: w => { out.windows.push(w); },
+    limit: (resetsAt, type) => { out.limit = { resetsAt: resetsAt || null, type: type || null }; },
+    complete: () => { out.completed = true; },
+    error: text => { out.errors = (out.errors + String(text) + '\n').slice(-8000); }
+  };
+
+  return new Promise(resolve => {
+    const bin = binary || findCli(profile.command);
+    if (!bin) {
+      resolve(finish({ missing: true, error: (profile.command || profile.cli) + ' is not installed or not on PATH.' }));
+      return;
+    }
+    const detached = process.platform !== 'win32';
+    let child;
+    try {
+      child = cp.spawn(bin, adapter.args(profile, { session, readOnly }), { cwd, detached, stdio: 'pipe', env: envFor(profile) });
+    } catch (err) {
+      resolve(finish({ missing: err.code === 'ENOENT', error: err.message }));
+      return;
+    }
+    let killTimer, idleTimer, stalled = false, spawnError = null;
+    const kill = sig => { try { if (detached && child.pid) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };
+    const abort = () => { kill('SIGTERM'); clearTimeout(killTimer); killTimer = setTimeout(() => kill('SIGKILL'), 2000); };
+    const touchIdle = () => {
+      clearTimeout(idleTimer);
+      if (idleMs > 0) idleTimer = setTimeout(() => { stalled = true; abort(); }, idleMs);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    touchIdle();
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt);
+    let buffer = '', oversized = false;
+    const line = s => {
+      if (!s.trim()) return;
+      let e;
+      try { e = JSON.parse(s); } catch { return; } // Non-protocol diagnostics are ignored.
+      try { adapter.handle(e, r); } catch (err) { r.error('Could not read an event: ' + err.message); }
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      touchIdle();
+      if (adapter.plain) { out.answer = (out.answer + chunk).slice(-MAX_ANSWER); emit('message', { text: chunk }); return; }
+      for (const part of chunk.match(/[^\n]*\n|[^\n]+$/g) || []) {
+        if (!oversized) buffer += part;
+        if (buffer.length > 8 * 1024 * 1024) { buffer = ''; oversized = true; }
+        if (part.endsWith('\n')) { if (!oversized) line(buffer); oversized = false; buffer = ''; }
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { touchIdle(); out.errors = (out.errors + chunk).slice(-8000); });
+    child.on('error', err => { spawnError = err; out.errors += err.message; });
+    child.on('close', code => {
+      signal?.removeEventListener('abort', abort);
+      clearTimeout(killTimer); clearTimeout(idleTimer);
+      if (buffer && !oversized) line(buffer);
+      flushDelta();
+      if (adapter.plain) out.completed = code === 0 && !!out.answer.trim();
+      resolve(finish({ code, stalled, missing: spawnError?.code === 'ENOENT' }));
+    });
+  });
+
+  function finish({ code = null, stalled = false, missing = false, error = '' }) {
+    const aborted = !!signal?.aborted && !stalled;
+    const ok = !missing && code === 0 && out.completed && !aborted && !stalled;
+    const errText = (error || out.errors).trim();
+    let limit = null;
+    if (!ok && !aborted) {
+      if (out.limit) limit = { resetsAt: out.limit.resetsAt || parseReset(errText), type: out.limit.type };
+      else if (LIMIT_TEXT.test(errText)) limit = { resetsAt: parseReset(errText), type: null };
+    }
+    const answer = (out.final || out.answer).trim();
+    return {
+      ok, aborted, stalled, missing, limit,
+      authError: !ok && !limit && AUTH_TEXT.test(errText),
+      touched: out.touched || (adapter.plain && !readOnly),
+      answer, sessionId: out.sessionId, model: out.model,
+      error: stalled ? 'No output for ' + Math.round(idleMs / 60000) + ' minutes; stopped the process.' : errText.slice(-1200),
+      commands: commands.size, tools: out.tools, usage: out.usage, contextTokens: out.contextTokens,
+      windows: out.windows, durationMs: Date.now() - started, exitCode: code
+    };
+  }
+}
+
+module.exports = { runCli };

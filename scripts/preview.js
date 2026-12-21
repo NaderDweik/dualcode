@@ -1,0 +1,112 @@
+// Dev-only: renders media/panel.* with mock data in headless Chromium and saves screenshots.
+// Usage: node scripts/preview.js <outDir>
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.PW_MODULE || 'playwright');
+
+const media = path.join(__dirname, '..', 'media');
+const out = process.argv[2] || path.join(__dirname, '..', '.preview');
+fs.mkdirSync(out, { recursive: true });
+
+const THEMES = {
+  dark: { bg: '#181818', vars: { foreground: '#cccccc', descriptionForeground: '#9d9d9d', 'editor-background': '#1f1f1f', 'sideBar-background': '#181818',
+    'input-background': '#313131', 'input-border': '#3c3c3c', 'input-foreground': '#cccccc', 'input-placeholderForeground': '#989898',
+    'button-background': '#0078d4', 'button-foreground': '#ffffff', 'button-hoverBackground': '#026ec1', focusBorder: '#0078d4',
+    'progressBar-background': '#0078d4', 'textLink-foreground': '#4daafc', errorForeground: '#f85149', 'editorWarning-foreground': '#cca700',
+    'testing-iconPassed': '#73c991', 'textCodeBlock-background': '#2b2b2b', 'dropdown-background': '#313131', 'dropdown-foreground': '#cccccc',
+    'notifications-background': '#1f1f1f', 'notifications-foreground': '#cccccc' } },
+  light: { bg: '#f8f8f8', vars: { foreground: '#3b3b3b', descriptionForeground: '#717171', 'editor-background': '#ffffff', 'sideBar-background': '#f8f8f8',
+    'input-background': '#ffffff', 'input-border': '#cecece', 'input-foreground': '#3b3b3b', 'input-placeholderForeground': '#767676',
+    'button-background': '#005fb8', 'button-foreground': '#ffffff', 'button-hoverBackground': '#0258a8', focusBorder: '#005fb8',
+    'progressBar-background': '#005fb8', 'textLink-foreground': '#005fb8', errorForeground: '#e51400', 'editorWarning-foreground': '#bf8803',
+    'testing-iconPassed': '#388a34', 'textCodeBlock-background': '#f2f2f2', 'dropdown-background': '#ffffff', 'dropdown-foreground': '#3b3b3b',
+    'notifications-background': '#ffffff', 'notifications-foreground': '#3b3b3b' } }
+};
+
+const H = 36e5, now = Date.now();
+const at = ms => new Date(now + ms).toISOString();
+const state = {
+  cwd: '/Users/nader/Music/dualcode', folder: 'dualcode', trusted: true, running: true, busyElsewhere: false, now,
+  profiles: [
+    { id: 'opus', label: 'Claude Opus', cli: 'claude', model: 'opus', account: 'claude', enabled: true },
+    { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', account: 'claude', enabled: true },
+    { id: 'haiku', label: 'Claude Haiku', cli: 'claude', model: 'haiku', account: 'claude', enabled: true },
+    { id: 'codex', label: 'Codex', cli: 'codex', model: '', account: 'codex', enabled: true },
+    { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', account: 'gemini', enabled: true }],
+  chains: { lead: ['opus', 'codex'], supervisor: ['sonnet', 'codex'], worker: ['haiku', 'codex', 'gemini'], reviewer: ['sonnet', 'codex'] },
+  accounts: {
+    claude: { connected: true, installed: true, plan: 'Max', detail: 'Subscription', observedAt: at(-3 * 60000), checkedAt: at(-3 * 60000), windows: [
+      { id: 'five_hour', label: 'Current session', appliesTo: 'all', usedPercent: 34, resetsAt: at(2.24 * H) },
+      { id: 'seven_day', label: 'Weekly · All models', appliesTo: 'all', usedPercent: 12, resetsAt: at(70 * H) },
+      { id: 'seven_day_opus', label: 'Weekly · Opus only', appliesTo: 'opus', usedPercent: 86, resetsAt: at(70 * H) },
+      { id: 'seven_day_sonnet', label: 'Weekly · Sonnet only', appliesTo: 'sonnet', usedPercent: 3, resetsAt: at(70 * H) }] },
+    codex: { connected: true, installed: true, plan: 'Plus', detail: 'Subscription', observedAt: at(-60000), windows: [
+      { id: 'codex:primary', label: 'Current session', appliesTo: 'all', usedPercent: 61, resetsAt: at(1.1 * H) },
+      { id: 'codex:secondary', label: 'Weekly · All models', appliesTo: 'all', usedPercent: 22, resetsAt: at(110 * H) }] },
+    gemini: { installed: true, connected: null, detail: 'Gemini CLI does not report plan limits', windows: [] }
+  },
+  job: { goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', preference: 'auto', finished: false, wake: 0,
+    status: 'Building · 1 of 4 packages verified', next: '', workflow: { phase: 'work', packages: [
+      { index: 0, goal: 'Parse plan windows from each CLI', status: 'done', failures: 0, by: 'haiku' },
+      { index: 1, goal: 'Account cards with reset countdowns', status: 'work', failures: 0, by: '', running: true },
+      { index: 2, goal: 'Route around full per-model windows', status: 'review', failures: 1, by: 'codex' },
+      { index: 3, goal: 'Workspace activity table', status: 'work', failures: 0, by: '' }] } },
+  canResume: false,
+  stats: { haiku: { turns: 6, failed: 0, input: 4200, output: 18400, cacheRead: 212000, cacheWrite: 9000, lastRun: now - 120000 },
+    sonnet: { turns: 3, failed: 0, input: 2100, output: 6400, cacheRead: 88000, cacheWrite: 3000, lastRun: now - 600000 },
+    codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
+  problems: []
+};
+const entries = [
+  { kind: 'user', text: state.job.goal, mode: 'workflow', preference: 'auto' },
+  { kind: 'route', profile: 'opus', phase: 'plan', text: 'first choice for lead · 31% of Current session' },
+  { kind: 'step', profile: 'opus', phase: 'plan', text: 'Plan ready: 4 packages. Parse first, then the cards, then routing and the activity table.' },
+  { kind: 'route', profile: 'haiku', phase: 'work', index: 0, text: 'first choice for worker · 32% of Current session' },
+  { kind: 'command', id: 'a', profile: 'haiku', text: 'node --test test/usage.test.js', status: 'done', exitCode: 0, output: 'ok 1 - claude windows\nok 2 - codex windows\n# pass 2' },
+  { kind: 'step', profile: 'sonnet', phase: 'review', index: 0, text: 'Verified: both fixtures parse; resets match the plan page.' },
+  { kind: 'warn', profile: 'sonnet', phase: 'review', index: 2, text: 'Review found problems: the Opus-only window is ignored when Sonnet runs, but also when Opus runs.' },
+  { kind: 'route', profile: 'codex', phase: 'work', index: 2, text: '#2 for worker · 61% of Current session' },
+  { kind: 'command', id: 'b', profile: 'codex', text: 'npm test -- --grep router', status: 'running' },
+  { kind: 'notice', profile: 'opus', text: 'Claude Opus hit its plan limit until 14:05. Handing the step to the next account.' }
+];
+
+const harness = theme => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+:root{${Object.entries(THEMES[theme].vars).map(([k, v]) => `--vscode-${k}:${v}`).join(';')};--vscode-font-family:-apple-system,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;--vscode-editor-font-family:"SF Mono",Menlo,"DejaVu Sans Mono",monospace}
+html,body{background:${THEMES[theme].bg}}</style><link rel="stylesheet" href="panel.css"></head><body>
+${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].split('<script')[0]}
+<script>window.acquireVsCodeApi=()=>({postMessage:m=>{window.__sent=(window.__sent||[]).concat(m)},getState:()=>window.__ui||null,setState:()=>{}});</script>
+<script src="panel.js"></script></body></html>`;
+
+(async () => {
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox', '--no-zygote', '--disable-gpu', '--use-gl=angle', '--use-angle=swiftshader'] } : {});
+  const shots = [];
+  for (const theme of ['dark', 'light']) {
+    const file = path.join(media, '.preview-' + theme + '.html');
+    fs.writeFileSync(file, harness(theme));
+    for (const [name, setup] of Object.entries({
+      session: { tab: 'session', state, entries },
+      usage: { tab: 'usage', state, entries },
+      team: { tab: 'team', state, entries },
+      empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {} }, entries: [] },
+      chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
+        { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
+        { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
+        { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
+    })) {
+      if (theme === 'light' && !['session', 'usage'].includes(name)) continue;
+      const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
+      await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
+      await page.goto('file://' + file);
+      await page.evaluate(({ s, e }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); }, { s: setup.state, e: setup.entries });
+      await page.waitForTimeout(700);
+      const target = path.join(out, theme + '-' + name + '.png');
+      await page.screenshot({ path: target });
+      shots.push(target);
+      await page.close();
+    }
+    fs.unlinkSync(file);
+  }
+  await browser.close();
+  console.log(shots.join('\n'));
+})().catch(e => { console.error(e); process.exit(1); });

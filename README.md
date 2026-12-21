@@ -1,48 +1,79 @@
 # DualCode
 
-DualCode is a local sidebar extension for **Cursor** and **VSCodium** that runs Claude Code and Codex through their installed CLIs. Each CLI uses its own subscription sign-in. DualCode does not ask for API keys or copy login credentials.
+DualCode runs Claude Code, Codex, Gemini CLI and any other coding CLI as one team inside **Cursor** and **VSCodium**. Each CLI keeps its own subscription sign-in; DualCode never asks for API keys and never reads credential files.
 
-## Features
+## What it does
 
-- Chat with either coding agent from one sidebar. Auto mode starts with Claude and tries Codex after a detected usage limit when the Git worktree is clean.
-- See commands reported by each agent, their output, and exit status in the **Terminal** tab. Open the editor's integrated terminal for interactive commands.
-- See completed turns, command counts, token counts, and time recorded for each provider's current workspace session in **Stats**. Codex's reported plan window appears when available.
-- Keep separate CLI sessions for Claude and Codex in each workspace.
+- **Routes every step to the right model.** Four roles (lead, supervisor, worker, reviewer) each have an ordered list of profiles. A step goes to the best fit with the most room left in its plan, and the router says why in the log.
+- **Balances your subscriptions.** Plan windows are read from each CLI: Claude's current session, weekly and per-model weekly limits, Codex's 5-hour and weekly limits. Workers move off the lead's account above 80%, parallel packages spread across accounts, and a full Opus-only window does not block Sonnet on the same plan.
+- **Keeps work alive.** A checkpoint is saved before and after every step. On a limit, the step moves to the next account with a note to reconcile any partial edits. When every account is out, the task waits and resumes by itself at the earliest reset. Stop, crash or reload, then Resume continues from the last finished step.
+- **Saves tokens.** Steps get a bounded handoff packet instead of a transcript. Chat stays on the model whose session is cached and rolls over to a fresh session with a compact handoff once the context grows past 60% of the window.
+- **Applies one playbook to every model.** The built-in rules (quality bar, evidence, root causes, escalation, token discipline, autonomy and hard boundaries) go to Claude, Codex, Gemini or a custom CLI alike. Add your own in settings or in `.dualcode/RULES.md`.
+- **Shows real numbers.** The Usage tab shows the same account-wide windows as your plan page, with reset times. Work done in this folder is shown separately.
+
+## Modes
+
+- **Orchestrate**: the lead plans 1–8 packages, workers build them (in parallel when their files do not overlap), reviewers verify each one against its done-check, and the lead does a final pass. A failed review is retried at the same tier with the reviewer's notes, then one tier up, then by the lead; a fourth failure blocks with the evidence. Items that need you (spending, accounts, publishing, commits, deploys, deletes) are never done; they are listed under **Left for you**. `.dualcode/PROGRESS.md` mirrors the checkpoint so any person or model can continue.
+- **Chat**: talk to one model. Its native session carries over between messages.
 
 ## Requirements
 
-- Cursor or VSCodium (VS Code compatible version 1.90 or newer)
-- The `claude` and `codex` CLIs installed locally and signed in through their subscription flows
+- Cursor or VSCodium (VS Code 1.90 or newer)
+- At least one of: `claude` (Claude Code), `codex`, `gemini`, signed in through its own login flow. Use **Sign in** on an account card if needed.
 
 ## Install
 
-Download the VSIX from [Releases](../../releases), then run one of:
-
 ```sh
-cursor --install-extension dualcode-0.3.0.vsix
-codium --install-extension dualcode-0.3.0.vsix
+cursor --install-extension dualcode-0.4.0.vsix
+codium --install-extension dualcode-0.4.0.vsix
 ```
 
-Reload the editor window, click the DualCode icon in the Activity Bar, and open a project folder. The account cards show sign-in state; **Connect** opens the relevant CLI login flow.
+Reload the window and click the DualCode icon in the Activity Bar.
+
+## Profiles and roles
+
+With no settings, DualCode uses Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex (worker, reviewer, supervisor) and Gemini (worker, reviewer). Profiles whose CLI is not installed are skipped.
+
+```jsonc
+"dualcode.profiles": [
+  { "id": "opus",   "cli": "claude", "model": "opus",   "roles": ["lead"] },
+  { "id": "sonnet", "cli": "claude", "model": "sonnet", "roles": ["supervisor", "reviewer"] },
+  { "id": "haiku",  "cli": "claude", "model": "haiku",  "roles": ["worker"] },
+  // A second Claude subscription: its own config folder, signed in once from the Usage tab.
+  { "id": "opus-2", "cli": "claude", "model": "opus", "configDir": "~/.claude-second", "roles": ["lead"] },
+  { "id": "codex",  "cli": "codex",  "roles": ["worker", "reviewer"] },
+  // Any CLI that reads a prompt on stdin and prints an answer.
+  { "id": "local",  "cli": "stdio", "command": "my-agent", "args": ["--quiet"], "roles": ["worker"] }
+],
+"dualcode.roles": { "lead": ["opus", "opus-2", "codex"] }
+```
+
+Claude Code runs headless, so it cannot ask before running a command. To let it run your build and tests during build steps, list them in `dualcode.claudeAllowedTools`, for example `["Bash(npm test:*)", "Bash(npm run build:*)"]`. Codex runs commands inside its workspace sandbox.
+
+Other settings: `dualcode.chatRole`, `dualcode.reserveLeadCapacityAbove`, `dualcode.strictRoles`, `dualcode.maxParallel`, `dualcode.autoResume`, `dualcode.rolloverTokens`, `dualcode.rules`, `dualcode.useProjectRules`, `dualcode.progressFile`, `dualcode.idleTimeoutMinutes`, `dualcode.usageRefreshMinutes`.
 
 ## Keyboard
 
-- **Enter** sends a task; **Shift+Enter** inserts a new line.
-- **Ctrl+L** (or **Cmd+L**) focuses the task box.
-- **Ctrl+.** (or **Cmd+.**) stops the active task.
-- **Alt+1**, **Alt+2**, and **Alt+3** select Auto, Claude, and Codex.
+- **Enter** sends, **Shift+Enter** adds a line
+- **Ctrl/Cmd+L** focuses the task box, **Ctrl/Cmd+.** stops the task
+- **Alt+1/2/3** switches between Session, Usage and Team
 
 ## Limits
 
-Stats count work run through DualCode and do not import earlier CLI history. Claude subscription usage percentage is not exposed in the panel. Agent commands are shown as reported by their CLI event streams. Auto fallback only runs after a usage limit when the Git worktree was clean before and after the failed task. Review edits in the editor's Source Control panel.
+- Plan usage is what each CLI reports. Gemini CLI reports none, so DualCode routes around Gemini using the errors it returns.
+- A step that is stopped mid-edit can leave partial changes. The next model is told to inspect and reconcile them; review your Source Control panel too.
+- DualCode never commits, pushes or deletes files on its own.
 
 ## Development
 
-The extension uses plain JavaScript and the VS Code extension API; there are no runtime npm dependencies. Check syntax with:
+Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-node --check extension.js
-node --check media/panel.js
+npm test          # 26 offline tests: routing, limits, failover, resume, usage parsing, CLI streams, activation
+npm run check     # syntax check
+npm run package   # builds the VSIX with @vscode/vsce
 ```
 
-Licensed under MIT.
+`test/fake-cli.js` stands in for the CLIs, so tests need no accounts. `scripts/preview.js` renders the panel with mock data in headless Chromium.
+
+Created by Nader Dweik. Licensed under MIT.

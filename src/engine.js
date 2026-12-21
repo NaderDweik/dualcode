@@ -1,0 +1,372 @@
+'use strict';
+
+// The orchestration core. No VS Code imports: storage, CLI runs, probes, git and the clock are injected,
+// so the whole loop (routing, limits, failover, checkpoints, resume) runs offline in tests.
+
+const { rank, nextCapacity } = require('./router');
+const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
+const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
+const { createWorkflow, nextSteps, advance, resumeWorkflow } = require('./workflow');
+const { workflowPacket, directHandoff, shouldRollover, describe } = require('./continuity');
+
+const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
+const LOG_LIMIT = 300;
+
+function createEngine(deps) {
+  const { store, global, run, probe, git = async () => [], progress = async () => {}, rules = async () => '',
+    config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
+  let active = null, timer = null, probing = null;
+  const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd };
+
+  const accounts = () => global.get('accounts:v2', {});
+  const cooldowns = () => global.get('cooldowns:v2', {});
+  const getJob = cwd => store.get(k.job(cwd));
+
+  // ——— log ———
+  function log(cwd, entry) {
+    const e = { t: now(), ...entry };
+    const list = store.get(k.log(cwd), []);
+    list.push(e);
+    if (list.length > LOG_LIMIT) list.splice(0, list.length - LOG_LIMIT);
+    store.update(k.log(cwd), list);
+    emit('entry', { cwd, entry: e });
+    return e;
+  }
+  function updateEntry(cwd, id, patch) {
+    const list = store.get(k.log(cwd), []);
+    const e = list.find(x => x.id === id);
+    if (!e) return;
+    Object.assign(e, patch);
+    store.update(k.log(cwd), list);
+    emit('entry-update', { cwd, id, patch });
+  }
+
+  // ——— usage ———
+  async function setAccount(id, patch, windows = []) {
+    const all = accounts();
+    all[id] = merge(all[id], windows, patch);
+    await global.update('accounts:v2', all);
+  }
+  async function refreshUsage(force = false, only = null) {
+    if (probing) return probing;
+    const cfg = config();
+    const seen = new Map();
+    for (const p of cfg.profiles) if (p.enabled && !seen.has(p.account) && (!only || only === p.account)) seen.set(p.account, p);
+    const stale = [...seen.values()].filter(p => {
+      const s = accounts()[p.account];
+      return force || !s?.checkedAt || now() - Date.parse(s.checkedAt) > cfg.usageRefreshMs;
+    });
+    if (!stale.length) return;
+    emit('probing', { accounts: stale.map(p => p.account) });
+    probing = Promise.all(stale.map(async p => {
+      let snap;
+      try { snap = await probe(p); } catch { snap = { connected: null, detail: 'Usage check failed', windows: [] }; }
+      const { windows = [], ...patch } = snap;
+      // An answer with no windows keeps the last known numbers (marked by their observedAt) instead of blanking them.
+      await setAccount(p.account, { ...patch, cli: p.cli }, windows);
+    })).finally(() => { probing = null; emit('state'); });
+    return probing;
+  }
+
+  // ——— stats (this workspace only; account usage is separate) ———
+  async function record(cwd, p, result) {
+    const all = store.get(k.stats(cwd), {});
+    const s = all[p.id] || { turns: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, durationMs: 0, commands: 0 };
+    s.turns += result.ok ? 1 : 0;
+    s.failed += result.ok || result.aborted ? 0 : 1;
+    for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) s[key] += result.usage?.[key] || 0;
+    s.durationMs += result.durationMs || 0;
+    s.commands += result.commands || 0;
+    s.lastRun = now();
+    all[p.id] = s;
+    await store.update(k.stats(cwd), all);
+    if (result.windows?.length) await setAccount(p.account, {}, streamWindows(p.cli, result.windows, new Date(now()).toISOString()));
+  }
+
+  // ——— checkpoint ———
+  function save(runState) {
+    const copy = JSON.parse(JSON.stringify(runState.job));
+    runState.writes = runState.writes.then(async () => {
+      await store.update(k.job(runState.cwd), copy);
+      const rel = config().progressFile;
+      if (rel && copy.mode === 'workflow') await progress(runState.cwd, rel, copy);
+    });
+    return runState.writes;
+  }
+
+  async function markLimit(p, result) {
+    const cfg = config();
+    const until = result.limit?.resetsAt ? Date.parse(result.limit.resetsAt) : now() + cfg.limitCooldownMs;
+    const cd = cooldowns();
+    cd[p.account] = Math.max(cd[p.account] || 0, Number.isFinite(until) && until > now() ? until : now() + cfg.limitCooldownMs);
+    await global.update('cooldowns:v2', cd);
+    const type = result.limit?.type;
+    if (type && CLAUDE_WINDOWS[type]) {
+      await setAccount(p.account, {}, streamWindows('claude', [{ id: type, usedPercent: 100, resetsAt: result.limit.resetsAt }], new Date(now()).toISOString()));
+    }
+    return cd[p.account];
+  }
+
+  function routeOptions(runState, step, exclude) {
+    const cfg = config();
+    const job = runState.job;
+    return { role: step.role, preference: job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
+      inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, exclude, now: now(),
+      sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
+  }
+
+  async function perform(runState, step) {
+    const { job, cwd, controller } = runState;
+    const cfg = config();
+    const exclude = new Set();
+    let recovery = !!job.pending[step.id];
+    let attempts = 0;
+    for (;;) {
+      if (controller.signal.aborted) throw Error(STOPPED);
+      const { ranked, skipped } = rank(cfg.profiles, routeOptions(runState, step, exclude));
+      if (!ranked.length) {
+        const err = Error(skipped.length ? 'No profile can take this step right now (' + skipped.map(s => s.id + ': ' + s.why).join('; ') + ').' : 'No profiles are configured for this step.');
+        err.capacity = true;
+        throw err;
+      }
+      const { profile: p, reason } = ranked[0];
+      attempts++;
+      if (recovery && !job.changes?.length) job.changes = await git(cwd);
+      const prompt = await buildPrompt(runState, step, p, recovery);
+      job.pending[step.id] = { profile: p.id, at: now() };
+      await save(runState);
+      if (controller.signal.aborted) throw Error(STOPPED);
+      emit('running', { cwd, profile: p.id, role: step.role, phase: step.phase, index: step.index, reason });
+      log(cwd, { kind: 'route', profile: p.id, role: step.role, phase: step.phase, index: step.index, text: reason });
+      runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
+      let result;
+      try {
+        result = await run(p, prompt.text, {
+          cwd, session: prompt.session, readOnly: step.phase !== 'work' && job.mode !== 'direct', signal: controller.signal,
+          idleMs: cfg.idleMs,
+          onEvent: (type, data) => {
+            if (type === 'message') { if (job.mode === 'direct') log(cwd, { kind: 'agent', profile: p.id, text: data.text }); }
+            else if (type === 'command') log(cwd, { kind: 'command', id: data.id, profile: p.id, text: data.command, status: 'running' });
+            else if (type === 'command-update') updateEntry(cwd, data.id, { output: data.output, exitCode: data.exitCode, status: data.status });
+            else if (type === 'tool') log(cwd, { kind: 'tool', profile: p.id, text: data.name + (data.detail ? ' · ' + data.detail : '') });
+          }
+        });
+      } finally {
+        const n = (runState.inUse.get(p.account) || 1) - 1;
+        if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
+      }
+      await record(cwd, p, result);
+      if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
+      if (result.ok) return { result, p, rolled: prompt.rolled };
+
+      const auto = job.preference === 'auto';
+      if (result.limit) {
+        const until = await markLimit(p, result);
+        exclude.add(p.account);
+        log(cwd, { kind: 'notice', profile: p.id, text: p.label + ' hit its plan limit' + (until ? ' until ' + new Date(until).toISOString() : '') + (auto ? '. Handing the step to the next account.' : '.') });
+        if (!auto) { const e = Error(p.label + ' hit its plan limit.'); e.capacity = true; throw e; }
+      } else if (result.missing || result.authError) {
+        await setAccount(p.account, result.missing ? { installed: false, connected: false, detail: 'Not installed' } : { connected: false, detail: 'Sign in required' });
+        exclude.add(p.account);
+        log(cwd, { kind: 'notice', profile: p.id, text: p.label + (result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
+        if (!auto) throw Error(p.label + (result.missing ? ' is not installed.' : ' needs to sign in. Use Connect on its account card.'));
+      } else {
+        exclude.add(p.id);
+        log(cwd, { kind: 'error', profile: p.id, text: p.label + (result.stalled ? ' stalled. ' : ' stopped with an error. ') + (result.error || '').slice(0, 400) });
+        if (!auto || attempts >= cfg.maxAttempts) throw Error(p.label + ' could not finish this step: ' + (result.error || 'no completion event').slice(0, 300));
+      }
+      // Whatever the next profile is, it must reconcile with any partial edits the failed run left behind.
+      recovery = recovery || result.touched;
+      if (result.touched) job.changes = await git(cwd);
+    }
+  }
+
+  async function buildPrompt(runState, step, p, recovery) {
+    const { job, cwd } = runState;
+    const cfg = config();
+    const projectRules = cfg.useProjectRules ? await rules(cwd) : '';
+    const rec = recovery ? RECOVERY + (job.changes?.length ? '\nChanged files: ' + job.changes.slice(0, 40).join(', ') : '') : '';
+    if (job.mode === 'direct') {
+      let session, rolled = false;
+      if (job.native?.profile === p.id && job.native.id && !recovery) {
+        if (shouldRollover(job.native, p, cfg.rolloverTokens)) rolled = true;
+        else session = job.native.id;
+      }
+      const handoff = session ? '' : job.context;
+      return { text: directPrompt({ request: job.goal, handoff, projectRules, extraRules: cfg.extraRules, recovery: rec }), session, rolled };
+    }
+    const pkg = step.index != null ? job.workflow.packages[step.index] : null;
+    let text = workflowPrompt({ phase: step.phase, role: step.role, packet: workflowPacket(job, step, cfg.packetBudget), pkg,
+      projectRules, extraRules: cfg.extraRules, recovery: rec });
+    if (job.strict?.[step.id]) text += '\nYour previous answer to this step was not valid JSON. Answer again with only the JSON object.';
+    return { text };
+  }
+
+  async function execute(runState) {
+    const { job, cwd } = runState;
+    const cfg = config();
+    refreshUsage(false).catch(() => {});
+    while (!runState.controller.signal.aborted) {
+      const steps = job.mode === 'direct' ? (job.finished ? [] : [{ id: 'direct', phase: 'direct', role: cfg.chatRole }]) : nextSteps(job.workflow, cfg.maxParallel);
+      if (!steps.length) break;
+      const outcomes = await Promise.allSettled(steps.map(async step => {
+        const { p, result, rolled } = await perform(runState, step);
+        if (job.mode === 'direct') {
+          job.result = result.answer;
+          job.native = result.sessionId ? { profile: p.id, id: result.sessionId, contextTokens: result.contextTokens || 0 } : null;
+          if (rolled) log(cwd, { kind: 'notice', profile: p.id, text: 'Started a fresh ' + p.label + ' session with a compact handoff; the old one had grown large.' });
+          job.finished = true;
+        } else {
+          try {
+            job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id });
+          } catch (err) {
+            if (/Stale/.test(err.message)) throw err;
+            job.strict = { ...job.strict, [step.id]: (job.strict?.[step.id] || 0) + 1 };
+            if (job.strict[step.id] > 1) throw Error(p.label + ' twice returned output DualCode could not read for this step.');
+            log(cwd, { kind: 'notice', profile: p.id, text: 'The answer was not in the expected format; asking again.' });
+            delete job.pending[step.id];
+            await save(runState);
+            return;
+          }
+          const w = job.workflow;
+          const pkg = w.packages[step.index];
+          const text = step.phase === 'plan' ? 'Plan ready: ' + w.packages.length + ' package' + (w.packages.length === 1 ? '' : 's') + '. ' + (w.summary || '')
+            : step.phase === 'final' ? (w.phase === 'done' ? 'Final pass verified the result.' : w.phase === 'work' ? 'Final pass sent one package back for repair.' : 'Final pass found open items.')
+            : step.phase === 'review' ? (pkg.status === 'done' ? 'Verified: ' : 'Review found problems: ') + pkg.review
+            : 'Built: ' + pkg.report;
+          log(cwd, { kind: step.phase === 'review' && pkg?.status !== 'done' ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
+        }
+        delete job.pending[step.id];
+        if (job.strict) delete job.strict[step.id];
+        job.changes = [];
+        await save(runState);
+        emit('state');
+      }));
+      const failure = outcomes.find(r => r.status === 'rejected' && !r.reason.capacity) || outcomes.find(r => r.status === 'rejected');
+      if (failure) throw failure.reason;
+      if (job.finished) break;
+    }
+    if (runState.controller.signal.aborted) throw Error(STOPPED);
+    if (job.workflow) {
+      job.result = job.workflow.result;
+      job.finished = job.workflow.phase === 'done' || job.workflow.phase === 'blocked';
+    }
+    const memory = store.get(k.memory(cwd), {});
+    const summary = directHandoff(job.context || memory.summary || '', job.goal, job.result || '', cfg.handoffBudget);
+    await store.update(k.memory(cwd), { summary, native: job.mode === 'direct' ? job.native : memory.native || null, updated: now() });
+    const blocked = job.workflow?.phase === 'blocked';
+    job.reason = blocked ? 'Blocked · ' + (job.result || '').slice(0, 200) : '';
+    job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
+    await save(runState);
+    if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [] });
+    return blocked ? 'Blocked. The lead\'s report says what is needed.' : job.mode === 'direct' ? '' : 'Done. The final report is above.';
+  }
+
+  async function launch(cwd, message, automatic = false) {
+    if (active) { log(cwd, { kind: 'notice', text: 'A task is already running. Stop it first or wait for it to finish.' }); return; }
+    const cfg = config();
+    const previous = getJob(cwd);
+    let job;
+    if (message.type === 'resume') {
+      if (!previous || previous.finished && previous.workflow?.phase !== 'blocked') { log(cwd, { kind: 'notice', text: 'Nothing to resume.' }); return; }
+      job = { ...previous, finished: false };
+      if (job.workflow?.phase === 'blocked') job.workflow = resumeWorkflow(job.workflow);
+      log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
+    } else {
+      if (previous && !previous.finished) { log(cwd, { kind: 'notice', text: 'A task is still open here. Resume it or close it first.' }); return; }
+      const goal = String(message.prompt || '').trim();
+      if (!goal || goal.length > 24000) { log(cwd, { kind: 'notice', text: 'Write a task of up to 24,000 characters.' }); return; }
+      const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
+      const memory = store.get(k.memory(cwd), {});
+      const direct = message.mode === 'direct';
+      job = { goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal),
+        context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
+      log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
+    }
+    job.reason = ''; job.wake = 0; job.next = '';
+    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map() };
+    active = runState;
+    clearTimer(timer);
+    emit('state');
+    let text = '';
+    try {
+      await save(runState);
+      if (automatic) await refreshUsage(true);
+      text = await execute(runState);
+    } catch (error) {
+      const capacity = error.capacity && !runState.controller.signal.aborted;
+      job.wake = capacity && cfg.autoResume ? nextCapacity(cfg.profiles, { preference: job.preference, snapshots: accounts(), cooldowns: cooldowns(), now: now() }) : 0;
+      job.reason = String(error.message || error);
+      job.next = job.wake ? 'Waiting for capacity; resumes automatically at ' + new Date(job.wake).toISOString() + '.' : 'Resume to continue from the last checkpoint.';
+      text = job.reason;
+      try { await save(runState); } catch { text += ' (The checkpoint could not be saved.)'; }
+      log(cwd, { kind: job.wake ? 'wait' : runState.controller.signal.aborted ? 'notice' : 'error', text, wake: job.wake || undefined });
+    } finally {
+      active = null;
+      emit('done', { cwd });
+      emit('state');
+      schedule(cwd);
+    }
+  }
+
+  function schedule(cwd) {
+    clearTimer(timer);
+    const job = getJob(cwd);
+    if (active || !job?.wake || job.finished || !config().autoResume) return;
+    timer = setTimer(() => { if (!active && getJob(cwd)?.wake) launch(cwd, { type: 'resume' }, true); },
+      Math.max(100, Math.min(2147483647, job.wake - now() + 1500)));
+  }
+
+  async function close(cwd) {
+    const job = getJob(cwd);
+    if (active?.cwd === cwd || !job || job.finished) return;
+    job.finished = true; job.wake = 0; job.reason = 'Closed'; job.next = '';
+    await store.update(k.job(cwd), job);
+    clearTimer(timer);
+    log(cwd, { kind: 'notice', text: 'Closed the open task. Its handoff stays available to the next one.' });
+    emit('state');
+  }
+
+  async function forget(cwd) {
+    if (active?.cwd === cwd) return;
+    await store.update(k.memory(cwd), {});
+    await store.update(k.log(cwd), []);
+    log(cwd, { kind: 'notice', text: 'Started a clean slate: the next task begins without earlier handoffs.' });
+    emit('state');
+  }
+
+  function view(cwd) {
+    const cfg = config();
+    const job = cwd ? getJob(cwd) : null;
+    const cd = cooldowns();
+    return {
+      cwd: cwd || '',
+      running: !!active && active.cwd === cwd,
+      busyElsewhere: !!active && active.cwd !== cwd,
+      job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0,
+        status: describe(job), next: job.next || '', workflow: job.workflow ? {
+          phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
+          packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, status: p.status, failures: p.failures, kind: p.kind,
+            by: p.by, running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
+        } : null } : null,
+      canResume: !!job && !active && (!job.finished || job.workflow?.phase === 'blocked'),
+      profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),
+      chains: cfg.chains,
+      accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
+      stats: cwd ? store.get(k.stats(cwd), {}) : {},
+      memory: cwd ? { hasHandoff: !!store.get(k.memory(cwd), {}).summary, native: store.get(k.memory(cwd), {}).native || null } : null,
+      problems: cfg.problems || [],
+      now: now()
+    };
+  }
+
+  return {
+    launch, schedule, close, forget, refreshUsage, view,
+    log: cwd => store.get(k.log(cwd), []),
+    stop: () => active?.controller.abort(),
+    isRunning: () => !!active,
+    dispose: () => { clearTimer(timer); active?.controller.abort(); }
+  };
+}
+
+module.exports = { createEngine, STOPPED };

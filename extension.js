@@ -40,6 +40,7 @@ function settings() {
     chains: roleChains(list, c.get('roles') || {}, customRoles),
     efforts: roleEfforts(c.get('roles') || {}, customRoles),
     eco: c.get('eco') || 'balanced',
+    reviewBeforeApply: !!c.get('reviewBeforeApply'),
     chatRole: c.get('chatRole') || 'supervisor',
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
     strictRoles: !!c.get('strictRoles'),
@@ -100,6 +101,7 @@ function statusText(v) {
   else if (v.running && wf) text = `$(sync~spin) DualCode · ${PHASES[wf.phase] || 'Working'}` + (pk.length ? ` ${pk.filter(p => p.status === 'done').length}/${pk.length}` : '');
   else if (job && !job.finished && job.wake > now) text = `$(clock) DualCode · resumes ${hhmm(job.wake)}`;
   else if (wf?.phase === 'approve') text = '$(checklist) DualCode · Plan ready';
+  else if (job && !job.finished && job.status === 'Waiting for your review') text = '$(eye) DualCode · Waiting for your review';
   else if (wf?.phase === 'blocked') text = '$(warning) DualCode · Blocked';
   else text = '$(hubot) DualCode';
   const lines = Object.entries(v.accounts || {}).map(([id, a]) => {

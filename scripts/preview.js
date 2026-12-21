@@ -132,6 +132,20 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
   { kind: 'step', profile: 'opus', phase: 'review', index: 0, text: 'Security reviewer · Verified: No injection paths; the parser only reads plan fields and nothing reaches a shell.' },
   { kind: 'route', profile: 'sonnet', role: 'worker', custom: 'docs-writer', phase: 'work', index: 3, text: 'first choice for Docs writer · 3% of Weekly · Sonnet only' },
   { kind: 'warn', profile: 'opus', phase: 'review', index: 2, text: 'Security reviewer · Review found problems: the report path is joined from model output without a check.' }];
+
+// Review-before-apply and timeline scenes (features #23 #24).
+const T0 = now - 40 * 60000;
+const pt = (i, phase, profile, label, n, changed) => ({ id: 'p' + i, at: T0 + i * 4 * 60000, phase, index: phase === 'plan' || phase === 'final' ? null : 0, profile, label, n, changed: changed || [] });
+const TL = [pt(0, 'plan', 'opus', 'Plan', 0), pt(1, 'work', 'haiku', 'Build · Parse plan windows from each CLI', 3, ['src/usage.js', 'test/usage.test.js', 'src/models.js']), pt(2, 'review', 'sonnet', 'Review · Parse plan windows from each CLI', 0),
+  pt(3, 'work', 'codex', 'Build · Account cards with reset countdowns', 2, ['media/panel.js', 'media/panel.css']), pt(4, 'review', 'sonnet', 'Review · Account cards with reset countdowns', 0), pt(5, 'final', 'opus', 'Final pass', 0)];
+const hunkA = { header: '@@ -41,7 +41,9 @@ function parseWindows(raw) {', state: 'pending', more: 0, lines: [' const out = [];', ' for (const w of raw.windows || []) {', "-  out.push({ id: w.id, used: w.used });", "+  const used = Number(w.usedPercent ?? w.used);", '+  if (!Number.isFinite(used)) continue;', "+  out.push({ id: w.id, usedPercent: used, resetsAt: w.resetsAt });", ' }', ' return out;', ' }'] };
+const hunkB = { header: '@@ -88,4 +90,4 @@ module.exports = {', state: 'pending', more: 0, lines: [' module.exports = {', '-  parseWindows, probe', '+  parseWindows, parseCodex, probe', ' };'] };
+const rvData = { index: 0, v: 1, files: [{ path: 'src/usage.js', status: 'modified', add: 4, del: 2, hunks: [hunkA, hunkB] }, { path: 'test/usage.test.js', status: 'added', add: 3, del: 0, hunks: [{ header: '@@ -0,0 +1,3 @@', state: 'accepted', more: 0, lines: ["+test('parses usedPercent', () => {", '+  assert.equal(parseWindows({ windows: [{ id: "a", usedPercent: 3 }] })[0].usedPercent, 3);', '+});'] }] }] };
+const rvItem = { index: 0, v: 1, pending: true, add: 12, del: 3, conflicts: 0, files: [{ path: 'src/usage.js', status: 'modified', add: 9, del: 3, hunks: ['pending', 'pending'] }, { path: 'test/usage.test.js', status: 'added', add: 3, del: 0, hunks: ['accepted'] }] };
+const reviewState = { ...state, running: false, canResume: true, ext: { ...state.ext, review: { holding: true, items: [rvItem, { ...rvItem, index: 1, add: 5, del: 1, files: [rvItem.files[0]] }] }, timeline: { task: 'h1', current: TL, tasks: { h1: TL } } },
+  job: { ...state.job, status: 'Waiting for your review', workflow: { ...state.job.workflow, phase: 'work', packages: state.job.workflow.packages.map((k, i) => ({ ...k, running: false, status: i < 2 ? 'done' : k.status })) } } };
+const timelineState = { ...state, running: false, ext: { ...state.ext, timeline: { task: 'h1', current: TL, tasks: { h1: TL } } } };
+
 (async () => {
   const run = async () => codexModels;
   const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-codex-'));
@@ -142,13 +156,16 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
   for (const theme of ['dark', 'light']) {
     const file = path.join(media, '.preview-' + theme + '.html');
     fs.writeFileSync(file, harness(theme));
-    for (const [name, setup] of Object.entries({
+    for (const [name, setup] of Object.entries(Object.fromEntries(Object.entries({
       session: { tab: 'session', state, entries },
       'shipping': shipPreview,
       'draft-pr': { ...shipPreview, after: () => document.querySelector('[data-dc="draftPR"]').click() },
       'tools': { tab: 'team', width: 300, state: { ...state, ext: { tools: [
         { name: 'project-docs', roles: ['lead', 'worker'] }, { name: 'browser', roles: ['worker'] }
       ] } }, entries, scroll: '.mcp-tools' },
+      review: { tab: 'session', state: reviewState, entries, width: 360, data: rvData, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="0"] .rv').scrollIntoView({ block: 'start' }); } },
+      'review-narrow': { tab: 'session', state: reviewState, entries, width: 300, data: rvData, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="0"] .rv').scrollIntoView({ block: 'start' }); } },
+      timeline: { tab: 'session', state: timelineState, entries, after: () => { document.querySelector('.tl-dot[data-id="p3"]').click(); document.getElementById('scroll').scrollTop = 0; } },
       usage: { tab: 'usage', state, entries },
       overhead: { tab: 'usage', state, entries, width: 300, after: () => { document.querySelector('.overhead').scrollIntoView({ behavior: 'instant', block: 'end' }); } },
       team: { tab: 'team', state, entries },
@@ -209,13 +226,14 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
-    })) {
-      if (theme === 'light' && !['session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail', 'steer', 'plan-edit'].includes(name)) continue;
+    }).filter(([n]) => !process.env.SCENES || process.env.SCENES.split(',').includes(n))))) {
+      if (theme === 'light' && !['review', 'timeline', 'session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail', 'steer', 'plan-edit'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
       await page.evaluate(({ s, e, h }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); if (h) window.postMessage({ type: 'history', items: h }, '*'); }, { s: setup.state, e: setup.entries, h: setup.history });
       for (const [cli, configDir] of [['claude', ''], ['codex', ''], ['claude', '~/.claude-work']]) await page.evaluate(m => window.postMessage(m, '*'), { type: 'models', cli, configDir, catalog: CATS[cli] });
+      if (setup.data) await page.evaluate(m => window.postMessage(m, '*'), { type: 'review:data', ...setup.data });
       await page.waitForTimeout(700);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       page.on('pageerror', e => console.error(name, 'pageerror', e.message));

@@ -507,6 +507,11 @@
           "enumDescriptions": ["Best quality: every step uses the model and effort you set.", "Easy work runs on lighter effort; reviews of low-risk packages are lighter; tiny packages are merged.", "Fewest tokens: cheapest suitable model first, upgraded only when a reviewer rejects the work."],
           "description": "How much to spend per task. Reviewers act as the quality check, so cheaper first attempts are upgraded when they fail."
         },
+        "dualcode.reviewBeforeApply": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hold the final pass until you have accepted or rejected each package's changes. Changes stay in your folder, marked as waiting for your review."
+        },
         "dualcode.maxParallel": {
           "type": "number",
           "default": 3,

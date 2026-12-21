@@ -157,12 +157,21 @@ const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5]
           { index: 2, goal: 'Route around full per-model windows', files: 'src/router.js', check: 'Router tests cover the Opus-only window', status: 'work', failures: 0 }] } } },
         entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards, then **routing** so workers avoid the lead account.', packages: [
           { goal: 'Parse plan windows from each CLI' }, { goal: 'Account cards with reset countdowns' }, { goal: 'Route around full per-model windows' }] }] },
+      steer: { tab: 'session', state: { ...state, ext: { steer: { notes: [{ index: 1, text: 'Reuse the 30 s tick for the countdown instead of a new timer.', sent: false }] } } }, entries, after: () => { const i = document.querySelector('.sn-in'); i.value = 'Keep the cards at 300 px wide'; i.dispatchEvent(new Event('input', { bubbles: true })); }, scroll: '.sn' },
+      'plan-edit': { tab: 'session', state: { ...customState, running: false, canResume: false, profiles: state.profiles, job: { ...state.job, status: 'Plan ready for your approval · 4 packages', next: 'Approve the plan to start building, or describe what to change.',
+        awaitingApproval: true, workflow: { phase: 'approve', packages: [
+          { index: 0, goal: 'Parse plan windows from each CLI', files: 'src/usage.js, test/usage.test.js', check: 'npm test passes with the new fixtures', status: 'work', failures: 0, profile: 'haiku', effort: 'low' },
+          { index: 1, goal: 'Account cards with reset countdowns', files: 'media/panel.js, media/panel.css', check: 'Screenshot shows every account with its reset time', status: 'work', failures: 0 },
+          { index: 2, goal: 'Route around full per-model windows', files: 'src/router.js', check: 'Router tests cover the Opus-only window', status: 'work', failures: 0, tier: 'supervisor' },
+          { index: 3, goal: 'Document the new windows', files: 'media/panel.js, README.md', check: 'README lists every window', status: 'work', failures: 0, role: 'docs-writer' }] } } },
+        entries: [entries[0], { kind: 'plan', text: 'Parse first, then the cards, then **routing** so workers avoid the lead account.', packages: [{ goal: 'Parse plan windows from each CLI' }] }],
+        after: () => { document.querySelectorAll('.pe-more summary')[0].click(); document.querySelectorAll('.pe-p')[1].scrollIntoView({ block: 'start' }); } },
       chat: { tab: 'session', mode: 'direct', state: { ...state, running: false, job: { ...state.job, mode: 'direct', finished: true } }, entries: [
         { kind: 'user', text: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct' },
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'steer', 'plan-edit', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);

@@ -94,8 +94,8 @@ test('a conflicting package is rebuilt serially in the main folder', async () =>
   const dir = repo();
   // Both workers create the same new file: the second patch cannot apply.
   const plan = { summary: 'Overlap.', packages: [
-    { goal: 'write same.txt', files: 'same.txt', exclude: '-', check: 'c', scope: ['one.txt'], dependsOn: [] },
-    { goal: 'write same.txt again', files: 'same.txt', exclude: '-', check: 'c', scope: ['two.txt'], dependsOn: [] }] };
+    { goal: 'write same.txt', files: 'the shared file', exclude: '-', check: 'c', scope: ['one.txt'], dependsOn: [] },
+    { goal: 'write same.txt again', files: 'the shared file', exclude: '-', check: 'c', scope: ['two.txt'], dependsOn: [] }] };
   const { workCwds, log, store } = await scenario(dir, plan, { 'same.txt': 'x\n' }, { barrier: true });
   assert.equal(workCwds.length, 3);
   assert.equal(workCwds[2].cwd, dir);

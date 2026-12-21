@@ -1,6 +1,6 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
-//   route   { step, profile, job, cfg }          may replace ctx.profile (model/effort) before a step runs
+//   route   { step, profile, job, cfg, attempts, pool }  may replace ctx.profile (model/effort) before a step runs; pool = profiles able to take it now
 //   prompt  { step, profile, job, cfg, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result }       sees every finished step
 //   taskEnd { job, cwd, files, cost }            once per finished task

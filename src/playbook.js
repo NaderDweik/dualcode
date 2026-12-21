@@ -49,6 +49,7 @@ const TIERS = ['worker', 'supervisor', 'lead'];
 // Escalation ladder: attempt at the package's tier, retry once with the reviewer's notes,
 // then move one tier up, then the lead takes over. A fourth failure blocks the workflow.
 function tierFor(pkg) {
+  if (pkg.tier && !(pkg.failures >= 2)) return pkg.tier;
   const base = pkg.complexity === 'hard' ? 2 : pkg.complexity === 'medium' ? 1 : 0;
   const f = pkg.failures || 0;
   const tier = f >= 3 ? 2 : f === 2 ? Math.min(2, base + 1) : base;

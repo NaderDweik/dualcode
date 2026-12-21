@@ -50,6 +50,7 @@ function settings() {
     runChecks: vscode.workspace.isTrusted && c.get('runChecks') !== false,
     mcpForRoles: c.get('mcpForRoles'),
     rolloverTokens: c.get('rolloverTokens') || 0,
+    eco: ['max', 'balanced', 'eco'].includes(c.get('eco')) ? c.get('eco') : 'balanced',
     extraRules: c.get('rules') || '',
     useProjectRules: c.get('useProjectRules') !== false,
     progressFile: c.get('progressFile') ?? '.dualcode/PROGRESS.md',

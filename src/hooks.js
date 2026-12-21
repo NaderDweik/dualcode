@@ -1,13 +1,15 @@
 'use strict';
 // Engine hook bus. Features add behaviour at named points without editing the engine:
-//   route   { step, profile, job, cfg }          may replace ctx.profile (model/effort) before a step runs
+//   route   { step, profile, job, cfg, attempts, ranked }  may replace ctx.profile (model/effort) before a step runs; ranked = router order
+//                                                (eligible only: [{profile, score, reason}]); set ctx.note to add text to the route line
+//   plan    { workflow, job, cfg }               right after a plan is accepted; may replace ctx.workflow (e.g. merge packages)
 //   answer  { cwd, store, job, profile, now }   set ctx.answer for a cached direct reply
 //   event   { step, job, cwd, type, data }      tool/command events, drained before step completion
 //   forget  { cwd, store }                      clear feature memory with the chat
 //   prompt  { step, profile, job, cfg, cwd, home, store, text }    may rewrite ctx.text before it is sent
 //   result  { step, profile, job, result, cfg, cwd, stepCwd, signal } may attach result.checkResult before worktree collection
 //   taskEnd { job, cwd, files, cost, after, store, now }            once per finished task
-//   view    { view, job, cwd }                   may add fields to view.ext for the panel
+//   view    { view, job, cwd, cfg, history }     may add fields to view.ext for the panel
 function createHooks() {
   const map = {};
   return {

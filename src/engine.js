@@ -236,7 +236,7 @@ function createEngine(deps) {
       const { profile: chosen, reason } = ranked[0];
       // A per-role effort on the chain entry beats the profile's own effort.
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
-      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts });
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts, ranked });
       const p = route.profile;
       if (step.phase === 'direct' && !attempts && !recovery && !runState.force) {
         const hit = await hooks.run('answer', { cwd, store, job, profile: p, now: now() });
@@ -253,7 +253,7 @@ function createEngine(deps) {
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
       emit('running', { cwd: home, profile: p.id, role: step.role, custom: step.custom || '', phase: step.phase, index: step.index, reason });
-      log(home, { kind: 'route', profile: p.id, role: step.role, custom: step.custom || '', phase: step.phase, index: step.index, text: reason + (effort ? ' · ' + effort + ' effort' : '') + (options.worktree ? ' · in its own worktree' : '') });
+      log(home, { kind: 'route', profile: p.id, role: step.role, custom: step.custom || '', phase: step.phase, index: step.index, text: reason + (route.note ? ' · ' + route.note : effort ? ' · ' + effort + ' effort' : '') + (options.worktree ? ' · in its own worktree' : '') });
       runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
       const live = job.mode !== 'direct' && step.index != null;
       if (live) tailReset(step, p);
@@ -373,6 +373,7 @@ function createEngine(deps) {
         } else {
           try {
             job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id, checkResult: result.checkResult });
+            if (step.phase === 'plan') job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg })).workflow;
           } catch (err) {
             if (/Stale/.test(err.message)) throw err;
             job.strict = { ...job.strict, [step.id]: (job.strict?.[step.id] || 0) + 1 };
@@ -604,7 +605,7 @@ function createEngine(deps) {
       now: now()
     };
     out.ext = {};
-    hooks.runSync('view', { view: out, job, cwd });
+    hooks.runSync('view', { view: out, job, cwd, cfg, history: cwd ? store.get(k.history(cwd), []) : [] });
     return out;
   }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Model pool: every role's **+** menu lists the models of each connected CLI (Claude, Codex, …), the ones you have set up first, then every catalog model you have not. Picking one creates its profile and adds it to the role. A role can mix providers.
+- Per-role reasoning effort: click a model chip to choose an effort that model supports (Default, Low, Medium, High, Extra high, …) for that role only, or to move or remove it. Chips read "GPT-6.3-Astra · High". Stored as `{ "profile": "codex", "effort": "high" }` in `dualcode.roles`; plain id strings still work.
+- Custom roles (**+ New role**): a name, what it does, and a model. *Builds* roles can be given packages by the lead (the plan gets an optional `role`); *Checks* roles review every package after the reviewer, and a rejection follows the normal retry path. Stored in `dualcode.customRoles`.
+- Editable playbook: the six operating rules are now `dualcode.playbook`. Edit, add, remove or reset them in the Team tab.
 ## 0.6.1
 
 - Choose the model and reasoning effort for every team member; Codex models come live from `codex debug models`.

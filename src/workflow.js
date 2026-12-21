@@ -17,8 +17,11 @@ function list(value, max = 8, len = 200) {
   return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim()).slice(0, max).map(v => v.trim().slice(0, len)) : [];
 }
 
-function createWorkflow(goal, { approve } = {}) {
-  return { version: 2, goal: text(goal, 'goal', 24000), approve: !!approve, phase: 'plan', index: 0, packages: [], result: '',
+// roles: { build: [{id,name,does}], check: [...] } custom roles at launch. The snapshot stays with the checkpoint, so a resume
+// keeps working even if the settings change meanwhile.
+function createWorkflow(goal, { approve, roles } = {}) {
+  const pick = k => (Array.isArray(roles?.[k]) ? roles[k].filter(r => r && typeof r.id === 'string' && r.name && r.does).map(({ id, name, does }) => ({ id, name, does })) : []);
+  return { version: 2, goal: text(goal, 'goal', 24000), approve: !!approve, roles: { build: pick('build'), check: pick('check') }, phase: 'plan', index: 0, packages: [], result: '',
     summary: '', assumptions: [], risks: [], decisions: [], deferred: [], firstLook: '' };
 }
 
@@ -31,8 +34,16 @@ function parallelSpec(item, index) {
   return { scope: item.scope, dependencies: [...new Set(item.dependsOn)] };
 }
 
+// The check role that should review this package next: only after the built-in reviewer verified it.
+function nextCheck(state, pkg) {
+  if (!pkg.verified) return null;
+  return (state.roles?.check || []).find(r => !(pkg.checked || []).includes(r.id)) || null;
+}
+
 function stepId(state, index, phase, pkg) {
-  return pkg ? [index, phase, pkg.failures, state.finalRepair ? 1 : 0].join('/') : phase + (state.finalRepair ? '/repair' : '');
+  if (!pkg) return phase + (state.finalRepair ? '/repair' : '');
+  const check = phase === 'review' ? nextCheck(state, pkg) : null;
+  return [index, phase, pkg.failures, state.finalRepair ? 1 : 0].join('/') + (check ? '/c:' + check.id : '');
 }
 
 function nextSteps(state, maxParallel = 3) {
@@ -46,7 +57,10 @@ function nextSteps(state, maxParallel = 3) {
     if (pkg.dependencies.some(i => state.packages[i].status !== 'done')) { if (!pkg.scope) break; continue; }
     if (pkg.scope?.some(p => reserved.has(p.toLowerCase()))) continue;
     const phase = pkg.status === 'review' ? 'review' : 'work';
-    ready.push({ id: stepId(state, index, phase, pkg), phase, index, role: phase === 'review' ? 'reviewer' : tierFor(pkg) });
+    const check = phase === 'review' ? nextCheck(state, pkg) : null;
+    // A custom builder serves a package until the escalation ladder moves it up (two failures); then normal routing takes over.
+    const custom = check ? check.id : phase === 'work' && pkg.role && (pkg.failures || 0) < 2 ? pkg.role : undefined;
+    ready.push({ id: stepId(state, index, phase, pkg), phase, index, role: phase === 'review' ? 'reviewer' : tierFor(pkg), ...(custom ? { custom } : {}), ...(check ? { check: true } : {}) });
     if (!pkg.scope || ready.length >= maxParallel) break;
     for (const p of pkg.scope) reserved.add(p.toLowerCase());
   }
@@ -98,7 +112,9 @@ function advance(state, response, step) {
       s.risks = list(data.risks);
       s.packages = data.packages.map((item, i) => {
         const brief = { ...parallelSpec(item, i), kind: KINDS.includes(item?.kind) ? item.kind : 'code',
-          complexity: COMPLEXITY.includes(item?.complexity) ? item.complexity : 'routine', status: 'work', failures: 0, report: '', review: '', by: '' };
+          complexity: COMPLEXITY.includes(item?.complexity) ? item.complexity : 'routine', status: 'work', failures: 0, report: '', review: '', by: '', verified: false, checked: [], notes: [] };
+        // Only a custom builder role that exists is kept; anything else routes normally.
+        if (typeof item?.role === 'string' && (s.roles?.build || []).some(r => r.id === item.role)) brief.role = item.role;
         for (const key of ['goal', 'files', 'exclude', 'check']) brief[key] = text(item?.[key] ?? (key === 'exclude' ? 'Nothing else.' : undefined), key, 400);
         return brief;
       });
@@ -110,13 +126,22 @@ function advance(state, response, step) {
       p.status = 'review';
       p.by = step.profile || p.by;
       break;
-    case 'review':
+    case 'review': {
       if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean pass verdict.');
-      p.review = text(data.evidence, 'evidence', 1000);
-      if (data.pass) p.status = 'done';
-      else if (++p.failures >= MAX_FAILURES) { s.blockedAt = { index, phase: 'work' }; s.phase = 'blocked'; s.result = p.review; }
+      const evidence = text(data.evidence, 'evidence', 1000);
+      const check = step.check ? (state.roles?.check || []).find(r => r.id === step.custom) : null;
+      if (data.pass) {
+        if (check) { p.checked = [...(p.checked || []), check.id]; p.notes = [...(p.notes || []), { id: check.id, name: check.name, evidence }]; }
+        else { p.review = evidence; p.verified = true; p.checked = []; p.notes = []; }
+        if (!nextCheck(s, p)) p.status = 'done';
+        break;
+      }
+      p.review = check ? check.name + ': ' + evidence : evidence;
+      p.verified = false; p.checked = []; p.notes = [];
+      if (++p.failures >= MAX_FAILURES) { s.blockedAt = { index, phase: 'work' }; s.phase = 'blocked'; s.result = p.review; }
       else p.status = 'work';
       break;
+    }
     case 'final':
       if (typeof data.pass !== 'boolean') throw new Error('Expected a boolean final verdict.');
       s.result = text(data.report, 'report', 5000);
@@ -124,7 +149,7 @@ function advance(state, response, step) {
       if (!data.pass && Number.isInteger(data.repair) && s.packages[data.repair] && !s.finalRepair) {
         const repair = s.packages[data.repair];
         repair.review = s.result.slice(0, 1000);
-        repair.status = 'work';
+        repair.status = 'work'; repair.verified = false; repair.checked = []; repair.notes = [];
         repair.failures = Math.max(repair.failures, 2);
         s.finalRepair = true;
         s.phase = 'work';

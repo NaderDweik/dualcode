@@ -5,7 +5,7 @@
 
 const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, liveWindows, CLAUDE_WINDOWS } = require('./usage');
-const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
+const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
 const isolation = require('./isolation');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
@@ -205,10 +205,14 @@ function createEngine(deps) {
 
   const isReadOnly = (step, job) => step.phase !== 'work' && job.mode !== 'direct';
 
+  // Built-in step roles route by their name; steps owned by a custom role route by its own chain ("custom:<id>").
+  const routeKey = step => (step.custom ? 'custom:' + step.custom : step.role);
+  const customRole = (job, step) => (step.custom ? [...(job.workflow?.roles?.build || []).map(r => ({ ...r, kind: 'build' })), ...(job.workflow?.roles?.check || []).map(r => ({ ...r, kind: 'check' }))].find(r => r.id === step.custom && r.kind === (step.check ? 'check' : 'build')) : null);
+
   function routeOptions(runState, step, exclude) {
     const cfg = config();
     const job = runState.job;
-    return { role: step.role, preference: job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
+    return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: job.preference, chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
       inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
   }
@@ -229,15 +233,18 @@ function createEngine(deps) {
         err.capacity = true;
         throw err;
       }
-      const { profile: p, reason } = ranked[0];
+      const { profile: chosen, reason } = ranked[0];
+      // A per-role effort on the chain entry beats the profile's own effort.
+      const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
+      const p = effort ? { ...chosen, effort } : chosen;
       attempts++;
       if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);
       const prompt = await buildPrompt(runState, step, p, recovery, cwd);
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
-      emit('running', { cwd: home, profile: p.id, role: step.role, phase: step.phase, index: step.index, reason });
-      log(home, { kind: 'route', profile: p.id, role: step.role, phase: step.phase, index: step.index, text: reason + (options.worktree ? ' · in its own worktree' : '') });
+      emit('running', { cwd: home, profile: p.id, role: step.role, custom: step.custom || '', phase: step.phase, index: step.index, reason });
+      log(home, { kind: 'route', profile: p.id, role: step.role, custom: step.custom || '', phase: step.phase, index: step.index, text: reason + (effort ? ' · ' + effort + ' effort' : '') + (options.worktree ? ' · in its own worktree' : '') });
       runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
       const live = job.mode !== 'direct' && step.index != null;
       if (live) tailReset(step, p);
@@ -301,11 +308,11 @@ function createEngine(deps) {
         else session = job.native.id;
       }
       const handoff = session ? '' : job.context;
-      return { text: directPrompt({ request: job.goal, handoff, projectRules, extraRules: cfg.extraRules, recovery: rec }), session, rolled };
+      return { text: directPrompt({ request: job.goal, handoff, projectRules, extraRules: cfg.extraRules, recovery: rec, playbook: cfg.playbook }), session, rolled };
     }
     const pkg = step.index != null ? job.workflow.packages[step.index] : null;
     let text = workflowPrompt({ phase: step.phase, role: step.role, packet: workflowPacket(job, step, cfg.packetBudget), pkg,
-      projectRules, extraRules: cfg.extraRules, recovery: rec });
+      projectRules, extraRules: cfg.extraRules, recovery: rec, playbook: cfg.playbook, roles: job.workflow.roles, custom: customRole(job, step) });
     if (job.strict?.[step.id]) text += '\nYour previous answer to this step was not valid JSON. Answer again with only the JSON object.';
     return { text };
   }
@@ -365,9 +372,10 @@ function createEngine(deps) {
           if (landed) { pkg.isolated = true; pkg.isolatedFiles = landed.files; }
           const text = step.phase === 'plan' ? 'Plan ready: ' + w.packages.length + ' package' + (w.packages.length === 1 ? '' : 's') + '. ' + (w.summary || '')
             : step.phase === 'final' ? (w.phase === 'done' ? 'Final pass verified the result.' : w.phase === 'work' ? 'Final pass sent one package back for repair.' : 'Final pass found open items.')
-            : step.phase === 'review' ? (pkg.status === 'done' ? 'Verified: ' : 'Review found problems: ') + pkg.review
+            : step.phase === 'review' && step.check ? customRole(job, step).name + ' · ' + (pkg.verified ? 'Verified: ' + pkg.notes.at(-1)?.evidence : 'Review found problems: ' + pkg.review.replace(/^[^:]*: /, ''))
+            : step.phase === 'review' ? (pkg.verified ? 'Verified: ' : 'Review found problems: ') + pkg.review
             : 'Built: ' + pkg.report;
-          log(cwd, { kind: step.phase === 'review' && pkg?.status !== 'done' ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
+          log(cwd, { kind: step.phase === 'review' && !pkg?.verified && pkg?.status !== 'done' ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
         }
         delete job.pending[step.id];
         if (job.strict) delete job.strict[step.id];
@@ -441,7 +449,7 @@ function createEngine(deps) {
       const preference = message.preference === 'auto' || cfg.profiles.some(p => p.id === message.preference) ? message.preference : 'auto';
       const memory = store.get(k.memory(cwd), {});
       const direct = message.mode === 'direct';
-      job = { baseline: await snapshot(cwd), goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan }),
+      job = { baseline: await snapshot(cwd), goal, preference, mode: direct ? 'direct' : 'workflow', workflow: direct ? null : createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
         context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
@@ -561,12 +569,15 @@ function createEngine(deps) {
         status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
           packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, check: p.check, status: p.status, failures: p.failures, kind: p.kind,
-            by: p.by, report: p.report || '', review: p.review || '', tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
+            by: p.by, report: p.report || '', review: p.review || '', role: p.role || '', verified: !!p.verified, notes: p.notes || [], tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
             running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
       canResume: !!job && !active && job.workflow?.phase !== 'approve' && (!job.finished || job.workflow?.phase === 'blocked'),
       profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, effort: p.effort, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),
       chains: cfg.chains,
+      efforts: cfg.efforts || {},
+      customRoles: (cfg.customRoles || []).map(r => ({ id: r.id, name: r.name, does: r.does, kind: r.kind, chain: cfg.chains['custom:' + r.id] || [] })),
+      playbook: cfg.playbook || DEFAULT_PLAYBOOK,
       accounts: Object.fromEntries(Object.entries(accounts()).filter(([id]) => cfg.profiles.some(p => p.account === id)).map(([id, s]) => [id, { ...s, cooldownUntil: cd[id] > now() ? cd[id] : 0 }])),
       stats: cwd ? store.get(k.stats(cwd), {}) : {},
       memory: cwd ? { hasHandoff: !!store.get(k.memory(cwd), {}).summary, native: store.get(k.memory(cwd), {}).native || null } : null,

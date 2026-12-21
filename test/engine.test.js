@@ -69,7 +69,7 @@ test('workflow runs plan → build → review → final across roles and records
   assert.equal(view.stats.opus.turns, 2);
   assert.ok(engine.log('/w').some(e => e.kind === 'result' && e.firstLook === 'The panel.'));
   assert.ok(store.get('memory:v2:/w').summary.includes('Ship v2'), 'handoff saved for the next task');
-  assert.ok(s.calls[0].prompt.includes('Autonomy: do not ask questions'), 'built-in rules go to every model');
+  assert.ok(s.calls[0].prompt.includes('Autonomy: Do not ask questions'), 'built-in rules go to every model');
   assert.ok(s.calls[3].prompt.includes('Taste test'), 'visual packages get the taste test');
 });
 

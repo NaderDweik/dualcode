@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { profiles, roleChains, findCli, envFor, CLI_INFO, defaultList, expandHome } = require('./src/profiles');
+const { profiles, roleChains, roleEfforts, findCli, envFor, CLI_INFO, defaultList, expandHome } = require('./src/profiles');
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
@@ -18,7 +18,9 @@ let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null,
 // Runs a read-only CLI command and resolves with stdout (used for `codex debug models`).
 const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-const { mergeProfiles, validateList, cleanRoles, hasRoles } = require('./src/teamedit');
+const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom } = require('./src/teamedit');
+const { cleanCustomRoles } = require('./src/roles');
+const { cleanPlaybook } = require('./src/playbook');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 const PHASES = { plan: 'Plan', work: 'Build', review: 'Review', final: 'Final' };
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -28,10 +30,13 @@ function settings() {
   const c = vscode.workspace.getConfiguration('dualcode');
   const problems = [];
   const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && t.trim());
+  const customRoles = cleanCustomRoles(c.get('customRoles'), problems);
   const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
   return {
     profiles: list, problems,
-    chains: roleChains(list, c.get('roles') || {}),
+    customRoles, playbook: cleanPlaybook(c.get('playbook'), problems),
+    chains: roleChains(list, c.get('roles') || {}, customRoles),
+    efforts: roleEfforts(c.get('roles') || {}, customRoles),
     chatRole: c.get('chatRole') || 'supervisor',
     reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
     strictRoles: !!c.get('strictRoles'),
@@ -209,6 +214,19 @@ async function onMessage(m) {
       await c.update('roles', cleanRoles(m.roles, settings().profiles), vscode.ConfigurationTarget.Global);
       pushState(); return;
     }
+    case 'saveCustomRoles': {
+      const c = vscode.workspace.getConfiguration('dualcode');
+      await c.update('customRoles', cleanCustom(m.roles, settings().profiles), vscode.ConfigurationTarget.Global);
+      post('saved', { ok: true });
+      pushState(); return;
+    }
+    case 'savePlaybook': {
+      const c = vscode.workspace.getConfiguration('dualcode');
+      // Resetting writes nothing, so the setting falls back to the shipped default.
+      if (!m.reset && !Array.isArray(m.rules)) return;
+      await c.update('playbook', m.reset ? undefined : cleanPlaybook(m.rules), vscode.ConfigurationTarget.Global);
+      pushState(); return;
+    }
     case 'saveProfiles': case 'removeProfile': {
       const c = vscode.workspace.getConfiguration('dualcode');
       const raw = c.get('profiles');
@@ -230,6 +248,8 @@ async function onMessage(m) {
       await c.update('profiles', list, vscode.ConfigurationTarget.Global);
       const clean = roles ? cleanRoles(roles, list) : null;
       if (clean && (sent || hasRoles(clean))) await c.update('roles', clean, vscode.ConfigurationTarget.Global);
+      const cr = Array.isArray(m.customRoles) ? m.customRoles : c.get('customRoles');
+      if (Array.isArray(m.customRoles) || (Array.isArray(cr) && cr.length)) await c.update('customRoles', cleanCustom(cr, list), vscode.ConfigurationTarget.Global);
       post('saved', { ok: true });
       pushState(); return;
     }

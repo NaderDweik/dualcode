@@ -222,7 +222,9 @@
       const sec = (t, html) => '<div class="pk-l">' + t + '</div>' + html;
       const body = (p.files ? sec('Files', '<div class="pk-t">' + esc(p.files) + '</div>') : '') + (p.check ? sec('Done-check', '<div class="pk-t">' + esc(p.check) + '</div>') : '') +
         (p.running || p.tail ? sec(p.running ? 'Live<span class="live">● live</span>' : 'Last output', '<div class="pk-tail" data-i="' + p.index + '"><pre>' + esc(p.tail || '') + '</pre></div>') : '') +
-        (p.report ? sec('Report', '<div class="pk-md body">' + markdown(p.report) + '</div>') : '') + (p.review ? sec('Review', '<div class="pk-md body">' + markdown(p.review) + '</div>') : '');
+        (p.role ? sec('Role', '<div class="pk-t">' + esc(customs().find(c => c.id === p.role)?.name || p.role) + '</div>') : '') +
+        (p.report ? sec('Report', '<div class="pk-md body">' + markdown(p.report) + '</div>') : '') + (p.review ? sec('Review', '<div class="pk-md body">' + markdown(p.review) + '</div>') : '') +
+        (p.notes || []).map(n => sec('Check', '<div class="pk-md body"><b>' + esc(n.name) + '</b> · Verified: ' + esc(n.evidence) + '</div>')).join('');
       return '<li class="pkg pk' + (p.status === 'done' ? ' done' : '') + (open ? ' open' : '') + '" data-i="' + p.index + '"><div class="pk-head" role="button" tabindex="0" aria-expanded="' + open + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span><span class="chev" aria-hidden="true"></span></div>' +
         (body ? '<div class="pk-body">' + body + '</div>' : '') + '</li>';
     }).join('');
@@ -349,29 +351,106 @@
     if (!ok) return p.cli + (p.model ? ' · ' + p.model : '');
     return p.cli + ' · ' + (p.model ? modelName(cat, p.model) : 'default' + (cat.fallback?.model ? ' (' + modelName(cat, cat.fallback.model) + ')' : '')) + (p.effort ? ' · ' + effortLabel(p.effort) : '');
   }
-  const team = { form: null, menu: null, rename: null, drag: null, say: '' };
-  const teamBusy = () => !!(team.form || team.menu || team.rename || team.drag);
+  const team = { form: null, menu: null, rename: null, drag: null, say: '', pop: null, role: null, rule: null, reset: false };
+  const teamBusy = () => !!(team.form || team.menu || team.rename || team.drag || team.pop || team.role || team.rule || team.reset);
   const chainsOf = () => JSON.parse(JSON.stringify(state.chains));
-  function setRoles(chains, focus) {
-    state.chains = chains; team.say = focus?.say || '';
-    vscode.postMessage({ type: 'setRoles', roles: chains });
+  // Roles: the four built-ins plus the user's own. Chain keys: "lead" … or "custom:<id>".
+  const customs = () => state.customRoles || [];
+  const roleKeys = () => [...Object.keys(ROLE_TEXT), ...customs().map(c => 'custom:' + c.id)];
+  const customOf = key => (key.startsWith('custom:') ? customs().find(c => c.id === key.slice(7)) : null);
+  const roleName = key => (customOf(key)?.name || ROLE_TEXT[key]?.[0] || key);
+  const effortAt = (key, id) => state.efforts?.[key]?.[id] || '';
+  // Efforts a profile's model supports (from the catalog). No catalog (other CLIs, still loading): none, so no select.
+  function effortInfo(p) {
+    const cat = catOf(p.cli, p.configDir);
+    if (!cat || cat === 'loading') return { list: [], def: p.effort || '' };
+    const m = modelOf(cat, p.model || cat.fallback?.model);
+    return { list: m ? m.efforts : unionEfforts(cat), def: p.effort || (m ? (p.model ? m.defaultEffort : cat.fallback?.effort || m.defaultEffort) : '') };
+  }
+  const entryOf = (key, id, efforts) => (efforts[key]?.[id] ? { profile: id, effort: efforts[key][id] } : id);
+  function payload(chains, efforts) {
+    const roles = {};
+    for (const r of Object.keys(ROLE_TEXT)) roles[r] = (chains[r] || []).map(id => entryOf(r, id, efforts));
+    const customRoles = customs().map(c => ({ id: c.id, name: c.name, does: c.does, kind: c.kind, chain: (chains['custom:' + c.id] || []).map(id => entryOf('custom:' + c.id, id, efforts)) }));
+    return { roles, customRoles };
+  }
+  // Keeps only efforts whose profile is still in that role's chain.
+  function pruned(chains, efforts) {
+    const out = {};
+    for (const [k, m] of Object.entries(efforts || {})) for (const [id, e] of Object.entries(m)) if (e && (chains[k] || []).includes(id)) (out[k] = out[k] || {})[id] = e;
+    return out;
+  }
+  function setRoles(chains, focus, efforts = state.efforts) {
+    state.chains = chains; state.efforts = pruned(chains, efforts); team.say = focus?.say || '';
+    const pl = payload(chains, state.efforts);
+    vscode.postMessage({ type: 'setRoles', roles: pl.roles });
+    if (customs().length) vscode.postMessage({ type: 'saveCustomRoles', roles: pl.customRoles });
     renderTeam();
-    if (focus) { const el = document.querySelector('.chip[data-role="' + focus.role + '"][data-id="' + CSS.escape(focus.id) + '"]'); if (el) el.focus(); }
+    if (focus?.id) { const el = document.querySelector('.chip[data-role="' + focus.role + '"][data-id="' + CSS.escape(focus.id) + '"]'); if (el) el.focus(); }
   }
   const profileEdit = p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, effort: p.effort || '', configDir: p.configDir || '', roles: p.roles || [], enabled: p.enabled });
   const saveProfiles = list => vscode.postMessage({ type: 'saveProfiles', profiles: list });
+  const effLabel = (key, id) => { const e = effortAt(key, id); return label(id) + (e ? ' · ' + effortLabel(e) : ''); };
+
+  // The "+" menu: per connected CLI, models already set up, then every catalog model that is not (picking one creates its profile).
+  const cliCatalog = cliId => { const dir = state.profiles.find(p => p.cli === cliId)?.configDir || ''; return { dir, cat: catOf(cliId, dir) }; };
+  function poolGroups(key) {
+    const cats = {};
+    for (const c of state.clis) { const { dir, cat } = cliCatalog(c.id); if (HAS_CATALOG.includes(c.id)) needCat(c.id, dir); cats[c.id] = cat; }
+    return T.pool({ profiles: state.profiles, accounts: state.accounts, clis: state.clis, cats, chain: state.chains[key] || [] });
+  }
+  function poolMenu(key, dot) {
+    const groups = poolGroups(key);
+    if (!groups.length) return '<div class="menu pool" role="menu"><span class="none">Sign in to a CLI on the Usage tab to add its models.</span></div>';
+    const item = (attrs, d, name, note) => '<button role="menuitem" ' + attrs + '>' + d + '<span class="mi"><span class="mi-n">' + esc(name) + '</span>' + (note ? '<span class="mi-s">' + esc(note) + '</span>' : '') + '</span></button>';
+    return '<div class="menu pool" role="menu" aria-label="Add a model to ' + esc(roleName(key)) + '">' + groups.map(g => {
+      const { cat } = cliCatalog(g.cli);
+      const have = g.configured.map(p => item('data-addto="' + esc(key) + '" data-id="' + esc(p.id) + '"', dot(p.id), p.label, p.model ? (cat && cat !== 'loading' ? modelOf(cat, p.model)?.note : '') || p.model : 'CLI default')).join('');
+      const fresh = g.fresh.map(m => item('data-addnew="' + esc(key) + '" data-cli="' + esc(g.cli) + '" data-model="' + esc(m.id) + '"', '<span class="d new"></span>', m.label, m.note)).join('');
+      return '<div class="mg" role="presentation">' + esc(g.label) + '</div>' + have + (have && fresh ? '<div class="msep" role="separator"></div>' : '') + fresh +
+        (g.loading ? '<span class="none">Loading models…</span>' : '');
+    }).join('') + '</div>';
+  }
+  function addNew(key, cli, modelId) {
+    const { dir, cat } = cliCatalog(cli);
+    const model = cat && cat !== 'loading' ? modelOf(cat, modelId) : null; if (!model) return;
+    if (state.profiles.some(p => p.cli === cli && p.model === modelId)) return; // already set up: one profile per model
+    const prof = T.profileFor(cli, model, state.profiles, dir);
+    const chains = chainsOf(); chains[key] = [...(chains[key] || []), prof.id];
+    state.profiles = [...state.profiles, { ...prof, account: state.profiles.find(p => p.cli === cli)?.account || cli }];
+    state.chains = chains; team.menu = null; team.say = prof.label + ' added to ' + roleName(key);
+    const pl = payload(chains, pruned(chains, state.efforts));
+    vscode.postMessage({ type: 'saveProfiles', profiles: state.profiles.slice(0, -1).map(profileEdit).concat(prof), roles: pl.roles, customRoles: customs().length ? pl.customRoles : undefined });
+    renderTeam();
+    const el = document.querySelector('.chip[data-role="' + CSS.escape(key) + '"][data-id="' + CSS.escape(prof.id) + '"]'); if (el) el.focus();
+  }
+
+  // Chip popover: effort for this model in this role, order, removal.
+  function popover(key, id, i, chain) {
+    const p = profileById(id); if (!p) return '';
+    const info = effortInfo(p), cur = effortAt(key, id);
+    const sel = info.list.length ? '<label>Reasoning effort<span class="sel"><select class="in" name="peffort" data-role="' + esc(key) + '" data-id="' + esc(id) + '"><option value=""' + (cur ? '' : ' selected') + '>Default' + (info.def ? ' · ' + esc(effortLabel(info.def)) : '') + '</option>' +
+      info.list.map(e => '<option value="' + esc(e) + '"' + (e === cur ? ' selected' : '') + '>' + esc(effortLabel(e)) + '</option>').join('') + '</select></span></label>' : '';
+    const act = (attr, text, off) => '<button type="button" ' + attr + (off ? ' disabled' : '') + '>' + text + '</button>';
+    return '<div class="pop" role="dialog" aria-label="' + esc(p.label) + ' in ' + esc(roleName(key)) + '"><div class="pop-t">' + esc(p.label) + '<small>' + esc(roleName(key)) + ' · #' + (i + 1) + ' of ' + chain.length + '</small></div>' + sel +
+      '<div class="pop-a">' + act('data-pmove="-1" data-role="' + esc(key) + '" data-id="' + esc(id) + '"', 'Move earlier', i === 0) + act('data-pmove="1" data-role="' + esc(key) + '" data-id="' + esc(id) + '"', 'Move later', i === chain.length - 1) +
+      act('class="danger" data-prm="1" data-role="' + esc(key) + '" data-id="' + esc(id) + '"', 'Remove from role', chain.length < 2) + '</div></div>';
+  }
+  const closePop = () => { if (team.pop) { const o = team.pop; team.pop = null; renderTeam(); const c = document.querySelector('.chip[data-role="' + CSS.escape(o.role) + '"][data-id="' + CSS.escape(o.id) + '"]'); if (c) c.focus(); } };
 
   function renderTeam() {
     const dot = id => '<span class="d ' + accountStatus(state.accounts[profileById(id)?.account]).tone + '"></span>';
-    const roles = Object.keys(ROLE_TEXT).map(r => {
-      const chain = state.chains[r] || [];
-      const free = state.profiles.filter(p => p.enabled && !chain.includes(p.id));
-      const chips = chain.map((id, i) => (i ? '<span class="sep" aria-label="then"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>' : '') +
-        '<span class="chip" draggable="true" tabindex="0" data-role="' + r + '" data-i="' + i + '" data-id="' + esc(id) + '" title="Drag, or Alt+←/→ to reorder">' + dot(id) + '<span class="cl">' + esc(label(id)) + '</span>' +
-        (chain.length > 1 ? '<button class="x" tabindex="-1" data-rm="' + r + '" data-id="' + esc(id) + '" aria-label="Remove ' + esc(label(id)) + ' from ' + ROLE_TEXT[r][0] + '">×</button>' : '') + '</span>').join('');
-      const menu = team.menu === r ? '<div class="menu" role="menu">' + (free.length ? free.map(p => '<button role="menuitem" data-addto="' + r + '" data-id="' + esc(p.id) + '">' + dot(p.id) + esc(p.label) + '</button>').join('') : '<span class="none">Every model is already here</span>') + '</div>' : '';
-      return '<div class="role"><div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div><div class="chain" data-role="' + r + '">' + chips +
-        '<span class="addwrap"><button class="chip add" data-menu="' + r + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '" aria-label="Add a model to ' + esc(ROLE_TEXT[r][0]) + '" title="Add a model"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' + menu + '</span></div></div>';
+    const sepSvg = '<span class="sep" aria-label="then"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>';
+    const roles = roleKeys().map(r => {
+      const chain = state.chains[r] || [], c = customOf(r), open = team.pop?.role === r ? team.pop.id : '';
+      const chips = chain.map((id, i) => (i ? sepSvg : '') + '<span class="cw"><span class="chip" role="button" draggable="true" tabindex="0" data-role="' + esc(r) + '" data-i="' + i + '" data-id="' + esc(id) + '" aria-haspopup="dialog" aria-expanded="' + (open === id) + '" title="Click for options, or drag. Alt+←/→ reorders">' + dot(id) +
+        '<span class="cl">' + esc(effLabel(r, id)) + '</span></span>' + (open === id ? popover(r, id, i, chain) : '') + '</span>').join('');
+      const menu = team.menu === r ? poolMenu(r, dot) : '';
+      const name = c ? '<div class="role-name"><span class="rn"><span class="rn-t" title="' + esc(c.name) + '">' + esc(c.name) + '</span><span class="addwrap"><button class="icon-btn more-btn" data-rmore="' + esc(c.id) + '" aria-haspopup="menu" aria-expanded="' + (team.menu === 'r:' + c.id) + '" aria-label="More for ' + esc(c.name) + '">…</button>' +
+          (team.menu === 'r:' + c.id ? '<div class="menu" role="menu"><button role="menuitem" data-redit="' + esc(c.id) + '">Edit…</button><button role="menuitem" data-rdel="' + esc(c.id) + '">Delete</button></div>' : '') + '</span></span><small class="kind">' + (c.kind === 'check' ? 'Checks' : 'Builds') + '</small><small class="does" title="' + esc(c.does) + '">' + esc(c.does) + '</small></div>'
+        : '<div class="role-name">' + ROLE_TEXT[r][0] + '<small>' + ROLE_TEXT[r][1] + '</small></div>';
+      return '<div class="role">' + name + '<div class="chain" data-role="' + esc(r) + '">' + chips +
+        '<span class="addwrap"><button class="chip add" data-menu="' + esc(r) + '" aria-haspopup="menu" aria-expanded="' + (team.menu === r) + '" aria-label="Add a model to ' + esc(roleName(r)) + '" title="Add a model"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' + menu + '</span></div></div>';
     }).join('');
     const rows = state.profiles.map(p => {
       const st = accountStatus(state.accounts[p.account]);
@@ -420,23 +499,124 @@
         '<div class="ferr" role="alert">' + esc(f.error || '') + '</div>' +
         '<div class="row-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancelform="1">Cancel</button></div></form>';
     }
-    const rules = [['Quality', 'Holds up next to the best real product; nothing generic.'], ['Evidence', 'Done means a check that actually ran and passed.'],
-      ['Escalation', 'Retry with review notes, then one tier up, then the lead.'], ['Tokens', 'Bounded handoffs, no transcripts, cached sessions reused.'],
-      ['Autonomy', 'No questions mid-run; decisions are logged.'], ['Boundaries', 'No spending, accounts, publishing, commits or deletes. Listed for you instead.']];
-    $('team').innerHTML = '<div class="section-head"><h2>Roles</h2><span class="hint">First choice first</span></div><div class="roles">' + roles + '</div><div class="sr" aria-live="polite">' + esc(team.say) + '</div>' +
+    const roleForm = renderRoleForm();
+    const pb = renderPlaybook();
+    $('team').innerHTML = '<div class="section-head"><h2>Roles</h2><span class="hint">First choice first</span></div><div class="roles">' + roles + '</div>' + roleForm + '<div class="sr" aria-live="polite">' + esc(team.say) + '</div>' +
       (state.problems.length ? '<div class="problems">' + state.problems.map(esc).join('<br>') + '</div>' : '') +
       '<div class="section-head"><h2>Models</h2><button class="link" data-act="settings">Open settings JSON</button></div><ul class="models">' + rows + '</ul>' + form +
-      '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div><ul class="rules">' +
-      rules.map(([k, v]) => '<li><b>' + k + '</b><span>' + v + '</span></li>').join('') + '</ul>' +
+      pb +
       '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
       '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>' +
       '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>';
-    const m = $('team').querySelector('.menu');
-    if (m) { const r = m.getBoundingClientRect(); if (r.right > window.innerWidth - 8) m.style.left = Math.min(0, window.innerWidth - 8 - r.right) + 'px'; const first = m.querySelector('button'); if (first) first.focus(); }
+    const m = $('team').querySelector('.menu, .pop');
+    if (m) {
+      const r = m.getBoundingClientRect(); if (r.right > window.innerWidth - 8) m.style.left = Math.min(0, window.innerWidth - 8 - r.right) + 'px';
+      if (!m.dataset.seen) { m.dataset.seen = '1'; const first = m.querySelector('select, button:not([disabled])'); if (first && !team.keepFocus) first.focus(); }
+    }
+    if (team.keepFocus) { const el = $('team').querySelector(team.keepFocus); team.keepFocus = ''; if (el) el.focus(); }
     const ri = $('team').querySelector('.rename'); if (ri) { ri.focus(); ri.select(); }
+    { const rf = team.role; if (rf?.focus) { const el = $('team').querySelector('#rform [name="' + rf.focus + '"]'); if (el) el.focus(); rf.focus = ''; }
+      if (team.focusRule) { team.focusRule = false; const el = $('team').querySelector('#pform [name="title"]'); if (el) el.focus(); }
+      if (team.focusConfirm) { team.focusConfirm = false; const el = $('team').querySelector('[data-resetgo]'); if (el) el.focus(); } }
     if (f && f.focus) { const el = $('team').querySelector('[name="' + f.focus + '"]'); if (el) el.focus(); f.focus = ''; }
   }
-  const closeMenu = () => { if (team.menu) { const o = team.menu; team.menu = null; renderTeam(); const b = $('team').querySelector(o.startsWith('m:') ? '[data-more="' + CSS.escape(o.slice(2)) + '"]' : '[data-menu="' + o + '"]'); if (b) b.focus(); } };
+  // ——— custom roles ———
+  const KIND_TEXT = { build: 'Builds — the lead can assign packages to it', check: 'Checks — reviews every package after the reviewer' };
+  // Model choices for a new role: every connected CLI's set-up models, then its catalog models that are not set up yet.
+  function modelOptions(sel) {
+    const groups = poolGroups('');
+    const opts = groups.map(g => '<optgroup label="' + esc(g.label) + '">' + g.configured.map(p => '<option value="p:' + esc(p.id) + '"' + ('p:' + p.id === sel ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') +
+      g.fresh.map(m => '<option value="m:' + esc(g.cli + ':' + m.id) + '"' + ('m:' + g.cli + ':' + m.id === sel ? ' selected' : '') + '>' + esc(m.label) + '</option>').join('') + '</optgroup>').join('');
+    return { html: opts, first: groups.flatMap(g => g.configured.map(p => 'p:' + p.id).concat(g.fresh.map(m => 'm:' + g.cli + ':' + m.id)))[0] || '' };
+  }
+  function roleEfforts(model) {
+    if (!model) return { list: [], def: '' };
+    if (model.startsWith('p:')) { const p = profileById(model.slice(2)); return p ? effortInfo(p) : { list: [], def: '' }; }
+    const [, cli, ...rest] = model.split(':'), { cat } = cliCatalog(cli), m = cat && cat !== 'loading' ? modelOf(cat, rest.join(':')) : null;
+    return { list: m ? m.efforts : [], def: m?.defaultEffort || '' };
+  }
+  function renderRoleForm() {
+    const f = team.role;
+    if (!f) return '<div class="row-actions"><button class="btn" data-newrole="1">+ New role</button></div>';
+    const { html, first } = f.edit ? { html: '', first: '' } : modelOptions(f.model);
+    if (!f.edit && !f.model) f.model = first;
+    const eff = roleEfforts(f.model), effort = eff.list.includes(f.effort) ? f.effort : '';
+    const left = (v, max) => max - String(v || '').length;
+    return '<form class="mform" id="rform" novalidate aria-label="' + (f.edit ? 'Edit role' : 'New role') + '"><div class="mtitle">' + (f.edit ? 'Edit role' : 'New role') + '</div>' +
+      '<label>Name<input class="in" name="name" value="' + esc(f.name) + '" maxlength="' + T.NAME_MAX + '" placeholder="Security reviewer" autocomplete="off"></label>' +
+      '<label>What it does<textarea class="in" name="does" rows="2" maxlength="' + T.DOES_MAX + '" placeholder="Looks for injection, unsafe input handling and leaked secrets">' + esc(f.does) + '</textarea><small>Sent to the lead and to this role\'s model. ' + left(f.does, T.DOES_MAX) + ' left.</small></label>' +
+      '<label>Type<span class="sel"><select class="in" name="kind">' + Object.keys(KIND_TEXT).map(k => '<option value="' + k + '"' + (k === f.kind ? ' selected' : '') + '>' + esc(KIND_TEXT[k]) + '</option>').join('') + '</select></span></label>' +
+      (f.edit ? '' : '<label>First model<span class="sel"><select class="in" name="rmodel"' + (html ? '' : ' disabled') + '>' + (html || '<option>No connected CLI</option>') + '</select></span></label>' +
+        (eff.list.length ? '<label>Reasoning effort<span class="sel"><select class="in" name="reffort"><option value=""' + (effort ? '' : ' selected') + '>Default' + (eff.def ? ' · ' + esc(effortLabel(eff.def)) : '') + '</option>' + eff.list.map(e => '<option value="' + esc(e) + '"' + (e === effort ? ' selected' : '') + '>' + esc(effortLabel(e)) + '</option>').join('') + '</select></span></label>' : '')) +
+      '<div class="ferr" role="alert">' + esc(f.error || '') + '</div><div class="row-actions"><button class="btn primary" type="submit">' + (f.edit ? 'Save' : 'Create role') + '</button><button class="btn" type="button" data-cancelrole="1">Cancel</button></div></form>';
+  }
+  function readRoleForm() {
+    const fm = $('rform'); if (!fm) return null;
+    return { ...team.role, name: fm.name.value, does: fm.does.value.replace(/\s+/g, ' ').trim(), kind: fm.kind.value, model: fm.rmodel && !fm.rmodel.disabled ? fm.rmodel.value : team.role.model, effort: fm.reffort ? fm.reffort.value : '' };
+  }
+  function submitRole() {
+    const f = readRoleForm(); if (!f) return;
+    const err = T.validateRole(f, customs(), f.edit) || (!f.edit && !f.model ? 'Choose a model.' : '');
+    if (err) { team.role = { ...f, error: err, focus: /name|Name|role named/.test(err) ? 'name' : /does|under 160|Keep it/.test(err) ? 'does' : '' }; return renderTeam(); }
+    const name = f.name.trim();
+    team.role = null;
+    if (f.edit) {
+      state.customRoles = customs().map(c => (c.id === f.edit ? { ...c, name, does: f.does, kind: f.kind } : c));
+      vscode.postMessage({ type: 'saveCustomRoles', roles: payload(state.chains, state.efforts).customRoles });
+      team.say = name + ' updated'; return renderTeam();
+    }
+    const id = T.uniqueId(name, [...Object.keys(ROLE_TEXT), ...customs().map(c => c.id)]), key = 'custom:' + id;
+    let pid = f.model.slice(2), extra = null;
+    if (f.model.startsWith('m:')) {
+      const [, cli, ...rest] = f.model.split(':'), { dir, cat } = cliCatalog(cli), m = cat && cat !== 'loading' ? modelOf(cat, rest.join(':')) : null;
+      if (!m) { team.role = { ...f, error: 'That model is not available right now.' }; return renderTeam(); }
+      const have = state.profiles.find(p => p.cli === cli && p.model === m.id);
+      if (have) pid = have.id; else { extra = T.profileFor(cli, m, state.profiles, dir); pid = extra.id; }
+    }
+    const before = state.profiles.map(profileEdit);
+    if (extra) state.profiles = [...state.profiles, { ...extra, account: state.profiles.find(p => p.cli === extra.cli)?.account || extra.cli }];
+    state.customRoles = [...customs(), { id, name, does: f.does, kind: f.kind, chain: [pid] }];
+    state.chains = { ...state.chains, [key]: [pid] };
+    state.efforts = { ...state.efforts, ...(f.effort ? { [key]: { [pid]: f.effort } } : {}) };
+    const pl = payload(state.chains, state.efforts);
+    vscode.postMessage(extra ? { type: 'saveProfiles', profiles: before.concat(extra), roles: pl.roles, customRoles: pl.customRoles } : { type: 'saveCustomRoles', roles: pl.customRoles });
+    team.say = name + ' added to the team'; renderTeam();
+  }
+  function deleteRole(id) {
+    const c = customs().find(x => x.id === id); if (!c) return;
+    const chains = chainsOf(); delete chains['custom:' + id];
+    state.customRoles = customs().filter(x => x.id !== id); state.chains = chains; state.efforts = pruned(chains, state.efforts);
+    vscode.postMessage({ type: 'saveCustomRoles', roles: payload(chains, state.efforts).customRoles });
+    team.menu = null; team.say = c.name + ' deleted'; renderTeam();
+  }
+
+  // ——— playbook ———
+  function renderPlaybook() {
+    const rules = state.playbook || [], r = team.rule;
+    const form = i => {
+      const v = r.i === i ? r : { title: '', text: '' };
+      return '<form class="mform rform" id="pform" novalidate aria-label="' + (i < 0 ? 'New rule' : 'Edit rule') + '"><label>Title<input class="in" name="title" value="' + esc(v.title) + '" maxlength="' + T.TITLE_MAX + '" autocomplete="off"></label>' +
+        '<label>Rule<textarea class="in" name="text" rows="3" maxlength="' + T.TEXT_MAX + '">' + esc(v.text) + '</textarea><small>' + (T.TEXT_MAX - String(v.text).length) + ' left</small></label>' +
+        '<div class="ferr" role="alert">' + esc(r.error || '') + '</div><div class="row-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancelrule="1">Cancel</button>' +
+        (i >= 0 ? '<button class="btn danger" type="button" data-rmrule="' + i + '">Remove</button>' : '') + '</div></form>';
+    };
+    const items = rules.map((x, i) => '<li>' + (r && r.i === i ? form(i) : '<button class="rule" data-rule="' + i + '" aria-label="Edit rule: ' + esc(x.title) + '"><b>' + esc(x.title) + '</b><span>' + esc(x.text) + '</span></button>') + '</li>').join('') +
+      (r && r.i === -1 ? '<li>' + form(-1) + '</li>' : '');
+    const confirm = team.reset ? '<div class="confirm" role="alertdialog" aria-label="Reset the playbook"><span>Replace your rules with the defaults?</span><button class="btn primary" data-resetgo="1">Reset</button><button class="btn" data-resetno="1">Cancel</button></div>' : '';
+    return '<div class="section-head"><h2>Playbook</h2><span class="hint">Sent to every model</span></div>' + (items ? '<ul class="rules">' + items + '</ul>' : '<div class="none-note">No rules. Models only get the checkpoint and project rules.</div>') +
+      '<div class="row-actions"><button class="btn" data-addrule="1"' + (rules.length >= T.MAX_RULES ? ' disabled title="At most ' + T.MAX_RULES + ' rules"' : '') + '>+ Add rule</button><button class="btn" data-resetrules="1">Reset to defaults</button></div>' + confirm;
+  }
+  const savePlaybook = rules => { state.playbook = rules; vscode.postMessage({ type: 'savePlaybook', rules }); };
+  function submitRule() {
+    const fm = $('pform'); if (!fm) return;
+    const v = { i: team.rule.i, title: fm.title.value.trim(), text: fm.text.value.replace(/\s+/g, ' ').trim() }, err = T.validateRule(v);
+    if (err) { team.rule = { ...v, error: err }; return renderTeam(); }
+    const rules = (state.playbook || []).slice();
+    if (v.i < 0) rules.push({ title: v.title, text: v.text }); else rules[v.i] = { title: v.title, text: v.text };
+    team.rule = null; team.say = 'Rule ' + v.title + ' saved'; savePlaybook(rules); renderTeam();
+  }
+
+  const closeMenu = () => { if (team.menu) { const o = team.menu; team.menu = null; renderTeam(); const b = $('team').querySelector(o.startsWith('m:') ? '[data-more="' + CSS.escape(o.slice(2)) + '"]' : o.startsWith('r:') ? '[data-rmore="' + CSS.escape(o.slice(2)) + '"]' : '[data-menu="' + CSS.escape(o) + '"]'); if (b) b.focus(); } };
   function readForm() {
     const fm = $('mform'); if (!fm) return null;
     const f = team.form, sel = fm.msel && !fm.msel.disabled ? fm.msel.value : null;
@@ -458,17 +638,38 @@
     const id = T.uniqueId(name, state.profiles.map(p => p.id));
     // Ticked roles also join the chains, so what the panel shows is what runs.
     const chains = chainsOf(); for (const r of f.roles) if (!chains[r].includes(id)) chains[r].push(id);
-    vscode.postMessage({ type: 'saveProfiles', roles: chains, profiles: edits.concat({ id, label: name, cli: f.cli, model: f.model, effort: f.effort, configDir: f.configDir, roles: f.roles, enabled: true }) });
+    vscode.postMessage({ type: 'saveProfiles', roles: payload(chains, state.efforts).roles, profiles: edits.concat({ id, label: name, cli: f.cli, model: f.model, effort: f.effort, configDir: f.configDir, roles: f.roles, enabled: true }) });
     renderTeam();
   }
 
   const teamEl = () => $('team');
+  const togglePop = (role, id) => { team.menu = null; team.pop = team.pop?.role === role && team.pop.id === id ? null : { role, id }; renderTeam(); if (!team.pop) { const c = document.querySelector('.chip[data-role="' + CSS.escape(role) + '"][data-id="' + CSS.escape(id) + '"]'); if (c) c.focus(); } };
   teamEl().addEventListener('click', e => {
+    const chip = e.target.closest('.chip[data-id]');
+    if (chip && !e.target.closest('.pop')) return togglePop(chip.dataset.role, chip.dataset.id);
     const t = e.target.closest('button'); if (!t) { return; }
     const d = t.dataset;
-    if (d.rm) { const c = chainsOf(); c[d.rm] = c[d.rm].filter(id => id !== d.id); return setRoles(c, { say: label(d.id) + ' removed from ' + ROLE_TEXT[d.rm][0] }); }
-    if (d.menu) { team.menu = team.menu === d.menu ? null : d.menu; return renderTeam(); }
-    if (d.addto) { const c = chainsOf(); c[d.addto].push(d.id); team.menu = null; return setRoles(c, { role: d.addto, id: d.id, say: label(d.id) + ' added to ' + ROLE_TEXT[d.addto][0] }); }
+    if (d.prm) { const c = chainsOf(); c[d.role] = c[d.role].filter(id => id !== d.id); team.pop = null; return setRoles(c, { say: label(d.id) + ' removed from ' + roleName(d.role) }); }
+    if (d.pmove) {
+      const c = chainsOf(), i = c[d.role].indexOf(d.id), to = i + Number(d.pmove); if (i < 0 || to < 0 || to >= c[d.role].length) return;
+      c[d.role] = T.move(c[d.role], i, Number(d.pmove) < 0 ? i - 1 : i + 2); team.keepFocus = '[data-pmove="' + d.pmove + '"]:not([disabled])';
+      return setRoles(c, { say: label(d.id) + ' moved to position ' + (to + 1) + ' of ' + c[d.role].length + ' in ' + roleName(d.role) });
+    }
+    if (d.menu) { team.pop = null; team.menu = team.menu === d.menu ? null : d.menu; return renderTeam(); }
+    if (d.addto) { const c = chainsOf(); c[d.addto].push(d.id); team.menu = null; return setRoles(c, { role: d.addto, id: d.id, say: label(d.id) + ' added to ' + roleName(d.addto) }); }
+    if (d.addnew) return addNew(d.addnew, d.cli, d.model);
+    if (d.newrole) { team.menu = null; team.pop = null; team.role = { edit: '', name: '', does: '', kind: 'build', model: '', effort: '', error: '', focus: 'name' }; return renderTeam(); }
+    if (d.cancelrole) { team.role = null; return renderTeam(); }
+    if (d.rmore) { team.pop = null; team.menu = team.menu === 'r:' + d.rmore ? null : 'r:' + d.rmore; return renderTeam(); }
+    if (d.redit) { const c = customs().find(x => x.id === d.redit); if (!c) return; team.menu = null; team.role = { edit: c.id, name: c.name, does: c.does, kind: c.kind, model: '', effort: '', error: '', focus: 'name' }; return renderTeam(); }
+    if (d.rdel) return deleteRole(d.rdel);
+    if (d.rule != null) { const x = (state.playbook || [])[Number(d.rule)]; if (!x) return; team.rule = { i: Number(d.rule), title: x.title, text: x.text, error: '' }; team.focusRule = true; return renderTeam(); }
+    if (d.addrule) { team.rule = { i: -1, title: '', text: '', error: '' }; team.focusRule = true; return renderTeam(); }
+    if (d.cancelrule) { team.rule = null; return renderTeam(); }
+    if (d.rmrule) { const rules = (state.playbook || []).filter((_, i) => i !== Number(d.rmrule)); team.rule = null; team.say = 'Rule removed'; savePlaybook(rules); return renderTeam(); }
+    if (d.resetrules) { team.reset = true; team.focusConfirm = true; return renderTeam(); }
+    if (d.resetno) { team.reset = false; renderTeam(); const b = $('team').querySelector('[data-resetrules]'); if (b) b.focus(); return; }
+    if (d.resetgo) { team.reset = false; state.playbook = null; vscode.postMessage({ type: 'savePlaybook', reset: true }); team.say = 'Playbook reset to the defaults'; return renderTeam(); }
     if (d.more) { team.menu = team.menu === 'm:' + d.more ? null : 'm:' + d.more; return renderTeam(); }
     if (d.change) {
       const p = profileById(d.change); if (!p) return;
@@ -480,9 +681,21 @@
     if (d.addmodel) { const cli = state.clis[0]?.id || 'claude'; team.form = { label: '', cli, model: '', effort: '', configDir: '', roles: ['worker'], error: '', focus: 'label' }; return renderTeam(); }
     if (d.cancelform) { team.form = null; return renderTeam(); }
   });
-  teamEl().addEventListener('submit', e => { e.preventDefault(); submitForm(); });
+  teamEl().addEventListener('input', e => {
+    const n = e.target.name, max = n === 'does' ? T.DOES_MAX : n === 'text' ? T.TEXT_MAX : 0;
+    if (!max) return;
+    const small = e.target.parentElement.querySelector('small'); if (small) small.textContent = small.textContent.replace(/\d+ left/, (max - e.target.value.length) + ' left');
+  });
+  teamEl().addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'rform') submitRole(); else if (e.target.id === 'pform') submitRule(); else submitForm(); });
   teamEl().addEventListener('change', e => {
     const n = e.target.name;
+    if (n === 'peffort') {
+      const { role, id } = e.target.dataset, v = e.target.value, efforts = JSON.parse(JSON.stringify(state.efforts || {}));
+      if (v) (efforts[role] = efforts[role] || {})[id] = v; else if (efforts[role]) delete efforts[role][id];
+      team.keepFocus = 'select[name="peffort"]';
+      return setRoles(chainsOf(), { say: label(id) + ' set to ' + (v ? effortLabel(v) : 'its default effort') + ' in ' + roleName(role) }, efforts);
+    }
+    if (n === 'kind' || n === 'rmodel') { team.role = { ...readRoleForm(), error: '', focus: n === 'kind' ? 'kind' : 'rmodel' }; return renderTeam(); }
     if (n === 'cli') { team.form = { ...readForm(), model: '', effort: '', other: false, error: '', focus: 'msel' }; renderTeam(); }
     else if (n === 'msel') { const f = readForm(); team.form = { ...f, error: '', focus: f.other ? 'mother' : 'msel' }; renderTeam(); }
     else if (n === 'effort') team.form = { ...readForm(), error: '', focus: '' };
@@ -490,6 +703,10 @@
   });
   teamEl().addEventListener('keydown', e => {
     if (e.key === 'Escape') {
+      if (team.pop) { e.preventDefault(); return closePop(); }
+      if (team.role) { team.role = null; return renderTeam(); }
+      if (team.rule) { team.rule = null; return renderTeam(); }
+      if (team.reset) { team.reset = false; return renderTeam(); }
       if (team.menu) { e.preventDefault(); return closeMenu(); }
       if (team.rename) { team.rename = null; return renderTeam(); }
       if (team.form) { team.form = null; return renderTeam(); }
@@ -503,17 +720,21 @@
     }
     const chip = e.target.closest?.('.chip[data-id]');
     if (!chip || e.target !== chip) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return togglePop(chip.dataset.role, chip.dataset.id); }
     const r = chip.dataset.role, i = Number(chip.dataset.i), c = chainsOf();
     if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       const to = e.key === 'ArrowLeft' ? i - 1 : i + 1;
       if (to < 0 || to >= c[r].length) return;
       c[r] = T.move(c[r], i, e.key === 'ArrowLeft' ? i - 1 : i + 2);
-      return setRoles(c, { role: r, id: chip.dataset.id, say: label(chip.dataset.id) + ' moved to position ' + (to + 1) + ' of ' + c[r].length + ' in ' + ROLE_TEXT[r][0] });
+      return setRoles(c, { role: r, id: chip.dataset.id, say: label(chip.dataset.id) + ' moved to position ' + (to + 1) + ' of ' + c[r].length + ' in ' + roleName(r) });
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && c[r].length > 1) { e.preventDefault(); c[r].splice(i, 1); setRoles(c, { say: label(chip.dataset.id) + ' removed from ' + ROLE_TEXT[r][0] }); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && c[r].length > 1) { e.preventDefault(); c[r].splice(i, 1); setRoles(c, { say: label(chip.dataset.id) + ' removed from ' + roleName(r) }); }
   });
-  document.addEventListener('click', e => { if (team.menu && !e.target.closest('.menu, [data-menu], [data-more]')) { team.menu = null; renderTeam(); } });
+  document.addEventListener('click', e => {
+    if (team.pop && !e.target.closest('.pop, .chip[data-id]')) { team.pop = null; renderTeam(); }
+    else if (team.menu && !e.target.closest('.menu, [data-menu], [data-more], [data-rmore]')) { team.menu = null; renderTeam(); }
+  });
   // Drag and drop inside one chain; the marker shows the line where the chip will land.
   const dropAt = e => {
     if (!team.drag) return null;
@@ -541,7 +762,7 @@
     e.preventDefault(); team.drag = null; clearMarks();
     const c = chainsOf(), id = c[from.role][from.i];
     c[from.role] = T.move(c[from.role], from.i, d.at);
-    setRoles(c, { say: label(id) + ' moved in ' + ROLE_TEXT[from.role][0] });
+    setRoles(c, { say: label(id) + ' moved in ' + roleName(from.role) });
   });
   teamEl().addEventListener('dragend', () => { team.drag = null; clearMarks(); teamEl().querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging')); if (state) renderTeam(); });
 

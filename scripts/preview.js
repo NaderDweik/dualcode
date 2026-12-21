@@ -7,6 +7,7 @@ const { chromium } = require(process.env.PW_MODULE || 'playwright');
 
 const media = require('./panel-harness').media;
 const { catalog, parseCodex, CLAUDE } = require('../src/models');
+const { DEFAULT_PLAYBOOK } = require('../src/playbook');
 const out = process.argv[2] || path.join(__dirname, '..', '.preview');
 fs.mkdirSync(out, { recursive: true });
 
@@ -23,7 +24,7 @@ const state = {
     { id: 'codex', label: 'Codex', cli: 'codex', model: '', account: 'codex', enabled: true },
     { id: 'codex-sol', label: 'GPT-6.1 Terra', cli: 'codex', model: 'gpt-6.1-terra', effort: 'high', account: 'codex', enabled: true },
     { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', account: 'gemini', enabled: true }],
-  chains: { lead: ['opus', 'codex'], supervisor: ['sonnet', 'codex'], worker: ['haiku', 'codex', 'gemini'], reviewer: ['sonnet', 'codex'] },
+  chains: { lead: ['opus', 'codex'], supervisor: ['sonnet', 'codex'], worker: ['haiku', 'codex-sol', 'codex', 'gemini'], reviewer: ['sonnet', 'codex'] },
   accounts: {
     claude: { connected: true, installed: true, plan: 'Max', detail: 'Subscription', observedAt: at(-3 * 60000), checkedAt: at(-3 * 60000), windows: [
       { id: 'five_hour', label: 'Current session', appliesTo: 'all', usedPercent: 34, resetsAt: at(2.24 * H) },
@@ -51,6 +52,9 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
 };
+state.efforts = { lead: { opus: 'xhigh' }, worker: { 'codex-sol': 'high' } };
+state.playbook = DEFAULT_PLAYBOOK;
+state.customRoles = [];
 state.profiles[1].effort = 'xhigh';
 state.profiles[1].configDir = '~/.claude-work';
 const entries = [
@@ -90,6 +94,21 @@ const pickForm = (...args) => `(${(cli, model, effort) => {
   set('cli', cli); if (model) set('msel', model); if (effort) set('effort', effort);
 }})(...${JSON.stringify(args)})`;
 const withCost = { ...report, cost: COST };
+const customState = { ...state,
+  customRoles: [
+    { id: 'security-reviewer', name: 'Security reviewer', does: 'Looks for injection, unsafe input handling, leaked secrets and risky dependencies.', kind: 'check', chain: ['opus'] },
+    { id: 'docs-writer', name: 'Docs writer', does: 'Writes and updates README, CHANGELOG and code comments from the diff.', kind: 'build', chain: ['sonnet', 'codex-sol'] }],
+  chains: { ...state.chains, 'custom:security-reviewer': ['opus'], 'custom:docs-writer': ['sonnet', 'codex-sol'] },
+  efforts: { ...state.efforts, 'custom:security-reviewer': { opus: 'high' }, 'custom:docs-writer': { 'codex-sol': 'medium' } } };
+const wf = state.job.workflow.packages;
+const checkState = { ...customState, job: { ...state.job, status: 'Building · 1 of 4 packages verified', workflow: { ...state.job.workflow, packages: wf.map((p, i) => i === 0
+  ? { ...p, role: '', notes: [{ id: 'security-reviewer', name: 'Security reviewer', evidence: 'No injection paths; the parser only reads plan fields and nothing reaches a shell.' }] }
+  : i === 3 ? { ...p, role: 'docs-writer', goal: 'Document the new windows in the README' } : p) } } };
+const checkEntries = [entries[0], entries[1], entries[2], entries[3], entries[5],
+  { kind: 'route', profile: 'opus', role: 'reviewer', custom: 'security-reviewer', phase: 'review', index: 0, text: 'first choice for Security reviewer · 34% of Current session · high effort' },
+  { kind: 'step', profile: 'opus', phase: 'review', index: 0, text: 'Security reviewer · Verified: No injection paths; the parser only reads plan fields and nothing reaches a shell.' },
+  { kind: 'route', profile: 'sonnet', role: 'worker', custom: 'docs-writer', phase: 'work', index: 3, text: 'first choice for Docs writer · 3% of Weekly · Sonnet only' },
+  { kind: 'warn', profile: 'opus', phase: 'review', index: 2, text: 'Security reviewer · Review found problems: the report path is joined from model output without a check.' }];
 (async () => {
   const run = async () => codexModels;
   const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-codex-'));
@@ -108,6 +127,19 @@ const withCost = { ...report, cost: COST };
       'team-picker': { tab: 'team', state, entries, scroll: '#mform', after: pickForm('codex', 'gpt-6.3-astra', 'xhigh') },
       'team-picker-default': { tab: 'team', state, entries, scroll: '#mform', after: pickForm('codex') },
       'team-picker-narrow': { tab: 'team', state, entries, width: 300, scroll: '#mform', after: pickForm('codex', 'gpt-6.2-astra', 'high') },
+      roles: { tab: 'team', state: customState, entries, after: () => { document.querySelector('.roles').scrollIntoView({ block: 'start' }); } },
+      'roles-pool': { tab: 'team', state, entries, scroll: '[data-menu="worker"]', after: () => { document.querySelector('[data-menu="worker"]').click(); } },
+      'roles-pool-narrow': { tab: 'team', state, entries, width: 300, scroll: '[data-menu="reviewer"]', after: () => { document.querySelector('[data-menu="reviewer"]').click(); } },
+      'roles-popover': { tab: 'team', state, entries, scroll: '[data-menu="worker"]', after: () => { document.querySelector('.chip[data-role="worker"][data-id="codex-sol"]').click(); } },
+      'roles-popover-narrow': { tab: 'team', state, entries, width: 300, scroll: '[data-menu="worker"]', after: () => { document.querySelector('.chip[data-role="lead"][data-id="opus"]').click(); } },
+      'roles-new': { tab: 'team', state, entries, scroll: '#rform', after: () => { document.querySelector('[data-newrole]').click(); const f = document.getElementById('rform'); f.name.value = 'Security reviewer'; f.does.value = 'Looks for injection, unsafe input handling and leaked secrets.'; f.kind.value = 'check'; f.kind.dispatchEvent(new Event('change', { bubbles: true })); } },
+      'roles-new-narrow': { tab: 'team', state, entries, width: 300, scroll: '#rform', after: () => { document.querySelector('[data-newrole]').click(); } },
+      'roles-more': { tab: 'team', state: customState, entries, scroll: '[data-rmore]', after: () => { document.querySelector('[data-rmore]').click(); } },
+      'playbook-edit': { tab: 'team', state, entries, scroll: '#pform', after: () => { document.querySelector('[data-rule="2"]').click(); } },
+      'playbook-narrow': { tab: 'team', state, entries, width: 300, scroll: '#pform', after: () => { document.querySelector('[data-addrule]').click(); } },
+      'playbook-reset': { tab: 'team', state, entries, scroll: '.confirm', after: () => { document.querySelector('[data-resetrules]').click(); } },
+      'session-checks': { tab: 'session', state: checkState, entries: checkEntries, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="3"] .pk-head').click(); } },
+      'session-checks-log': { tab: 'session', state: checkState, entries: checkEntries, after: () => { const s = document.getElementById('scroll'); s.scrollTop = s.scrollHeight; } },
       'team-edit-menu': { tab: 'team', state, entries, after: () => { document.querySelector('[data-more="codex-sol"]').click(); } },
       'team-edit': { tab: 'team', state, entries, scroll: '#mform', after: () => { document.querySelector('[data-more="codex-sol"]').click(); document.querySelector('[data-change]').click(); } },
       report: { tab: 'session', state: { ...state, running: false, undo: { available: true, entryId: 'r1', count: 10 }, job: { ...state.job, finished: true } }, entries: [entries[0], withCost, { kind: 'changes', id: 'c1', undone: true, files: report.files.slice(0, 3) }, { kind: 'cost', cost: { ...COST, accounts: COST.accounts.slice(1) } }] },
@@ -127,7 +159,7 @@ const withCost = { ...report, cost: COST };
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
@@ -135,7 +167,8 @@ const withCost = { ...report, cost: COST };
       for (const [cli, configDir] of [['claude', ''], ['codex', ''], ['claude', '~/.claude-work']]) await page.evaluate(m => window.postMessage(m, '*'), { type: 'models', cli, configDir, catalog: CATS[cli] });
       await page.waitForTimeout(700);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
-      if (setup.after) { await page.evaluate(setup.after); await page.waitForTimeout(200); }
+      page.on('pageerror', e => console.error(name, 'pageerror', e.message));
+      if (setup.after) { await page.evaluate(setup.after).catch(e => { throw new Error(name + ': ' + e.message); }); await page.waitForTimeout(200); }
       if (setup.scroll) await page.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'center' }), setup.scroll);
       const target = path.join(out, theme + '-' + name + '.png');
       await page.screenshot({ path: target });

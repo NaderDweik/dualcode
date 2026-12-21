@@ -17,7 +17,7 @@ const { ADAPTERS } = require('./adapters');
 
 const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40 };
 
-function rank(list, { role, preference = 'auto', chains, snapshots = {}, cooldowns = {}, inUse = new Map(),
+function rank(list, { role, roleName = role, preference = 'auto', chains, snapshots = {}, cooldowns = {}, inUse = new Map(),
   reserveAbove = 80, strictRoles = false, readOnly = false, exclude = new Set(), sticky = '', now = Date.now() }) {
   const chain = chains?.[role] || [];
   const leadAccounts = new Set((chains?.lead || []).map(id => list.find(p => p.id === id)?.account).filter(Boolean));
@@ -36,10 +36,10 @@ function rank(list, { role, preference = 'auto', chains, snapshots = {}, cooldow
     const { used, binding } = headroomFor(snap, p.family, now);
     if (used !== null && used >= 100) { skip((binding?.label || 'a window') + ' is full'); continue; }
     const pos = chain.indexOf(p.id);
-    if (strictRoles && preference === 'auto' && pos < 0) { skip('not assigned to ' + role); continue; }
+    if (strictRoles && preference === 'auto' && pos < 0) { skip('not assigned to ' + roleName); continue; }
     const parts = [];
     let score = pos >= 0 ? pos * WEIGHTS.rank : WEIGHTS.outside;
-    parts.push(pos >= 0 ? (pos === 0 ? 'first choice for ' + role : '#' + (pos + 1) + ' for ' + role) : 'fallback for ' + role);
+    parts.push(pos >= 0 ? (pos === 0 ? 'first choice for ' + roleName : '#' + (pos + 1) + ' for ' + roleName) : 'fallback for ' + roleName);
     const u = used === null ? WEIGHTS.unknown : used;
     score += u * WEIGHTS.headroom;
     parts.push(used === null ? 'usage unknown' : Math.round(used) + '% of ' + (binding?.label || 'limit'));

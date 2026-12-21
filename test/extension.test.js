@@ -264,3 +264,37 @@ test('removeProfile on default settings never writes the optional flag or all-em
   assert.equal(writes.some(w => w[0] === 'roles'), false, 'no custom roles, so none are written');
   settings.profiles = keep; settings.roles = keepRoles;
 });
+
+test('saveCustomRoles and savePlaybook validate and write Global settings; state carries them to the panel', async () => {
+  const keep = settings.profiles;
+  settings.profiles = [{ id: 'a', label: 'A', cli: 'claude' }, { id: 'b', label: 'B', cli: 'codex' }];
+  writes.length = 0;
+  await onMessage({ type: 'saveCustomRoles', roles: [
+    { id: 'sec', name: 'Security reviewer', does: 'Looks for leaks.', kind: 'check', chain: ['a', { profile: 'b', effort: 'high' }, 'ghost'] },
+    { id: 'lead', name: 'Nope', does: 'x', kind: 'build' }, { id: 'bad', name: 'x', does: 'x', kind: 'both' }] });
+  const w = writes.find(x => x[0] === 'customRoles');
+  assert.equal(w[2], 1, 'Global');
+  assert.deepEqual(w[1], [{ id: 'sec', name: 'Security reviewer', does: 'Looks for leaks.', kind: 'check', chain: ['a', { profile: 'b', effort: 'high' }] }]);
+  const st = posted.filter(m => m.type === 'state').at(-1).state;
+  assert.deepEqual(st.customRoles.map(r => [r.id, r.chain]), [['sec', ['a', 'b']]]);
+  assert.deepEqual(st.efforts['custom:sec'], { b: 'high' });
+  assert.equal(st.playbook.length, 6, 'default playbook until the setting is written');
+  // Playbook: validated, limited, resettable.
+  writes.length = 0;
+  await onMessage({ type: 'savePlaybook', rules: [{ title: 'Mine', text: 'Be brief.' }, { title: '', text: 'x' }] });
+  assert.deepEqual(writes.find(x => x[0] === 'playbook'), ['playbook', [{ title: 'Mine', text: 'Be brief.' }], 1]);
+  assert.deepEqual(posted.filter(m => m.type === 'state').at(-1).state.playbook, [{ title: 'Mine', text: 'Be brief.' }]);
+  writes.length = 0;
+  await onMessage({ type: 'savePlaybook', rules: 'nope' });
+  assert.equal(writes.length, 0, 'not a list: nothing written');
+  await onMessage({ type: 'savePlaybook', reset: true });
+  assert.deepEqual(writes.find(x => x[0] === 'playbook'), ['playbook', undefined, 1], 'reset clears the setting');
+  // Creating a role with a brand-new model writes the profile and the role together; efforts survive.
+  writes.length = 0;
+  await onMessage({ type: 'saveProfiles', roles: { worker: [{ profile: 'b', effort: 'low' }] }, customRoles: [{ id: 'docs', name: 'Docs', does: 'Docs.', kind: 'build', chain: [{ profile: 'c', effort: 'high' }] }],
+    profiles: [{ id: 'a', label: 'A', cli: 'claude' }, { id: 'b', label: 'B', cli: 'codex' }, { id: 'c', label: 'C', cli: 'codex', model: 'gpt-6.3-astra' }] });
+  assert.deepEqual(writes.find(x => x[0] === 'roles')[1].worker, [{ profile: 'b', effort: 'low' }]);
+  assert.deepEqual(writes.find(x => x[0] === 'customRoles')[1][0].chain, [{ profile: 'c', effort: 'high' }]);
+  assert.equal(writes.find(x => x[0] === 'profiles')[1].length, 3);
+  settings.profiles = keep; delete settings.customRoles; delete settings.playbook; delete settings.roles;
+});

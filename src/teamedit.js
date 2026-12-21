@@ -2,6 +2,7 @@
 // Applies panel edits to the raw dualcode.profiles setting without losing fields the panel does not show.
 
 const { defaultList, ROLES, profiles, findCli, cleanEffort } = require('./profiles');
+const { cleanChain, cleanCustomRoles } = require('./roles');
 
 const FIELDS = ['label', 'cli', 'model', 'effort', 'configDir', 'roles', 'enabled'];
 
@@ -32,14 +33,20 @@ function validateList(list) {
   return problems;
 }
 
-// Chains hold only ids that exist; drops ids of removed profiles.
+// Chains hold only ids that exist (efforts kept); drops ids of removed profiles.
 function cleanRoles(roles, list) {
   const ids = list.map(p => p.id), out = {};
-  for (const r of ROLES) out[r] = Array.isArray(roles?.[r]) ? [...new Set(roles[r].filter(id => ids.includes(id)))] : [];
+  for (const r of ROLES) out[r] = cleanChain(roles?.[r], ids);
   return out;
+}
+
+// Custom roles from the panel: validated like the setting, chains limited to existing profiles.
+function cleanCustom(raw, list) {
+  const ids = list.map(p => p.id);
+  return cleanCustomRoles(raw).map(r => ({ ...r, chain: cleanChain(r.chain, ids) }));
 }
 
 // True when a chains object has at least one non-empty list.
 const hasRoles = c => !!c && typeof c === 'object' && ROLES.some(r => Array.isArray(c[r]) && c[r].length);
 
-module.exports = { mergeProfiles, validateList, cleanRoles, hasRoles };
+module.exports = { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom };

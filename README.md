@@ -72,6 +72,10 @@ Reload the window and click the DualCode icon in the Activity Bar.
 
 With no settings, DualCode uses Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex (worker, reviewer, supervisor) and Gemini (worker, reviewer). Profiles whose CLI is not installed are skipped.
 
+Each role's **+** menu offers one pool: your set-up models first, then every model of each connected CLI (Claude, Codex, …) you have not added yet; picking one adds it and creates its profile. A role chain can mix providers. Click a chip to set a reasoning effort for that model in that role (stored as `{ "profile": "codex", "effort": "high" }`), or to move or remove it.
+
+**+ New role** adds your own role with a name, what it does, and a model. A *Builds* role can be assigned packages by the lead; a *Checks* role reviews every package after the reviewer (read-only) and can send it back. They live in `dualcode.customRoles`. The Playbook (`dualcode.playbook`, up to 12 rules) is editable in the same tab.
+
 In the Team tab, **Add model** and **Change model…** offer a model picker and a reasoning-effort picker. Codex models are read live from `codex debug models` (cached for a day, with Codex's own default from its `config.toml` shown as the default); Claude lists Fable, Opus, Sonnet and Haiku. Other CLIs keep a free-text model box. The choice is saved as `model` and `effort` on the profile.
 
 ```jsonc
@@ -90,7 +94,7 @@ In the Team tab, **Add model** and **Change model…** offer a model picker and 
 
 Claude Code runs headless, so it cannot ask before running a command. To let it run your build and tests during build steps, list them in `dualcode.claudeAllowedTools`, for example `["Bash(npm test:*)", "Bash(npm run build:*)"]`. Codex runs commands inside its workspace sandbox.
 
-Other settings: `dualcode.chatRole`, `dualcode.reserveLeadCapacityAbove`, `dualcode.strictRoles`, `dualcode.maxParallel`, `dualcode.autoResume`, `dualcode.rolloverTokens`, `dualcode.rules`, `dualcode.useProjectRules`, `dualcode.progressFile`, `dualcode.idleTimeoutMinutes`, `dualcode.usageRefreshMinutes`.
+Other settings: `dualcode.customRoles`, `dualcode.playbook`, `dualcode.chatRole`, `dualcode.reserveLeadCapacityAbove`, `dualcode.strictRoles`, `dualcode.maxParallel`, `dualcode.autoResume`, `dualcode.rolloverTokens`, `dualcode.rules`, `dualcode.useProjectRules`, `dualcode.progressFile`, `dualcode.idleTimeoutMinutes`, `dualcode.usageRefreshMinutes`.
 
 ## Keyboard
 

@@ -119,16 +119,32 @@ function availableProfiles(list, find) {
 }
 
 // Role chains: explicit dualcode.roles wins; otherwise profiles that list the role, in configured order.
-function roleChains(list, configured = {}) {
+// Entries may be ids or { profile, effort }. custom = cleaned custom roles; each gets a chain under "custom:<id>".
+function roleChains(list, configured = {}, custom = []) {
+  const { entries } = require('./roles');
   const chains = {};
   for (const role of ROLES) {
-    const explicit = Array.isArray(configured?.[role]) ? configured[role].filter(id => list.some(p => p.id === id)) : [];
-    chains[role] = explicit.length ? [...new Set(explicit)] : list.filter(p => p.roles.includes(role)).map(p => p.id);
+    const explicit = entries(configured?.[role]).map(e => e.id).filter(id => list.some(p => p.id === id));
+    chains[role] = explicit.length ? explicit : list.filter(p => p.roles.includes(role)).map(p => p.id);
   }
   // A reviewer chain falls back to supervisors, then the lead, so verification never silently disappears.
   if (!chains.reviewer.length) chains.reviewer = [...chains.supervisor];
   for (const role of ROLES) if (!chains[role].length) chains[role] = [...chains.lead];
+  for (const r of custom) {
+    const own = entries(r.chain).map(e => e.id).filter(id => list.some(p => p.id === id));
+    chains['custom:' + r.id] = own.length ? own : [...(r.kind === 'check' ? chains.reviewer : chains.worker)];
+  }
   return chains;
+}
+
+// Effort overrides from the same settings: { roleKey: { profileId: effort } }. Only entries that set one.
+function roleEfforts(configured = {}, custom = []) {
+  const { entries } = require('./roles');
+  const out = {};
+  const add = (key, chain) => { const m = {}; for (const e of entries(chain)) if (e.effort) m[e.id] = e.effort; if (Object.keys(m).length) out[key] = m; };
+  for (const role of ROLES) add(role, configured?.[role]);
+  for (const r of custom) add('custom:' + r.id, r.chain);
+  return out;
 }
 
 const binCache = new Map();
@@ -195,4 +211,4 @@ async function checkCli(bin, cli, env = process.env) {
   return result;
 }
 
-module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };
+module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };

@@ -30,6 +30,47 @@
     if (profiles.some(p => p.label.toLowerCase() === String(form.label).trim().toLowerCase())) return 'A model named “' + String(form.label).trim() + '” already exists.';
     return '';
   }
-  const api = { ROLES, slug, uniqueId, move, validate };
+  const connected = acct => !!acct && acct.connected === true && acct.installed !== false && acct.compatible !== false;
+  // The model pool for one role's "+" menu: per connected CLI, the profiles not yet in the chain, then the catalog
+  // models nobody has set up yet. cats: { [cli]: { models, fallback } | 'loading' | null } for that CLI's catalog.
+  function pool({ profiles, accounts, clis, cats, chain }) {
+    const out = [];
+    for (const c of clis) {
+      const own = profiles.filter(p => p.cli === c.id);
+      if (!own.some(p => connected(accounts[p.account]))) continue;
+      const cat = cats[c.id], live = cat && cat !== 'loading' && Array.isArray(cat.models) ? cat : null;
+      out.push({ cli: c.id, label: c.label, loading: cat === 'loading',
+        configured: own.filter(p => p.enabled && !chain.includes(p.id)),
+        fresh: live ? live.models.filter(m => !own.some(p => p.model === m.id || (!p.model && live.fallback?.model === m.id))) : [] });
+    }
+    return out;
+  }
+  // The profile that picking a catalog model creates: unique id from cli + model, named like the model.
+  function profileFor(cli, model, profiles, configDir) {
+    const id = uniqueId(cli + '-' + model.id, profiles.map(p => p.id)) || uniqueId('m-' + cli, profiles.map(p => p.id));
+    return { id, label: String(model.label || model.id).slice(0, 40), cli, model: model.id, effort: '', configDir: configDir || '', roles: [], enabled: true };
+  }
+  const NAME_MAX = 30, DOES_MAX = 160, MAX_CUSTOM = 12;
+  const TITLE_MAX = 24, TEXT_MAX = 200, MAX_RULES = 12;
+  function validateRole(f, roles, self) {
+    const name = String(f.name || '').trim(), does = String(f.does || '').replace(/\s+/g, ' ').trim();
+    if (!name) return 'Give the role a name.';
+    if (name.length > NAME_MAX) return 'Keep the name under ' + NAME_MAX + ' characters.';
+    if (ROLES.some(r => r === slug(name)) || roles.some(r => r.id !== self && r.name.toLowerCase() === name.toLowerCase())) return 'A role named “' + name + '” already exists.';
+    if (!slug(name)) return 'Use letters or digits in the name.';
+    if (!does) return 'Say what this role does.';
+    if (does.length > DOES_MAX) return 'Keep it under ' + DOES_MAX + ' characters.';
+    if (f.kind !== 'build' && f.kind !== 'check') return 'Choose a type.';
+    return '';
+  }
+  function validateRule(f) {
+    const title = String(f.title || '').trim(), text = String(f.text || '').replace(/\s+/g, ' ').trim();
+    if (!title) return 'Give the rule a title.';
+    if (title.length > TITLE_MAX) return 'Keep the title under ' + TITLE_MAX + ' characters.';
+    if (!text) return 'Write the rule.';
+    if (text.length > TEXT_MAX) return 'Keep the rule under ' + TEXT_MAX + ' characters.';
+    return '';
+  }
+  const api = { ROLES, slug, uniqueId, move, validate, connected, pool, profileFor, validateRole, validateRule, NAME_MAX, DOES_MAX, MAX_CUSTOM, TITLE_MAX, TEXT_MAX, MAX_RULES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DualTeam = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -41,6 +41,30 @@ function createEngine(deps) {
     emit('entry-update', { cwd, id, patch });
   }
 
+  // ——— live tails (memory only, never checkpointed) ———
+  const TAIL_KEEP = 6000, TAIL_VIEW = 1500, STREAM_MS = 250;
+  const tails = new Map();
+  function tailAppend(cwd, step, p, text) {
+    if (!text) return;
+    const t = tails.get(step.index);
+    if (!t) return;
+    t.text += (t.text && !t.text.endsWith('\n') ? '\n' : '') + String(text).trim() + '\n';
+    if (t.text.length > TAIL_KEEP) t.text = t.text.slice(-TAIL_KEEP);
+    if (now() - t.last >= STREAM_MS) tailFlush(cwd, step.index);
+    else if (!t.timer) t.timer = setTimer(() => tailFlush(cwd, step.index), STREAM_MS);
+  }
+  function tailFlush(cwd, index) {
+    const t = tails.get(index);
+    if (!t) return;
+    clearTimer(t.timer); t.timer = null; t.last = now();
+    emit('stream', { cwd, index, phase: t.phase, profile: t.profile, text: t.text.slice(-TAIL_VIEW) });
+  }
+  function tailReset(step, p) {
+    const t = tails.get(step.index);
+    if (t) clearTimer(t.timer);
+    tails.set(step.index, { text: '', last: 0, timer: null, phase: step.phase, profile: p.id });
+  }
+
   // ——— usage ———
   async function setAccount(id, patch, windows = []) {
     const all = accounts();
@@ -139,12 +163,19 @@ function createEngine(deps) {
       emit('running', { cwd, profile: p.id, role: step.role, phase: step.phase, index: step.index, reason });
       log(cwd, { kind: 'route', profile: p.id, role: step.role, phase: step.phase, index: step.index, text: reason });
       runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
+      const live = job.mode !== 'direct' && step.index != null;
+      if (live) tailReset(step, p);
       let result;
       try {
         result = await run(p, prompt.text, {
           cwd, session: prompt.session, readOnly: step.phase !== 'work' && job.mode !== 'direct', signal: controller.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
+            if (live) {
+              if (type === 'message') tailAppend(cwd, step, p, data.text);
+              else if (type === 'command') tailAppend(cwd, step, p, '$ ' + data.command);
+              else if (type === 'tool') tailAppend(cwd, step, p, data.name + (data.detail ? ' · ' + data.detail : ''));
+            }
             if (type === 'message') { if (job.mode === 'direct') log(cwd, { kind: 'agent', profile: p.id, text: data.text }); }
             else if (type === 'command') log(cwd, { kind: 'command', id: data.id, profile: p.id, text: data.command, status: 'running' });
             else if (type === 'command-update') updateEntry(cwd, data.id, { output: data.output, exitCode: data.exitCode, status: data.status });
@@ -152,6 +183,7 @@ function createEngine(deps) {
           }
         });
       } finally {
+        if (live) tailFlush(cwd, step.index);
         const n = (runState.inUse.get(p.account) || 1) - 1;
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
@@ -298,6 +330,7 @@ function createEngine(deps) {
     job.reason = ''; job.wake = 0; job.next = '';
     const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map() };
     active = runState;
+    if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
     emit('state');
     let text = '';
@@ -382,7 +415,8 @@ function createEngine(deps) {
         status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
           packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, check: p.check, status: p.status, failures: p.failures, kind: p.kind,
-            by: p.by, running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
+            by: p.by, report: p.report || '', review: p.review || '', tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
+            running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
       canResume: !!job && !active && job.workflow?.phase !== 'approve' && (!job.finished || job.workflow?.phase === 'blocked'),
       profiles: cfg.profiles.map(p => ({ id: p.id, label: p.label, cli: p.cli, model: p.model, account: p.account, family: p.family, enabled: p.enabled, roles: Object.keys(cfg.chains).filter(r => cfg.chains[r].includes(p.id)) })),

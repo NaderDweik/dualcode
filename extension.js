@@ -229,6 +229,7 @@ function activate(context) {
       updateStatus();
       if (type === 'entry') { if (data.cwd === root()) post('entry', { entry: data.entry }); return; }
       if (type === 'entry-update') { if (data.cwd === root()) post('entry-update', { id: data.id, patch: data.patch }); return; }
+      if (type === 'stream') { if (data.cwd === root()) post('stream', { index: data.index, phase: data.phase, profile: data.profile, text: data.text }); return; }
       if (type === 'running') { if (data.cwd === root()) post('running', data); return; }
       if (type === 'probing') { post('probing', data); return; }
       pushState();

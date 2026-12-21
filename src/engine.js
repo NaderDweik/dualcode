@@ -346,6 +346,11 @@ function createEngine(deps) {
         }
         break;
       }
+      // A feature may hold the final pass (for example until the user has reviewed the diffs).
+      if (job.workflow && steps.some(x => x.phase === 'final') && hooks.has('gate')) {
+        const g = await hooks.run('gate', { steps, job, cwd, cfg, hold: '' });
+        if (g.hold) { job.finished = false; job.reason = g.hold; job.next = 'Review the changes in the package cards. The final pass starts when you are done.'; await save(runState); log(cwd, { kind: 'notice', text: g.hold + '.' }); return ''; }
+      }
       const handle = async (step, wt) => {
         const { p, result, rolled } = await perform(runState, step, { worktree: wt });
         let landed = null;
@@ -353,7 +358,11 @@ function createEngine(deps) {
           // Merge this worker's edits into the main folder, one at a time. Anything that does not fit goes back to a serial rerun.
           landed = await (runState.merging = runState.merging.then(async () => {
             const got = await isolate.collect(wt);
-            return got.ok ? isolate.apply(runState.base, got.patch, got.files) : got;
+            if (!got.ok) return got;
+            await hooks.run('land', { step, job, cwd, cfg, when: 'before' });
+            const put = await isolate.apply(runState.base, got.patch, got.files);
+            if (put.ok) await hooks.run('land', { step, job, cwd, cfg, when: 'after' });
+            return put;
           }));
           if (!landed.ok) {
             const pkg = job.workflow.packages[step.index];
@@ -391,6 +400,7 @@ function createEngine(deps) {
             : step.phase === 'review' && step.check ? customRole(job, step).name + ' · ' + (pkg.verified ? 'Verified: ' + pkg.notes.at(-1)?.evidence : 'Review found problems: ' + pkg.review.replace(/^[^:]*: /, ''))
             : step.phase === 'review' ? (pkg.verified ? 'Verified: ' : 'Review found problems: ') + pkg.review
             : result.checkResult?.exit ? pkg.review : 'Built: ' + pkg.report;
+          await hooks.run('stepEnd', { step, profile: p, job, cwd, cfg, isolated: !!wt, result });
           log(cwd, { kind: result.checkResult?.exit || (step.phase === 'review' && !pkg?.verified && pkg?.status !== 'done') ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
         }
         delete job.pending[step.id];

@@ -132,6 +132,35 @@ async function apply(info, patch, files = []) {
   } catch (e) { return fail(e.message); }
 }
 
+// A snapshot tree of the folder as it is now (no commit made), with what is needed to diff and revert against it.
+async function tree(cwd) {
+  try {
+    const top = await git(['rev-parse', '--show-toplevel', '--show-prefix', '--absolute-git-dir'], { cwd });
+    if (!top.ok) return fail(top.err);
+    const [root, prefix, gitdir] = top.out.split('\n');
+    if (!root || !gitdir) return fail('not a git folder');
+    const head = await git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root });
+    const snap = await snapshot(root, gitdir, head.ok ? 'HEAD' : '', prefix || '');
+    return snap.ok ? { ok: true, root, prefix: prefix || '', gitdir, tree: snap.tree } : snap;
+  } catch (e) { return fail(e.message); }
+}
+
+// Binary-safe patch between two trees, paths relative to the repo root, limited to the task folder and without .dualcode.
+async function diff(info, a, b) {
+  const scope = [info.prefix ? ':(literal)' + info.prefix.replace(/\/$/, '') : '.', ':(exclude,literal)' + info.prefix + '.dualcode'];
+  const r = await git(['diff', '--binary', '--no-ext-diff', '--no-color', '--find-renames=0', a, b, '--', ...scope], { cwd: info.root });
+  return r.ok ? { ok: true, patch: r.out } : fail(r.err);
+}
+
+// Takes a patch out of the working tree again (no index). A patch that no longer fits is a conflict.
+async function revert(info, patch) {
+  const flags = ['apply', '-R', '--binary', '--whitespace=nowarn'];
+  const check = await git([...flags, '--check', '-'], { cwd: info.root, input: patch });
+  if (!check.ok) return { ok: false, conflict: true, error: check.err.trim().slice(0, 400) };
+  const r = await git([...flags, '-'], { cwd: info.root, input: patch });
+  return r.ok ? { ok: true } : { ok: false, conflict: true, error: r.err.trim().slice(0, 400) };
+}
+
 async function remove(wt) {
   try {
     const dir = wt.dir;
@@ -190,4 +219,4 @@ async function prune(cwd) {
   } catch (e) { return fail(e.message); }
 }
 
-module.exports = { procStart, baseCommit, create, collect, apply, remove, prune };
+module.exports = { procStart, baseCommit, create, collect, apply, tree, diff, revert, git, remove, prune };

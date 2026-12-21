@@ -273,4 +273,4 @@ async function readProjectRules(root) {
   try { return (await fs.promises.readFile(path.join(root, '.dualcode', 'RULES.md'), 'utf8')).slice(0, 6000); } catch { return ''; }
 }
 
-module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, undoRecord, undoFiles, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };
+module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, undoRecord, undoFiles, blobsFor, gitOut, repoPath, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };

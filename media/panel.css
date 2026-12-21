@@ -603,3 +603,8 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 .fold-body.fade { animation: enter var(--d2) var(--ease-out) both; }
 .fold-hint { margin: 0 0 var(--s3); font-size: 11px; color: var(--faint); }
 @media (min-width: 560px) { .role { grid-template-columns: 140px 1fr; } }
+
+/* Polish pass */
+.e-user.is-goal { display: none; }
+.tk-live .tk-l { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tk-live .tk-m { flex: none; width: 72px; height: 2px; }

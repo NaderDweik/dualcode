@@ -2,6 +2,12 @@
 
 ## 0.8.0
 
+**A calmer panel ("Conductor" redesign)**
+- Models sit in the header as rings showing how much plan room is left. The one working turns, and a line draws when work passes to another model. They replace the usage bars.
+- A quiet start screen: one question, an animated Plan → Build → Review → Final line, three starters and **More…**. Setup takes over only on a first run; anything else is one dismissible line.
+- One row under the task box: Orchestrate | Chat and a **Run** chip that opens Run settings (Spend, Team, Model, Budget, Best of 2, Add to queue; Alt+Enter queues).
+- Team tab sections fold with a one-line summary; a sliding tab indicator; new log lines rise in once; checks pop when a package is verified; wide panels keep a readable column.
+
 **Spend less, keep quality (Eco)**
 - Spend dial in the composer: Max, Balanced or Eco (`dualcode.eco`). Each step's effort follows the package's difficulty and risk; easy packages try the lightest model first and step up only when review rejects them; reviewers get the diff, not the whole files; tiny packages are merged into one step.
 - The plan approval shows an estimate of what the task will use. The final report says how many fewer tokens per package you spent than in your own Max tasks in this folder, once there are at least three to compare with: measured, never assumed.

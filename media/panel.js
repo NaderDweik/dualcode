@@ -265,10 +265,16 @@
     else if (refocus) $('run-chip').focus();
   }
 
+  function markGoal(show) {
+    const goal = show && state?.job?.goal;
+    document.querySelectorAll('#log .e-user').forEach(li => li.classList.toggle('is-goal', !!goal && goal.startsWith(li.querySelector('.t')?.textContent || '\u0000')));
+  }
   function renderTask() {
     const job = state.job, el = $('task');
     const show = job && (!job.finished || job.workflow?.phase === 'blocked') && job.mode === 'workflow';
     el.hidden = !show;
+    // The task card already shows the goal; the matching request line in the log would only repeat it.
+    markGoal(show);
     if (!show) return;
     const w = job.workflow;
     const order = PHASES.map(p => p[0]);
@@ -988,7 +994,7 @@
   function entryHtml(e, prev) {
     const p = e.profile ? '<span class="p">' + esc(label(e.profile)) + '</span> ' : '';
     switch (e.kind) {
-      case 'user': return '<li class="e-user"><span class="meta">' + (e.mode === 'direct' ? 'Chat' : 'Orchestrate') + (e.preference && e.preference !== 'auto' ? ' · ' + esc(label(e.preference)) : '') + '</span>' + esc(e.text) + '</li>';
+      case 'user': return '<li class="e-user"><span class="meta">' + (e.mode === 'direct' ? 'Chat' : 'Orchestrate') + (e.preference && e.preference !== 'auto' ? ' · ' + esc(label(e.preference)) : '') + '</span><span class="t">' + esc(e.text) + '</span></li>';
       case 'agent': {
         const same = prev && prev.kind === 'agent' && prev.profile === e.profile;
         return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div>' + DC.html('agent', e, state) + '</li>';
@@ -1017,6 +1023,7 @@
   function toBottom() { const s = $('scroll'); s.scrollTop = s.scrollHeight; }
   function renderLog() {
     $('log').innerHTML = entries.map((e, i) => entryHtml(e, entries[i - 1])).join('');
+    markGoal(!$('task').hidden);
     if (state) renderEmpty();
   }
   function appendEntry(e) {
@@ -1026,6 +1033,7 @@
     else {
       const log = $('log'), n = log.children.length;
       log.insertAdjacentHTML('beforeend', entryHtml(e, entries[entries.length - 2]));
+      if (e.kind === 'user') markGoal(!$('task').hidden);
       if (log.children.length > n) log.lastElementChild.classList.add('new');
     }
     if (state) renderEmpty();

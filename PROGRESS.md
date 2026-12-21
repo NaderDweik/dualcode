@@ -10,7 +10,7 @@ Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26
 - Not building LLMLingua-style prompt compression (research: hurts coding-agent accuracy).
 - Budget at start: Claude session 36% / weekly 9%; Codex session 13% / weekly 19%.
 
-## UI redesign "Conductor" (2026-12-22, in progress)
+## UI redesign "Conductor" (2026-12-22, done)
 - Spec: scratchpad/briefs/ui-redesign.md. Ensemble seats replace usage bars; calm empty stage with animated pipeline; one-row console with a Run settings popover; folding Team sections; purposeful motion.
 - Builder: Sonnet on main; Opus reviews screenshots at 300 px and 900 px, dark and light.
 

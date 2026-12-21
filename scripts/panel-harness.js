@@ -21,10 +21,12 @@ const THEMES = {
 
 const harness = (theme, extraCss = '') => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 :root{${Object.entries(THEMES[theme].vars).map(([k, v]) => `--vscode-${k}:${v}`).join(';')};--vscode-font-family:-apple-system,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;--vscode-editor-font-family:"SF Mono",Menlo,"DejaVu Sans Mono",monospace}
-html,body{background:${THEMES[theme].bg}}${extraCss}</style><link rel="stylesheet" href="panel.css"></head><body>
-${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].split('<script')[0]}
+html,body{background:${THEMES[theme].bg}}${extraCss}</style><link rel="stylesheet" href="panel.css">${featureFiles('.css').map(f => `<link rel="stylesheet" href="${f}">`).join('')}</head><body>
+${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].split('{{FEATURES}}')[0].split('<script')[0]}
 <script>window.acquireVsCodeApi=()=>({postMessage:m=>{window.__sent=(window.__sent||[]).concat(m)},getState:()=>window.__ui||null,setState:()=>{}});</script>
-<script src="team.js"></script><script src="panel.js"></script></body></html>`;
+${['dc.js', ...featureFiles('.js')].map(f => `<script src="${f}"></script>`).join('')}<script src="team.js"></script><script src="panel.js"></script></body></html>`;
+// Same order as the extension: every file in media/features by name.
+function featureFiles(ext) { try { return fs.readdirSync(path.join(media, 'features')).filter(f => f.endsWith(ext)).sort().map(f => 'features/' + f); } catch { return []; } }
 
 
 module.exports = { THEMES, harness, media };

@@ -169,6 +169,9 @@
     renderEmpty();
     renderUsage();
     if (!teamBusy()) renderTeam();
+    $('dc-top').innerHTML = DC.html('top', state);
+    $('dc-composer').innerHTML = DC.html('composer', state);
+    DC.emit('render', state);
   }
 
   function renderPicker() {
@@ -225,7 +228,7 @@
         (p.running || p.tail ? sec(p.running ? 'Live<span class="live">● live</span>' : 'Last output', '<div class="pk-tail" data-i="' + p.index + '"><pre>' + esc(p.tail || '') + '</pre></div>') : '') +
         (p.role ? sec('Role', '<div class="pk-t">' + esc(customs().find(c => c.id === p.role)?.name || p.role) + '</div>') : '') +
         (p.report ? sec('Report', '<div class="pk-md body">' + markdown(p.report) + '</div>') : '') + (p.review ? sec('Review', '<div class="pk-md body">' + markdown(p.review) + '</div>') : '') +
-        (p.notes || []).map(n => sec('Check', '<div class="pk-md body"><b>' + esc(n.name) + '</b> · Verified: ' + esc(n.evidence) + '</div>')).join('');
+        (p.notes || []).map(n => sec('Check', '<div class="pk-md body"><b>' + esc(n.name) + '</b> · Verified: ' + esc(n.evidence) + '</div>')).join('') + DC.html('package', p, state);
       return '<li class="pkg pk' + (p.status === 'done' ? ' done' : '') + (open ? ' open' : '') + '" data-i="' + p.index + '"><div class="pk-head" role="button" tabindex="0" aria-expanded="' + open + '"><span class="mark ' + m + '"></span><span class="g" title="' + esc(p.goal) + '">' + esc(p.goal) + '</span><span class="by">' + esc(p.by ? label(p.by) : p.failures ? 'retry ' + p.failures : '') + '</span><span class="chev" aria-hidden="true"></span></div>' +
         (body ? '<div class="pk-body">' + body + '</div>' : '') + '</li>';
     }).join('');
@@ -236,6 +239,7 @@
     if (state.canResume) actions.push('<button class="btn primary" data-act="resume">Resume</button>');
     if (!state.running && !job.finished) actions.push('<button class="btn" data-act="close">Close task</button>');
     actions.push('<button class="btn" data-act="openProgress">Progress file</button>');
+    actions.push(DC.html('taskActions', job, state));
     el.innerHTML = '<div class="task-goal">' + esc(job.goal) + '</div>' +
       '<div class="task-status">' + esc(job.status) + '</div>' +
       '<div class="track" aria-hidden="true">' + track + '</div><div class="track-labels">' + labels + '</div>' +
@@ -280,6 +284,7 @@
       ? '<h1>Chat with one model</h1><p>The model keeps its own session between messages, so its cache stays warm. When the session grows large or the account reaches a limit, DualCode starts fresh on the best available model with a compact handoff.</p>'
       : '<h1>What should the team build?</h1><p>Each step goes to the model best suited to its role with the most room left in its plan. A checkpoint is saved after every step, so limits, restarts and model switches lose no work.</p>' +
         '<ol class="flow"><li><span><b>Plan</b> · ' + esc(names('lead')) + '</span></li><li><span><b>Build</b> · ' + esc(names('worker')) + '</span></li><li><span><b>Review</b> · ' + esc(names('reviewer')) + '</span></li><li><span><b>Final pass</b> · ' + esc(names('lead')) + '</span></li></ol>') + quickHtml();
+    el.insertAdjacentHTML('beforeend', DC.html('empty', state));
   }
 
   function quickHtml() {
@@ -291,6 +296,10 @@
   }
 
   function renderUsage() {
+    renderUsageCore();
+    $('dc-usage').innerHTML = DC.html('usage', state);
+  }
+  function renderUsageCore() {
     const cards = accountsInOrder().map(id => {
       const acct = state.accounts[id];
       const st = accountStatus(acct);
@@ -508,7 +517,7 @@
       pb +
       '<div class="row-actions"><button class="btn" data-act="openRules">Project rules</button><button class="btn" data-act="openProgress">Progress file</button>' +
       '<button class="btn" data-act="forget" title="The next task starts without earlier handoffs">Clean slate</button></div>' +
-      '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>';
+      '<div class="row-actions"><button class="link" data-act="walkthrough">Getting started</button></div>' + DC.html('team', state);
     const m = $('team').querySelector('.menu, .pop');
     if (m) {
       const r = m.getBoundingClientRect(); if (r.right > window.innerWidth - 8) m.style.left = Math.min(0, window.innerWidth - 8 - r.right) + 'px';
@@ -856,7 +865,7 @@
         const same = prev && prev.kind === 'agent' && prev.profile === e.profile;
         return '<li class="e-agent">' + (same ? '' : '<div class="who"><b>' + esc(label(e.profile)) + '</b></div>') + '<div class="body">' + markdown(e.text) + '</div></li>';
       }
-      case 'plan': return '<li><div class="report plan"><h3>Plan</h3><div class="body">' + markdown(e.text) + '</div><ol>' + e.packages.map(k => '<li>' + esc(k.goal) + '</li>').join('') + '</ol></div></li>';
+      case 'plan': return '<li><div class="report plan"><h3>Plan</h3><div class="body">' + markdown(e.text) + '</div><ol>' + e.packages.map(k => '<li>' + esc(k.goal) + '</li>').join('') + '</ol>' + DC.html('plan', e, state) + '</div></li>';
       case 'command': return '<li><details class="cmd" data-id="' + esc(e.id) + '" data-status="' + esc(e.status || 'running') + '"><summary><span class="sd"></span><span class="c">$ ' + escRaw(e.text) + '</span><span class="x">' + (e.exitCode != null ? 'exit ' + e.exitCode : '') + '</span></summary><pre>' + escRaw(e.output || '') + '</pre></details></li>';
       case 'tool': return '<li class="line e-tool">' + ICON.tool + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'route': return '<li class="line e-route">' + ICON.arrow + '<span class="t">' + p + esc((e.phase && e.phase !== 'direct' ? phaseName(e.phase, e.index) + ' · ' : '') + e.text) + '</span></li>';
@@ -866,7 +875,7 @@
       case 'error': return '<li class="line e-error">' + ICON.x + '<span class="t">' + p + esc(e.text) + '</span></li>';
       case 'result': case 'blocked': return '<li><div class="report ' + (e.kind === 'blocked' ? 'blocked' : '') + '"><h3>' + (e.kind === 'blocked' ? 'Blocked' : 'Final report') + '</h3><div class="body">' + markdown(e.text) + '</div>' +
         (e.firstLook ? '<div class="look"><strong>Look at first:</strong> ' + esc(e.firstLook) + '</div>' : '') +
-        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + costHtml(e.cost) + '</div></li>';
+        (e.deferred?.length ? '<div class="left"><strong>Left for you</strong><ul>' + e.deferred.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul></div>' : '') + changesHtml(e.files, e) + costHtml(e.cost) + DC.html('report', e, state) + '</div></li>';
       case 'changes': return '<li><div class="report plain">' + changesHtml(e.files, e) + costHtml(e.cost) + '</div></li>';
       case 'cost': return costHtml(e.cost) ? '<li class="quiet">' + costHtml(e.cost) + '</li>' : '';
       default: return '<li class="line e-notice">' + ICON.info + '<span class="t">' + p + esc(e.text) + '</span></li>';
@@ -936,6 +945,9 @@
   }
 
   document.addEventListener('click', e => {
+    // Feature controls carry data-dc="<action>"; the owning feature script handles them.
+    const dcEl = e.target.closest('[data-dc]');
+    if (dcEl && DC.emit('action:' + dcEl.dataset.dc, dcEl, e)) return;
     const head = e.target.closest('.pk-head');
     if (head) return togglePkg(head);
     const row = e.target.closest('.pkg.ask');
@@ -978,7 +990,10 @@
     if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); selectTab(TABS[Number(e.key) - 1]); }
   });
 
+  DC.api = { post: m => vscode.postMessage(m), esc, markdown, duration, ago, clock, toast, render, fillTask, selectTab, ui, persist, label,
+    get state() { return state; }, get entries() { return entries; } };
   window.addEventListener('message', ({ data: m }) => {
+    if (DC.emit('message', m)) return;
     switch (m.type) {
       case 'state': { const first = !state, u = state?.undo?.available + state?.undo?.entryId; state = m.state; render(); if (first && entries.length || u !== state.undo?.available + state.undo?.entryId) renderLog(); } if (probing) { probing = false; $('btn-refresh').classList.remove('spin'); } break;
       case 'log': entries = m.entries || []; renderLog(); toBottom(); break;

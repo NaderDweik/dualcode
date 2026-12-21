@@ -14,7 +14,7 @@ const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resu
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {
-  const { store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '', isolate = isolation,
+  const { hooks = require('./hooks').createHooks(), store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '', isolate = isolation,
     config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   let active = null, timer = null, probing = null;
   const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd, undo: cwd => 'undo:v1:' + cwd, history: cwd => 'history:v1:' + cwd };
@@ -236,10 +236,12 @@ function createEngine(deps) {
       const { profile: chosen, reason } = ranked[0];
       // A per-role effort on the chain entry beats the profile's own effort.
       const effort = cfg.efforts?.[routeKey(step)]?.[chosen.id];
-      const p = effort ? { ...chosen, effort } : chosen;
+      const route = await hooks.run('route', { step, profile: effort ? { ...chosen, effort } : chosen, job, cfg, attempts });
+      const p = route.profile;
       attempts++;
       if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);
       const prompt = await buildPrompt(runState, step, p, recovery, cwd);
+      prompt.text = (await hooks.run('prompt', { step, profile: p, job, cfg, cwd, text: prompt.text })).text;
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
@@ -271,6 +273,7 @@ function createEngine(deps) {
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
       await record(home, p, result, job);
+      await hooks.run('result', { step, profile: p, job, result, cwd: home });
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
@@ -422,6 +425,7 @@ function createEngine(deps) {
     const own = String(config().progressFile || '').replace(/^\.\//, '');
     const files = diffSnapshots(job.baseline, after).filter(f => f.path !== own);
     const record = files.length && job.baseline?.head !== undefined ? undoRecord(job.baseline, after, files) : null;
+    await hooks.run('taskEnd', { job, cwd, files, cost });
     const id = 'e' + now() + Math.random().toString(36).slice(2, 6);
     if (job.result && job.mode === 'workflow') log(cwd, { kind: blocked ? 'blocked' : 'result', id, text: job.result, firstLook: job.workflow?.firstLook, deferred: job.workflow?.deferred || [], files: files.length ? files : undefined, cost });
     else if (job.mode === 'direct' && files.length) log(cwd, { kind: 'changes', id, files, cost });
@@ -561,7 +565,7 @@ function createEngine(deps) {
     const cfg = config();
     const job = cwd ? getJob(cwd) : null;
     const cd = cooldowns();
-    return {
+    const out = {
       cwd: cwd || '',
       running: !!active && active.cwd === cwd,
       busyElsewhere: !!active && active.cwd !== cwd,
@@ -586,12 +590,17 @@ function createEngine(deps) {
       problems: cfg.problems || [],
       now: now()
     };
+    out.ext = {};
+    hooks.runSync('view', { view: out, job, cwd });
+    return out;
   }
 
   return {
     launch, schedule, approve, revise, close, undo, forget, refreshUsage, view, forgetHistory,
     history: cwd => store.get(k.history(cwd), []),
     log: cwd => store.get(k.log(cwd), []),
+    // For feature modules: add log lines, read the job, keep per-folder data.
+    hooks, addLog: (cwd, entry) => { log(cwd, entry); emit('state'); }, job: cwd => getJob(cwd), store, global, config,
     stop: () => active?.controller.abort(),
     isRunning: () => !!active,
     dispose: () => { clearTimer(timer); active?.controller.abort(); }

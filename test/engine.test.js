@@ -41,12 +41,12 @@ function scripted(overrides = {}) {
   return { run, calls };
 }
 
-function setup({ run, emit, probe, snapshot, undoFiles, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
+function setup({ run, emit, probe, snapshot, undoFiles, hooks, now = () => Date.UTC(2030, 0, 1, 10), cfg = {}, accounts = {} } = {}) {
   const store = memoryStore(), global = memoryStore();
   global.m.set('accounts:v2', accounts);
   const timers = [];
   const engine = createEngine({
-    store, global, run, now, emit,
+    store, global, run, now, emit, ...(hooks ? { hooks } : {}),
     probe: probe || (async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(now()).toISOString(), cli: p.cli })),
     git: async () => ['M src/p.js'], snapshot, ...(undoFiles ? { undoFiles } : {}),
     config: () => ({ profiles: LIST, chains: roleChains(LIST), reserveAbove: 80, strictRoles: false, maxParallel: 3, autoResume: true,
@@ -431,4 +431,36 @@ test('undo keeps its record when nothing was restored, so it can be retried', as
   outcome = 'restored';
   await engine.undo('/w');
   assert.equal(store.get('undo:v1:/w').used, true);
+});
+
+test('feature hooks: route can change the model effort, prompt can add text, taskEnd and view see the task', async () => {
+  const { createHooks } = require('../src/hooks');
+  const hooks = createHooks(), seen = [];
+  hooks.on('route', c => { if (c.step.phase === 'work') c.profile = { ...c.profile, effort: 'low' }; });
+  hooks.on('prompt', c => { c.text += '\nFEATURE-NOTE'; });
+  hooks.on('result', c => seen.push('result:' + c.step.phase));
+  hooks.on('taskEnd', c => seen.push('end:' + c.job.goal));
+  hooks.on('view', c => { c.view.ext.demo = 1; });
+  hooks.on('prompt', () => { throw Error('a broken feature must not stop the task'); });
+  const s = scripted();
+  const { engine } = setup({ run: s.run, hooks });
+  await engine.launch('/w', { type: 'run', prompt: 'Ship v2', mode: 'workflow', preference: 'auto' });
+  assert.ok(s.calls.every(c => c.prompt.includes('FEATURE-NOTE')));
+  assert.ok(seen.includes('result:plan') && seen.includes('end:Ship v2'));
+  assert.equal(engine.view('/w').ext.demo, 1);
+  assert.equal(engine.view('/w').job.workflow.phase, 'done');
+});
+
+test('features: index loads modules and wires hooks and message handlers', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { loadFeatures, wire } = require('../src/features');
+  const { createHooks } = require('../src/hooks');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dcf-'));
+  fs.writeFileSync(path.join(dir, 'a.js'), "module.exports = { hooks: { view: c => { c.view.ext.a = 1; } }, messages: { ping: async () => 'pong' } };");
+  const hooks = createHooks();
+  const handlers = wire(loadFeatures(dir), hooks);
+  const ctx = hooks.runSync('view', { view: { ext: {} } });
+  assert.equal(ctx.view.ext.a, 1);
+  assert.equal(typeof handlers.ping, 'function');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

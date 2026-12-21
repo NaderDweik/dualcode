@@ -14,6 +14,7 @@ const { catalog } = require('./src/models');
 const cp = require('node:child_process');
 const { changedFiles, snapshotTree, undoFiles, writeProgress, readProjectRules } = require('./src/continuity');
 
+let features = [], featureHandlers = {};
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 // Runs a read-only CLI command and resolves with stdout (used for `codex debug models`).
 const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
@@ -65,6 +66,11 @@ function scoped(memento) {
 function activeFile() {
   const uri = vscode.window.activeTextEditor?.document?.uri, cwd = root();
   return uri?.scheme === 'file' && cwd && uri.fsPath.startsWith(cwd + path.sep) ? path.relative(cwd, uri.fsPath).split(path.sep).join('/') : '';
+}
+
+// What a feature module gets: the engine, the panel and VS Code.
+function featureCtx() {
+  return { engine, post, pushState, root, vscode, context: ctx, settings, notify: msg => vscode.window.showInformationMessage(msg) };
 }
 
 function pushState() {
@@ -129,11 +135,18 @@ function notifyDone(cwd) {
   notifyJob(engine.view(cwd).job);
 }
 
+// Panel feature scripts and styles: every file in media/features, loaded in name order.
+function featureFiles(ext) {
+  try { return fs.readdirSync(path.join(ctx.extensionPath, 'media', 'features')).filter(f => f.endsWith(ext)).sort().map(f => 'features/' + f); } catch { return []; }
+}
+
 function html(webview) {
   const uri = f => webview.asWebviewUri(vscode.Uri.file(path.join(ctx.extensionPath, 'media', f))).toString();
   const nonce = randomBytes(16).toString('base64');
   return fs.readFileSync(path.join(ctx.extensionPath, 'media', 'panel.html'), 'utf8')
     .replaceAll('{{CSP}}', webview.cspSource).replaceAll('{{NONCE}}', nonce)
+    .replaceAll('{{FEATURES}}', ['dc.js', ...featureFiles('.js')].map(f => '<script nonce="' + nonce + '" src="' + uri(f) + '"></script>').join(''))
+    .replaceAll('{{FEATURE_STYLES}}', featureFiles('.css').map(f => '<link rel="stylesheet" href="' + uri(f) + '">').join(''))
     .replaceAll('{{TEAM}}', uri('team.js')).replaceAll('{{STYLE}}', uri('panel.css')).replaceAll('{{SCRIPT}}', uri('panel.js'));
 }
 
@@ -184,6 +197,7 @@ function install(profileId) {
 
 async function onMessage(m) {
   const cwd = root();
+  if (featureHandlers[m?.type]) return featureHandlers[m.type](m, featureCtx());
   switch (m?.type) {
     case 'ready': viewReady = true;
       post('log', { entries: cwd ? engine.log(cwd) : [] }); pushState(); engine.refreshUsage(false).then(pushState);
@@ -299,7 +313,13 @@ async function onMessage(m) {
 
 function activate(context) {
   ctx = context;
+  const { loadFeatures, wire } = require('./src/features');
+  const { createHooks } = require('./src/hooks');
+  const hooks = createHooks();
+  features = loadFeatures();
+  featureHandlers = wire(features, hooks);
   engine = createEngine({
+    hooks,
     store: scoped(context.workspaceState),
     global: scoped(context.globalState),
     run: runCli,
@@ -321,6 +341,8 @@ function activate(context) {
       pushState();
     }
   });
+
+  for (const f of features) if (f.activate) { try { f.activate(featureCtx()); } catch (e) { console.error('[dualcode feature ' + f.id + ']', e); } }
 
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   statusItem.command = 'dualcode.open';

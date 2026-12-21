@@ -81,6 +81,18 @@ const entries = [
 ];
 
 const report = entries.at(-1);
+const COST = { accounts: [{ account: 'Claude', label: 'Claude Opus', deltas: [{ label: 'Current session', delta: 6, reset: false }, { label: 'Weekly · All models', delta: 1, reset: false }, { label: 'Weekly · Opus only', delta: 3, reset: false }] },
+  { account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 2, reset: false }] }], tokens: { read: 182000, cached: 165600, written: 6400 }, durationMs: 4 * 60000 };
+const hf = [{ path: 'src/usage.js', status: 'modified' }, { path: 'media/panel.css', status: 'modified' }, { path: 'media/panel.js', status: 'modified' }, { path: 'test/usage.test.js', status: 'added' }, { path: 'docs/old-notes.md', status: 'deleted' }];
+const HISTORY = [
+  { id: 'h1', goal: 'Redesign the usage panel so it matches the plan page, and route workers away from the lead account above 80%.', mode: 'workflow', startedAt: now - 2 * H - 4 * 60000, endedAt: now - 2 * H, outcome: 'done',
+    result: report.text + '\n- Parser handles both CLIs\n- Router skips full windows', firstLook: 'The usage tab.', deferred: ['Publish the VSIX'], files: hf, cost: COST,
+    packages: [{ goal: 'Parse plan windows from each CLI', by: 'haiku', status: 'done' }, { goal: 'Account cards with reset countdowns', by: 'codex', status: 'done' }, { goal: 'Route around full per-model windows', by: 'haiku', status: 'done' }] },
+  { id: 'h2', goal: 'Publish version 0.6.0 to Open VSX', mode: 'workflow', startedAt: now - 26 * H, endedAt: now - 26 * H + 9 * 60000, outcome: 'blocked', result: 'The Open VSX token is missing. Add it as `OVSX_PAT`, then resume.', files: [], cost: { accounts: [], tokens: { read: 41000, cached: 30000, written: 1200 }, durationMs: 9 * 60000 }, packages: [] },
+  { id: 'h3', goal: 'Why does the weekly bar look lower than on claude.ai?', mode: 'direct', startedAt: now - 30 * H, endedAt: now - 30 * H + 60000, outcome: 'answered', result: 'The panel showed **workspace** totals before, which is why it looked lower.', files: [], cost: { accounts: [{ account: 'Claude', label: 'Claude Sonnet', deltas: [{ label: 'Current session', delta: 1, reset: false }] }], tokens: { read: 9000, cached: 6000, written: 500 }, durationMs: 60000 }, packages: [] },
+  { id: 'h4', goal: 'Rename every "profile" to "model" across the extension, the settings schema and the README, keeping the old setting keys working for one release', mode: 'workflow', startedAt: now - 3 * 24 * H, endedAt: now - 3 * 24 * H + 22 * 60000, outcome: 'stopped', result: '', files: hf.slice(0, 2), cost: { accounts: [{ account: 'Codex', label: 'Codex', deltas: [{ label: 'Current session', delta: 4, reset: false }] }], tokens: null, durationMs: 22 * 60000 }, packages: [{ goal: 'Rename in source', by: 'codex', status: 'work' }] },
+  { id: 'h5', goal: 'Add a CHANGELOG entry', mode: 'workflow', startedAt: now - 6 * 24 * H, endedAt: now - 6 * 24 * H + 120000, outcome: 'closed', result: '', files: [], cost: null, packages: [] }];
+const withCost = { ...report, cost: COST };
 const harness = theme => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 :root{${Object.entries(THEMES[theme].vars).map(([k, v]) => `--vscode-${k}:${v}`).join(';')};--vscode-font-family:-apple-system,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;--vscode-editor-font-family:"SF Mono",Menlo,"DejaVu Sans Mono",monospace}
 html,body{background:${THEMES[theme].bg}}</style><link rel="stylesheet" href="panel.css"></head><body>
@@ -99,7 +111,10 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
       usage: { tab: 'usage', state, entries },
       team: { tab: 'team', state, entries },
       'team-form': { tab: 'team', state, entries, after: () => { document.querySelector('[data-addmodel]').click(); } },
-      report: { tab: 'session', state: { ...state, running: false, undo: { available: true, entryId: 'r1', count: 10 }, job: { ...state.job, finished: true } }, entries: [entries[0], report, { kind: 'changes', id: 'c1', undone: true, files: report.files.slice(0, 3) }] },
+      report: { tab: 'session', state: { ...state, running: false, undo: { available: true, entryId: 'r1', count: 10 }, job: { ...state.job, finished: true } }, entries: [entries[0], withCost, { kind: 'changes', id: 'c1', undone: true, files: report.files.slice(0, 3) }, { kind: 'cost', cost: { ...COST, accounts: COST.accounts.slice(1) } }] },
+      history: { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY },
+      'history-detail': { tab: 'history', state: { ...state, running: false, historyCount: 5 }, entries: [], history: HISTORY, after: () => { document.querySelector('[data-hopen]').click(); } },
+      'history-empty': { tab: 'history', state: { ...state, running: false, historyCount: 0 }, entries: [], history: [] },
       empty: { tab: 'session', state: { ...state, running: false, job: null, stats: {}, accounts: { ...state.accounts, codex: { installed: true, connected: false, detail: 'Sign in required', windows: [] }, claude: { ...state.accounts.claude, installed: false, connected: false, windows: [] } } }, entries: [] },
       approve: { tab: 'session', state: { ...state, running: false, canResume: false, job: { ...state.job, status: 'Plan ready for your approval · 3 packages', next: 'Approve the plan to start building, or describe what to change.',
         awaitingApproval: true, workflow: { phase: 'approve', packages: [
@@ -113,11 +128,11 @@ ${fs.readFileSync(path.join(media, 'panel.html'), 'utf8').split('<body>')[1].spl
         { kind: 'route', profile: 'sonnet', phase: 'direct', text: 'first choice for supervisor · continues its own session (cached context)' },
         { kind: 'agent', profile: 'sonnet', text: 'It reads the same window. The panel showed **workspace** totals before, which is why it looked lower.\n\nCheck it with:\n```sh\nclaude auth status --json\n```\n- Current session resets every 5 hours\n- Weekly resets on your plan day' }] }
     })) {
-      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form'].includes(name)) continue;
+      if (theme === 'light' && !['session', 'usage', 'report', 'approve', 'team', 'team-form', 'history', 'history-detail'].includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: 340, height: 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto' });
       await page.goto('file://' + file);
-      await page.evaluate(({ s, e }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); }, { s: setup.state, e: setup.entries });
+      await page.evaluate(({ s, e, h }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); if (h) window.postMessage({ type: 'history', items: h }, '*'); }, { s: setup.state, e: setup.entries, h: setup.history });
       await page.waitForTimeout(700);
       if (name === 'session') { await page.click('.pk[data-i="0"] .pk-head'); await page.waitForTimeout(100); }
       if (setup.after) { await page.evaluate(setup.after); await page.waitForTimeout(200); }

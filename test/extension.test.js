@@ -65,6 +65,21 @@ test('activates, renders the webview and runs a task end to end', async () => {
   assert.ok(entries.some(e => e.kind === 'agent' && /plain answer/.test(e.text)));
   const after = posted.filter(m => m.type === 'state').at(-1).state;
   assert.equal(after.stats.fake.turns, 1, 'workspace stats recorded');
+  assert.equal(after.historyCount, 1);
+  // History: the answered chat is listed; clearing asks first (modal) and sends the empty list.
+  await onMessage({ type: 'history' });
+  const listed = posted.filter(m => m.type === 'history').at(-1).items;
+  assert.deepEqual(listed.map(h => [h.goal, h.outcome]), [['Say hi', 'answered']]);
+  notices.length = 0;
+  await onMessage({ type: 'forgetHistory' });
+  assert.equal(notices.at(-1).args[1].modal, true);
+  await onMessage({ type: 'history' });
+  assert.equal(posted.filter(m => m.type === 'history').at(-1).items.length, 1, 'declined: nothing cleared');
+  const ask = fake.window.showWarningMessage;
+  fake.window.showWarningMessage = async () => 'Clear';
+  await onMessage({ type: 'forgetHistory' });
+  fake.window.showWarningMessage = ask;
+  assert.deepEqual(posted.filter(m => m.type === 'history').at(-1).items, []);
   ext.deactivate();
 });
 

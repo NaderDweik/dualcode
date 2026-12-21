@@ -491,3 +491,6 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 #dc-composer .qc-chip.on, #dc-composer .tk-chip.on { color: var(--fg); border-color: var(--vscode-focusBorder); background: var(--raise-2); }
 #dc-composer .eco-o[aria-checked="true"] { color: var(--fg); background: var(--raise-2); border-color: var(--vscode-focusBorder); }
 #dc-composer .eco-o:hover, #dc-composer .tm-chip:hover, #dc-composer .qc-chip:hover, #dc-composer .tk-chip:hover { color: var(--fg); background: var(--raise-2); }
+
+/* Feature sections in the Team tab keep the same rhythm as the built-in ones. */
+#team > section > .section-head:first-child { margin-top: var(--s5); }

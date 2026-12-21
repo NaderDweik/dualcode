@@ -2,7 +2,7 @@
   "name": "dualcode",
   "displayName": "DualCode",
   "description": "Run Claude Code, Codex, Gemini CLI and any coding CLI as one team: role-based routing across your subscriptions, real plan usage, and work that survives limits.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {

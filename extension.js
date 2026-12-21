@@ -77,7 +77,7 @@ function activeFile() {
 
 // What a feature module gets: the engine, the panel and VS Code.
 function featureCtx() {
-  return { engine, post, prefill, pushState, root, vscode, context: ctx, settings, notify: msg => vscode.window.showInformationMessage(msg) };
+  return { engine, post, pushState, root, vscode, context: ctx, settings, run: runCli, prefill, notify: msg => vscode.window.showInformationMessage(msg) };
 }
 
 function pushState() {
@@ -112,26 +112,43 @@ function statusText(v) {
   return { text, tooltip: lines.concat('Click to open DualCode').join('\n\n') };
 }
 
+let flash = null; // { text, until }: the status bar shows "Done" once when a task finishes verified
 function updateStatus() {
   if (!statusItem || !engine) return;
   const s = statusText(engine.view(root()));
+  if (flash && Date.now() < flash.until) s.text = flash.text; else flash = null;
   statusItem.text = s.text;
   statusItem.tooltip = new vscode.MarkdownString(s.tooltip);
 }
 
-// Pure: the notice for a job that needs attention, or null when there is none.
-function notifyText(job) {
+// Pure: the notice for a job that needs attention, or null when there is none. `facts` (optional) adds the summary of a finished task.
+function notifyText(job, facts) {
   if (!job) return null;
   const goal = clip(job.goal);
   if (job.workflow?.phase === 'blocked') return { level: 'warning', text: 'DualCode is blocked: ' + goal };
-  if (job.finished) return { level: 'info', text: 'DualCode finished: ' + goal };
+  if (job.finished) return { level: 'info', text: 'DualCode finished: ' + goal + doneSummary(facts) };
   if (job.workflow?.phase === 'approve') return { level: 'info', text: 'DualCode has a plan ready for your approval: ' + goal };
   if (job.wake) return { level: 'info', text: 'DualCode is waiting for plan capacity and resumes at ' + hhmm(job.wake) };
   return null;
 }
 
-function notifyJob(job) {
-  const n = notifyText(job);
+// " · 4 packages verified · 5 files · 4 min" from the task's history record.
+function doneSummary(f) {
+  if (!f) return '';
+  const parts = [];
+  if (f.packages) parts.push(f.packages + ' package' + (f.packages === 1 ? '' : 's') + ' verified');
+  if (f.files) parts.push(f.files + ' file' + (f.files === 1 ? '' : 's'));
+  if (f.ms >= 1000) parts.push(f.ms < 60000 ? Math.round(f.ms / 1000) + ' s' : Math.round(f.ms / 60000) + ' min');
+  return parts.length ? ' · ' + parts.join(' · ') : '';
+}
+function doneFacts(cwd) {
+  const h = engine.history(cwd)[0], job = engine.view(cwd).job;
+  if (!h || h.outcome !== 'done') return null;
+  return { packages: (job?.workflow?.packages || []).filter(p => p.status === 'done').length, files: h.files?.length || 0, ms: h.cost?.durationMs || h.endedAt - h.startedAt };
+}
+
+function notifyJob(job, facts) {
+  const n = notifyText(job, facts);
   if (!n) return;
   const show = n.level === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
   Promise.resolve(show(n.text, 'Open')).then(choice => { if (choice === 'Open') vscode.commands.executeCommand('dualcode.open'); });
@@ -139,8 +156,10 @@ function notifyJob(job) {
 
 // A finished, blocked or waiting task is easy to miss when the panel is hidden.
 function notifyDone(cwd) {
+  const facts = doneFacts(cwd);
+  if (facts && !engine.view(cwd).job?.workflow?.phase?.startsWith('block')) { flash = { text: '$(check) Done · ' + (facts.ms >= 60000 ? Math.round(facts.ms / 60000) + ' min' : Math.max(1, Math.round(facts.ms / 1000)) + ' s'), until: Date.now() + 6000 }; updateStatus(); setTimeout(updateStatus, 6100); }
   if (view?.visible || vscode.workspace.getConfiguration('dualcode').get('notifyWhenDone') === false) return;
-  notifyJob(engine.view(cwd).job);
+  notifyJob(engine.view(cwd).job, facts);
 }
 
 // Panel feature scripts and styles: every file in media/features, loaded in name order.
@@ -403,4 +422,4 @@ function activate(context) {
 
 function deactivate() { clearInterval(pollTimer); clearInterval(statusTimer); engine?.dispose(); }
 
-module.exports = { activate, deactivate, _statusText: statusText, _notifyText: notifyText, _notifyJob: notifyJob };
+module.exports = { activate, deactivate, _statusText: statusText, _notifyText: notifyText, _notifyJob: notifyJob, _doneSummary: doneSummary };

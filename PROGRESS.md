@@ -1,3 +1,32 @@
+# DualCode 0.8 — all 48 PM features (GOAT run, started 2026-12-22)
+
+Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26-31, context #32-35, integrations #36-41, delight #42-46, safety #47-48) with Claude (Opus lead, Sonnet builders/supervisors, Haiku workers) and Codex (gpt-6.3-astra high via `codex exec` in its own worktree) as builders. Never push/publish.
+
+## Decisions
+- Feature bus first (5885c74): engine hooks route/prompt/result/taskEnd/view (src/hooks.js), src/features/*.js and media/features/*.{js,css} auto-loaded, panel hook points (top, composer, empty, usage, team, package, taskActions, plan, report, message, action:*). Lets 5 builders work in parallel with few conflicts.
+- Shared rules for builders: scratchpad briefs/COMMON.md. Builders never edit version/CHANGELOG/README; the lead does.
+- Codex workers cannot commit inside their sandbox; the lead reviews and commits their worktrees.
+- Supervision: one Sonnet cross-package review per wave (not per package) plus the lead's own diff/screenshot review — same safety, far fewer tokens.
+- Not building LLMLingua-style prompt compression (research: hurts coding-agent accuracy).
+- Budget at start: Claude session 36% / weekly 9%; Codex session 13% / weekly 19%.
+
+## Packages
+| Wave | Pkg | Features | Builder | Status |
+|---|---|---|---|---|
+| 0 | bus | plugin layer | Opus | done |
+| 1 | W1 eco-core | 1 2 3 13 14 15 20 | Sonnet | running |
+| 1 | W2 eco-io | 6 7 8 10 11 12 | Codex | running |
+| 1 | W3 tokens | 17 18 19 28 29 | Sonnet | running |
+| 1 | W4 control | 21 22 25 | Sonnet | running |
+| 1 | W5 context | 4 5 9 16 | Codex | running |
+| 2 | W6 diffs | 23 24 | Sonnet | todo |
+| 2 | W7 memory | 30 32 33 34 35 | Sonnet | todo |
+| 2 | W8 integrations | 36 37 38 39 40 41 | Codex | todo |
+| 2 | W9 delight | 42 43 44 45 46 | Sonnet | todo |
+| 3 | W10 plans | 26 27 31 | Codex | todo |
+| 3 | W11 safety | 47 48 | Codex | todo |
+| 3 | final | version 0.8.0, changelog, README, review, real run, taste pass | Opus | todo |
+
 # DualCode 0.6 — progress
 
 Goal: build all ten enhancements as 0.6.0: real smoke run, undo a task, parallel packages in git worktrees, live per-package output, cost per task, in-panel team editor, more CLI adapters, task history, quick actions, Getting Started walkthrough, demo GIF.

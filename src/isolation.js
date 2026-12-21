@@ -1,0 +1,176 @@
+'use strict';
+
+// Git worktree isolation for parallel packages. Every function resolves to {ok, ...} and never throws.
+// The user's index and files are never touched: snapshots use a throwaway index file inside .git.
+
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DIR = 'dualcode-worktrees';
+const SHARED = ['node_modules', '.venv', 'venv', 'vendor', '.bundle'];
+const IDENT = { GIT_AUTHOR_NAME: 'DualCode', GIT_AUTHOR_EMAIL: 'dualcode@localhost', GIT_COMMITTER_NAME: 'DualCode', GIT_COMMITTER_EMAIL: 'dualcode@localhost' };
+const rand = () => crypto.randomBytes(4).toString('hex');
+
+function git(args, { cwd, env, input, timeout = 120000 } = {}) {
+  return new Promise(resolve => {
+    try {
+      const child = execFile('git', ['-c', 'core.quotepath=off', '-c', 'commit.gpgsign=false', ...args],
+        { cwd, timeout, maxBuffer: 1 << 29, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } },
+        (err, out, errOut) => resolve({ ok: !err, out: String(out || ''), err: String(errOut || (err && err.message) || ''), code: err ? err.code : 0 }));
+      child.stdin.on('error', () => {});
+      child.stdin.end(input == null ? undefined : input);
+    } catch (e) { resolve({ ok: false, out: '', err: String(e.message || e), code: -1 }); }
+  });
+}
+const fail = (error) => ({ ok: false, error: String(error || '').trim().slice(0, 400) });
+const rel = p => p.split(path.sep).join('/');
+
+// Runs fn with a private index file (seeded from `from`, or empty) and removes it afterwards.
+async function withIndex(gitdir, cwd, from, fn) {
+  const file = path.join(gitdir, 'dualcode-index-' + rand());
+  const env = { GIT_INDEX_FILE: file };
+  try {
+    if (from) { const r = await git(['read-tree', from], { cwd, env }); if (!r.ok) return fail(r.err); }
+    return await fn(env);
+  } finally { try { fs.rmSync(file, { force: true }); } catch {} }
+}
+
+async function snapshot(root, gitdir, from) {
+  return withIndex(gitdir, root, from, async env => {
+    const add = await git(['add', '-A'], { cwd: root, env });
+    if (!add.ok) return fail(add.err);
+    const wt = await git(['write-tree'], { cwd: root, env });
+    return wt.ok ? { ok: true, tree: wt.out.trim() } : fail(wt.err);
+  });
+}
+
+async function baseCommit(cwd) {
+  try {
+    const top = await git(['rev-parse', '--show-toplevel', '--show-prefix', '--absolute-git-dir'], { cwd });
+    if (!top.ok) return fail(top.err);
+    const [root, prefix, gitdir] = top.out.split('\n');
+    if (!root || !gitdir) return fail('not a git folder');
+    const head = await git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root });
+    const parent = head.ok ? head.out.trim() : '';
+    const snap = await snapshot(root, gitdir, parent ? 'HEAD' : '');
+    if (!snap.ok) return snap;
+    const c = await git(['commit-tree', snap.tree, ...(parent ? ['-p', parent] : []), '-m', 'dualcode base'], { cwd: root, env: IDENT });
+    if (!c.ok) return fail(c.err);
+    return { ok: true, root, prefix: prefix || '', gitdir, base: c.out.trim(), tree: snap.tree };
+  } catch (e) { return fail(e.message); }
+}
+
+// An ignored name (node_modules, .env …) only exists in the main tree, so the worktree gets a symlink to it.
+async function share(info, dir, links) {
+  const sub = info.prefix.replace(/\/$/, '');
+  const bases = sub ? [sub, ''] : [''];
+  const link = async (relPath, ok) => {
+    const from = path.join(info.root, relPath), to = path.join(dir, relPath);
+    try {
+      if (!ok || !fs.existsSync(from) || fs.existsSync(to) || fs.lstatSync(from).isSymbolicLink()) return;
+      if ((await git(['ls-files', '--', relPath], { cwd: info.root })).out.trim()) return;
+      if (!(await git(['check-ignore', '-q', '--no-index', relPath], { cwd: info.root })).ok) return;
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.symlinkSync(from, to);
+      links.push(rel(relPath));
+    } catch {}
+  };
+  for (const b of bases) for (const n of SHARED) await link(path.join(b, n), true);
+  try {
+    for (const n of fs.readdirSync(path.join(info.root, sub))) if (/^\.env(\..+)?$/.test(n)) await link(path.join(sub, n), true);
+  } catch {}
+}
+
+async function create(info, label = 'pkg') {
+  try {
+    const name = String(label).replace(/[^\w.-]+/g, '-').slice(0, 30) + '-' + rand();
+    const container = path.join(info.gitdir, DIR);
+    const dir = path.join(container, name);
+    fs.mkdirSync(container, { recursive: true });
+    const r = await git(['worktree', 'add', '--detach', dir, info.base], { cwd: info.root });
+    if (!r.ok) return fail(r.err);
+    try { fs.writeFileSync(path.join(container, name + '.pid'), String(process.pid)); } catch {}
+    const links = [];
+    await share(info, dir, links);
+    const cwd = path.join(dir, info.prefix.replace(/\/$/, ''));
+    try { fs.mkdirSync(cwd, { recursive: true }); } catch {}
+    return { ok: true, dir, cwd, links, base: info.base, tree: info.tree, root: info.root, prefix: info.prefix, gitdir: info.gitdir };
+  } catch (e) { return fail(e.message); }
+}
+
+// What the worker changed under its folder, as a binary-safe patch against the base (paths relative to the repo root).
+async function collect(wt) {
+  try {
+    const snap = await withIndex(wt.gitdir, wt.dir, wt.base, async env => {
+      const add = await git(['add', '-A'], { cwd: wt.dir, env });
+      if (!add.ok) return fail(add.err);
+      // A symlinked folder is not matched by a `node_modules/` ignore rule, so drop the links from the snapshot explicitly.
+      if (wt.links.length) await git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...wt.links.map(l => ':(literal)' + l)], { cwd: wt.dir, env });
+      const w = await git(['write-tree'], { cwd: wt.dir, env });
+      return w.ok ? { ok: true, tree: w.out.trim() } : fail(w.err);
+    });
+    if (!snap.ok) return snap;
+    const scope = [wt.prefix ? ':(literal)' + wt.prefix.replace(/\/$/, '') : '.'];
+    const patch = await git(['diff', '--binary', '--no-ext-diff', '--no-color', wt.tree, snap.tree, '--', ...scope], { cwd: wt.dir });
+    if (!patch.ok) return fail(patch.err);
+    const names = await git(['diff', '--name-only', '-z', wt.tree, snap.tree, '--', ...scope], { cwd: wt.dir });
+    return { ok: true, patch: patch.out, files: names.out.split('\0').filter(Boolean) };
+  } catch (e) { return fail(e.message); }
+}
+
+// Lands a patch in the main working tree only (no index, no 3-way): a patch that does not fit cleanly is a conflict.
+async function apply(info, patch, files = []) {
+  try {
+    if (!patch) return { ok: true, files };
+    const flags = ['apply', '--binary', '--whitespace=nowarn'];
+    const check = await git([...flags, '--check', '-'], { cwd: info.root, input: patch });
+    if (!check.ok) return { ok: false, conflict: true, files, error: check.err.trim().slice(0, 400) };
+    const r = await git([...flags, '-'], { cwd: info.root, input: patch });
+    return r.ok ? { ok: true, files } : { ok: false, conflict: true, files, error: r.err.trim().slice(0, 400) };
+  } catch (e) { return fail(e.message); }
+}
+
+async function remove(wt) {
+  try {
+    const dir = wt.dir;
+    // Symlinks go first so nothing can ever be deleted through them.
+    for (const l of wt.links || []) { try { const p = path.join(dir, l); if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p); } catch {} }
+    const r = await git(['worktree', 'remove', '--force', dir], { cwd: wt.root });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(dir + '.pid', { force: true }); } catch {}
+    await git(['worktree', 'prune'], { cwd: wt.root });
+    return { ok: r.ok || !fs.existsSync(dir) };
+  } catch (e) { return fail(e.message); }
+}
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+// Crash safety: delete worktrees an earlier session left behind (skipping any whose owner process is still running).
+async function prune(cwd) {
+  try {
+    const top = await git(['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd });
+    if (!top.ok) return { ok: true, removed: 0 };
+    const [root, gitdir] = top.out.split('\n');
+    const container = path.join(gitdir, DIR);
+    let removed = 0;
+    for (const name of fs.existsSync(container) ? fs.readdirSync(container) : []) {
+      if (name.endsWith('.pid')) continue;
+      let pid = 0; try { pid = Number(fs.readFileSync(path.join(container, name + '.pid'), 'utf8')) || 0; } catch {}
+      if (pid && pid !== process.pid && alive(pid)) continue;
+      const dir = path.join(container, name);
+      let st; try { st = fs.lstatSync(dir); } catch { continue; }
+      if (!st.isDirectory()) continue;
+      // Unlink any symlinks at the shallow levels git would otherwise have to walk past.
+      const unlink = d => { try { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isSymbolicLink()) fs.unlinkSync(path.join(d, e.name)); } catch {} };
+      unlink(dir);
+      await git(['worktree', 'remove', '--force', dir], { cwd: root });
+      try { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(dir + '.pid', { force: true }); removed++; } catch {}
+    }
+    await git(['worktree', 'prune'], { cwd: root });
+    return { ok: true, removed };
+  } catch (e) { return fail(e.message); }
+}
+
+module.exports = { baseCommit, create, collect, apply, remove, prune };

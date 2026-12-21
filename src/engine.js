@@ -7,13 +7,14 @@ const { rank, nextCapacity } = require('./router');
 const { merge, streamWindows, CLAUDE_WINDOWS } = require('./usage');
 const { workflowPrompt, directPrompt, RECOVERY } = require('./playbook');
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan } = require('./workflow');
+const isolation = require('./isolation');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {
-  const { store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '',
+  const { store, global, run, probe, git = async () => [], snapshot = async () => null, undoFiles = async () => [], progress = async () => {}, rules = async () => '', isolate = isolation,
     config, now = () => Date.now(), emit = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   let active = null, timer = null, probing = null;
   const k = { job: cwd => 'job:v2:' + cwd, memory: cwd => 'memory:v2:' + cwd, stats: cwd => 'stats:v2:' + cwd, log: cwd => 'log:v2:' + cwd, undo: cwd => 'undo:v1:' + cwd };
@@ -139,8 +140,10 @@ function createEngine(deps) {
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
   }
 
-  async function perform(runState, step) {
-    const { job, cwd, controller } = runState;
+  async function perform(runState, step, options = {}) {
+    const { job, controller } = runState;
+    const cwd = options.worktree ? options.worktree.cwd : runState.cwd;
+    const home = runState.cwd;
     const cfg = config();
     const exclude = new Set();
     let recovery = !!job.pending[step.id];
@@ -156,12 +159,12 @@ function createEngine(deps) {
       const { profile: p, reason } = ranked[0];
       attempts++;
       if (recovery && !job.changes?.length) job.changes = await git(cwd);
-      const prompt = await buildPrompt(runState, step, p, recovery);
+      const prompt = await buildPrompt(runState, step, p, recovery, cwd);
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
       if (controller.signal.aborted) throw Error(STOPPED);
-      emit('running', { cwd, profile: p.id, role: step.role, phase: step.phase, index: step.index, reason });
-      log(cwd, { kind: 'route', profile: p.id, role: step.role, phase: step.phase, index: step.index, text: reason });
+      emit('running', { cwd: home, profile: p.id, role: step.role, phase: step.phase, index: step.index, reason });
+      log(home, { kind: 'route', profile: p.id, role: step.role, phase: step.phase, index: step.index, text: reason + (options.worktree ? ' · in its own worktree' : '') });
       runState.inUse.set(p.account, (runState.inUse.get(p.account) || 0) + 1);
       const live = job.mode !== 'direct' && step.index != null;
       if (live) tailReset(step, p);
@@ -172,22 +175,22 @@ function createEngine(deps) {
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
             if (live) {
-              if (type === 'message') tailAppend(cwd, step, p, data.text);
-              else if (type === 'command') tailAppend(cwd, step, p, '$ ' + data.command);
-              else if (type === 'tool') tailAppend(cwd, step, p, data.name + (data.detail ? ' · ' + data.detail : ''));
+              if (type === 'message') tailAppend(home, step, p, data.text);
+              else if (type === 'command') tailAppend(home, step, p, '$ ' + data.command);
+              else if (type === 'tool') tailAppend(home, step, p, data.name + (data.detail ? ' · ' + data.detail : ''));
             }
-            if (type === 'message') { if (job.mode === 'direct') log(cwd, { kind: 'agent', profile: p.id, text: data.text }); }
-            else if (type === 'command') log(cwd, { kind: 'command', id: data.id, profile: p.id, text: data.command, status: 'running' });
-            else if (type === 'command-update') updateEntry(cwd, data.id, { output: data.output, exitCode: data.exitCode, status: data.status });
-            else if (type === 'tool') log(cwd, { kind: 'tool', profile: p.id, text: data.name + (data.detail ? ' · ' + data.detail : '') });
+            if (type === 'message') { if (job.mode === 'direct') log(home, { kind: 'agent', profile: p.id, text: data.text }); }
+            else if (type === 'command') log(home, { kind: 'command', id: data.id, profile: p.id, text: data.command, status: 'running' });
+            else if (type === 'command-update') updateEntry(home, data.id, { output: data.output, exitCode: data.exitCode, status: data.status });
+            else if (type === 'tool') log(home, { kind: 'tool', profile: p.id, text: data.name + (data.detail ? ' · ' + data.detail : '') });
           }
         });
       } finally {
-        if (live) tailFlush(cwd, step.index);
+        if (live) tailFlush(home, step.index);
         const n = (runState.inUse.get(p.account) || 1) - 1;
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
-      await record(cwd, p, result);
+      await record(home, p, result);
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
       if (result.ok) return { result, p, rolled: prompt.rolled };
 
@@ -195,16 +198,16 @@ function createEngine(deps) {
       if (result.limit) {
         const until = await markLimit(p, result);
         exclude.add(p.account);
-        log(cwd, { kind: 'notice', profile: p.id, text: p.label + ' hit its plan limit' + (until ? ' until ' + new Date(until).toISOString() : '') + (auto ? '. Handing the step to the next account.' : '.') });
+        log(home, { kind: 'notice', profile: p.id, text: p.label + ' hit its plan limit' + (until ? ' until ' + new Date(until).toISOString() : '') + (auto ? '. Handing the step to the next account.' : '.') });
         if (!auto) { const e = Error(p.label + ' hit its plan limit.'); e.capacity = true; throw e; }
       } else if (result.missing || result.authError) {
         await setAccount(p.account, result.incompatible ? { installed: true, compatible: false, connected: false, detail: 'Not compatible' } : result.missing ? { installed: false, connected: false, detail: 'Not installed' } : { connected: false, detail: 'Sign in required' });
         exclude.add(p.account);
-        log(cwd, { kind: 'notice', profile: p.id, text: p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
+        log(home, { kind: 'notice', profile: p.id, text: p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
         if (!auto) throw Error(p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in. Use Connect on its account card.'));
       } else {
         exclude.add(p.id);
-        log(cwd, { kind: 'error', profile: p.id, text: p.label + (result.stalled ? ' stalled. ' : ' stopped with an error. ') + (result.error || '').slice(0, 400) });
+        log(home, { kind: 'error', profile: p.id, text: p.label + (result.stalled ? ' stalled. ' : ' stopped with an error. ') + (result.error || '').slice(0, 400) });
         if (!auto || attempts >= cfg.maxAttempts) throw Error(p.label + ' could not finish this step: ' + (result.error || 'no completion event').slice(0, 300));
       }
       // Whatever the next profile is, it must reconcile with any partial edits the failed run left behind.
@@ -213,8 +216,8 @@ function createEngine(deps) {
     }
   }
 
-  async function buildPrompt(runState, step, p, recovery) {
-    const { job, cwd } = runState;
+  async function buildPrompt(runState, step, p, recovery, cwd = runState.cwd) {
+    const { job } = runState;
     const cfg = config();
     const projectRules = cfg.useProjectRules ? await rules(cwd) : '';
     const rec = recovery ? RECOVERY + (job.changes?.length ? '\nChanged files: ' + job.changes.slice(0, 40).join(', ') : '') : '';
@@ -250,8 +253,23 @@ function createEngine(deps) {
         }
         break;
       }
-      const outcomes = await Promise.allSettled(steps.map(async step => {
-        const { p, result, rolled } = await perform(runState, step);
+      const handle = async (step, wt) => {
+        const { p, result, rolled } = await perform(runState, step, { worktree: wt });
+        let landed = null;
+        if (wt) {
+          // Merge this worker's edits into the main folder, one at a time. Anything that does not fit goes back to a serial rerun.
+          landed = await (runState.merging = runState.merging.then(async () => {
+            const got = await isolate.collect(wt);
+            return got.ok ? isolate.apply(runState.base, got.patch, got.files) : got;
+          }));
+          if (!landed.ok) {
+            const pkg = job.workflow.packages[step.index];
+            log(cwd, { kind: 'notice', profile: p.id, text: (pkg?.goal || 'Package ' + (step.index + 1)) + ' overlapped with another package; rebuilding it in the main folder.' });
+            delete job.pending[step.id];
+            await save(runState);
+            return 'rerun';
+          }
+        }
         if (job.mode === 'direct') {
           job.result = result.answer;
           job.native = result.sessionId ? { profile: p.id, id: result.sessionId, contextTokens: result.contextTokens || 0 } : null;
@@ -271,6 +289,7 @@ function createEngine(deps) {
           }
           const w = job.workflow;
           const pkg = w.packages[step.index];
+          if (landed) { pkg.isolated = true; pkg.isolatedFiles = landed.files; }
           const text = step.phase === 'plan' ? 'Plan ready: ' + w.packages.length + ' package' + (w.packages.length === 1 ? '' : 's') + '. ' + (w.summary || '')
             : step.phase === 'final' ? (w.phase === 'done' ? 'Final pass verified the result.' : w.phase === 'work' ? 'Final pass sent one package back for repair.' : 'Final pass found open items.')
             : step.phase === 'review' ? (pkg.status === 'done' ? 'Verified: ' : 'Review found problems: ') + pkg.review
@@ -282,9 +301,25 @@ function createEngine(deps) {
         job.changes = [];
         await save(runState);
         emit('state');
-      }));
+      };
+      // Two or more build steps at once: each gets its own git worktree (folders that are not git repos run as before).
+      const builds = steps.filter(x => x.phase === 'work');
+      runState.base = null;
+      if (builds.length > 1 && cfg.isolateParallel !== false && job.mode !== 'direct') {
+        const base = await isolate.baseCommit(cwd);
+        if (base.ok) runState.base = base;
+      }
+      const isolated = async step => {
+        if (!runState.base || step.phase !== 'work') return handle(step, null);
+        const wt = await isolate.create(runState.base, 'pkg' + step.index);
+        if (!wt.ok) return 'rerun';
+        runState.worktrees.add(wt);
+        try { return await handle(step, wt); } finally { runState.worktrees.delete(wt); await isolate.remove(wt); }
+      };
+      const outcomes = await Promise.allSettled(steps.map(isolated));
       const failure = outcomes.find(r => r.status === 'rejected' && !r.reason.capacity) || outcomes.find(r => r.status === 'rejected');
       if (failure) throw failure.reason;
+      for (let i = 0; i < steps.length; i++) if (outcomes[i].value === 'rerun' && !runState.controller.signal.aborted) await handle(steps[i], null);
       if (job.finished) break;
     }
     if (runState.controller.signal.aborted) throw Error(STOPPED);
@@ -334,7 +369,7 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map() };
+    const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null };
     active = runState;
     if (message.type !== 'resume') tails.clear();
     clearTimer(timer);
@@ -343,6 +378,7 @@ function createEngine(deps) {
     try {
       await save(runState);
       if (automatic) await refreshUsage(true);
+      await isolate.prune(cwd);
       text = await execute(runState);
     } catch (error) {
       const capacity = error.capacity && !runState.controller.signal.aborted;
@@ -353,6 +389,8 @@ function createEngine(deps) {
       try { await save(runState); } catch { text += ' (The checkpoint could not be saved.)'; }
       log(cwd, { kind: job.wake ? 'wait' : runState.controller.signal.aborted ? 'notice' : 'error', text, wake: job.wake || undefined });
     } finally {
+      for (const wt of [...runState.worktrees]) await isolate.remove(wt);
+      runState.worktrees.clear();
       active = null;
       emit('done', { cwd });
       emit('state');

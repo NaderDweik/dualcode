@@ -52,7 +52,7 @@ test('codex: commands, cached tokens and resume arguments', async () => {
   assert.equal(r.ok, true);
   assert.equal(r.answer, 'Codex finished.');
   assert.deepEqual(r.usage, { input: 1000, output: 120, cacheRead: 8000, cacheWrite: 0 });
-  assert.deepEqual(call.argv.slice(0, 4), ['exec', '--sandbox', 'read-only', 'resume']);
+  assert.deepEqual(call.argv.slice(0, 6), ['exec', '--sandbox', 'read-only', '-c', 'approval_policy="never"', 'resume']);
   assert.equal(call.argv.at(-2), 'thread-old');
 });
 

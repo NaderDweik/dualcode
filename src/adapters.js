@@ -86,7 +86,9 @@ const codex = {
     const model = p.model ? ['-m', p.model] : [];
     const effort = p.effort ? ['-c', 'model_reasoning_effort=' + p.effort] : [];
     // --sandbox belongs to `exec`; `exec resume` has no flag of its own, so it goes before the subcommand.
-    return ['exec', '--sandbox', readOnly ? 'read-only' : 'workspace-write', ...effort, ...(session ? ['resume'] : []),
+    // Headless runs have no one to approve an escalation; "never" keeps every command inside the sandbox
+    // instead of Codex rejecting approval requests mid-turn (verified with codex-cli 0.179).
+    return ['exec', '--sandbox', readOnly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"', ...effort, ...(session ? ['resume'] : []),
       '--skip-git-repo-check', '--json', ...model, ...(session ? [session] : []), '-'];
   },
   stdinPrompt: true,
@@ -108,7 +110,7 @@ const codex = {
       const u = e.usage || {};
       const cached = tokens(u.cached_input_tokens);
       // Codex counts cached tokens inside input_tokens; report the uncached part separately.
-      r.usage({ input: Math.max(0, tokens(u.input_tokens) - cached), output: tokens(u.output_tokens), cacheRead: cached, cacheWrite: 0 });
+      r.usage({ input: Math.max(0, tokens(u.input_tokens) - cached), output: tokens(u.output_tokens), cacheRead: cached, cacheWrite: tokens(u.cache_write_input_tokens) });
       r.context(tokens(u.input_tokens));
       r.complete();
     }

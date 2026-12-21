@@ -44,3 +44,30 @@ test('validateList and cleanRoles', () => {
   assert.ok(validateList([{ id: 'a', cli: 'claude', enabled: false }]).length);
   assert.deepEqual(cleanRoles({ lead: ['a', 'a', 'z'] }, [{ id: 'a' }]), { lead: ['a'], supervisor: [], worker: [], reviewer: [] });
 });
+
+test('materialized defaults leave out missing optional CLIs and never write the optional flag', () => {
+  const { defaultList, CLIS, DEFAULT_PROFILES } = require('../src/profiles');
+  const { hasRoles } = require('../src/teamedit');
+  const none = () => '';
+  const list = defaultList(none);
+  assert.deepEqual(list.map(p => p.id), ['opus', 'sonnet', 'haiku', 'codex', 'gemini']);
+  assert.ok(list.every(p => !('optional' in p)));
+  const merged = mergeProfiles([], list.filter(p => p.id !== 'haiku'), none);
+  assert.deepEqual(merged.map(p => p.id), ['opus', 'sonnet', 'codex', 'gemini']);
+  const found = mergeProfiles([], [{ id: 'cursor' }], id => (id === 'cursor-agent' ? '/bin/cursor-agent' : ''));
+  assert.deepEqual(found, [{ id: 'cursor', label: 'Cursor Agent', cli: 'cursor', model: '', roles: ['worker', 'reviewer'] }]);
+  assert.deepEqual(mergeProfiles([], [{ id: 'aider' }], none), [{ id: 'aider' }], 'a missing optional has no base to copy');
+  assert.ok(DEFAULT_PROFILES.some(p => p.optional), 'the defaults themselves keep the flag');
+  assert.ok(CLIS.length);
+  assert.equal(hasRoles({ lead: [], supervisor: [], worker: [], reviewer: [] }), false);
+  assert.equal(hasRoles({}), false);
+  assert.equal(hasRoles({ lead: ['a'] }), true);
+});
+
+test('package.json cli enum equals CLIS', () => {
+  const { CLIS } = require('../src/profiles');
+  const pkg = require('../package.json');
+  const props = Object.values(pkg.contributes.configuration.properties || pkg.contributes.configuration[0]?.properties);
+  const cli = props.find(p => p.items?.properties?.cli).items.properties.cli;
+  assert.deepEqual(cli.enum, CLIS);
+});

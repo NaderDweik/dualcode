@@ -481,7 +481,7 @@
   function topCost(c) {
     let best = null;
     for (const a of c?.accounts || []) for (const d of a.deltas) if (!d.reset && (!best || d.delta > best.d)) best = { d: d.delta, a: a.account };
-    return best ? '≈ +' + best.d + '% ' + best.a : '';
+    return best ? '≈ +' + esc(best.d) + '% ' + esc(best.a) : '';
   }
   function histAgo(t) {
     const m = Math.round((now() - t) / 60000);

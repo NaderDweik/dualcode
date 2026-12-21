@@ -145,6 +145,23 @@ async function remove(wt) {
   } catch (e) { return fail(e.message); }
 }
 
+// Start time of a process in ms (Linux only; 0 when unknown). Field 22 of /proc/<pid>/stat is ticks since boot.
+function procStart(pid) {
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    const btime = Number((fs.readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)/m) || [])[1]);
+    return ticks > 0 && btime > 0 ? btime * 1000 + ticks * 10 : 0;
+  } catch { return 0; }
+}
+const DAY = 864e5;
+// A pid file is trusted only while it is under a day old and its process began before the file was written (a reboot recycles pids).
+function owned(pid, file) {
+  let m; try { m = fs.statSync(file).mtimeMs; } catch { return false; }
+  if (Date.now() - m > DAY) return false;
+  const began = procStart(pid);
+  return !(began && began > m + 2000);
+}
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // Crash safety: delete worktrees an earlier session left behind (skipping any whose owner process is still running).
@@ -158,7 +175,7 @@ async function prune(cwd) {
     for (const name of fs.existsSync(container) ? fs.readdirSync(container) : []) {
       if (name.endsWith('.pid')) continue;
       let pid = 0; try { pid = Number(fs.readFileSync(path.join(container, name + '.pid'), 'utf8')) || 0; } catch {}
-      if (pid && pid !== process.pid && alive(pid)) continue;
+      if (pid && pid !== process.pid && alive(pid) && owned(pid, path.join(container, name + '.pid'))) continue;
       const dir = path.join(container, name);
       let st; try { st = fs.lstatSync(dir); } catch { continue; }
       if (!st.isDirectory()) continue;
@@ -173,4 +190,4 @@ async function prune(cwd) {
   } catch (e) { return fail(e.message); }
 }
 
-module.exports = { baseCommit, create, collect, apply, remove, prune };
+module.exports = { procStart, baseCommit, create, collect, apply, remove, prune };

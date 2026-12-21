@@ -153,7 +153,7 @@ test('signed-out and missing CLIs are skipped; invalid JSON is retried once', as
   const s = scripted({
     plan: (n, p) => (p.id === 'opus' ? { ok: false, authError: true, usage: {}, windows: [], answer: '' } : n === 2 ? ok('sorry, no json') : null)
   });
-  const probe = async p => ({ installed: true, connected: p.cli !== 'claude', windows: [], cli: p.cli });
+  const probe = async p => ({ installed: true, ...(p.cli === 'claude' ? {} : { connected: true }), windows: [], cli: p.cli });
   const { engine, global } = setup({ run: s.run, probe });
   await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
   assert.equal(global.get('accounts:v2').claude.connected, false);
@@ -304,7 +304,6 @@ test('cost: positive deltas per window, unchanged skipped, reset reported, token
     claude: [WIN('five_hour', 'Current session', 40, R1), WIN('seven_day', 'Weekly · All models', 21, R2)],
     codex: [WIN('five_hour', 'Current session', 12, R1)]
   });
-  end();
   await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
   const entry = engine.log('/w').find(e => e.kind === 'result');
   const claude = entry.cost.accounts.find(a => a.account === 'Claude');
@@ -337,7 +336,7 @@ test('history: done, answered and blocked each leave one record, newest first', 
   assert.deepEqual(h.packages.map(p => p.goal), ['Parser', 'Panel']);
   assert.equal(t.engine.view('/w').historyCount, 1);
   await t.engine.launch('/w', { type: 'run', prompt: 'Chat', mode: 'direct', preference: 'auto' });
-  assert.deepEqual(t.engine.history('/w').map(x => x.outcome), ['answered', 'done']);
+  assert.deepEqual(t.engine.history('/w').map(x => x.outcome), ['done'], 'chat turns leave no history record');
   const b = setup({ run: scripted({ plan: () => ok({ blocked: 'Needs a token.' }) }).run });
   await b.engine.launch('/w', { type: 'run', prompt: 'Stuck', mode: 'workflow', preference: 'auto' });
   assert.equal(b.engine.history('/w')[0].outcome, 'blocked');
@@ -376,4 +375,60 @@ test('history: closing an open task records closed; cap is 50; forgetHistory cle
   await u.engine.forgetHistory('/w');
   assert.deepEqual(u.engine.history('/w'), []);
   assert.equal(u.engine.view('/w').historyCount, 0);
+});
+
+// ——— review fixes ———
+const FRESH = { claude: { connected: true, windows: [], checkedAt: '2030-01-01T10:00:00.000Z' }, codex: { connected: true, windows: [], checkedAt: '2030-01-01T10:00:00.000Z' }, gemini: { connected: true, windows: [], checkedAt: '2030-01-01T10:00:00.000Z' } };
+
+test('chat never waits on a usage probe; a new workflow task probes before its baseline and again at the end', async () => {
+  let probes = 0;
+  const probe = async p => { probes++; return { installed: true, connected: true, windows: [], cli: p.cli }; };
+  const chat = setup({ run: scripted().run, probe, accounts: FRESH });
+  await chat.engine.launch('/w', { type: 'run', prompt: 'Hi', mode: 'direct', preference: 'auto' });
+  assert.equal(probes, 0, 'chat: no probe at start or end');
+  await chat.engine.launch('/w', { type: 'run', prompt: 'Hi again', mode: 'direct', preference: 'auto' });
+  assert.equal(probes, 0);
+  const wf = setup({ run: scripted().run, probe, accounts: FRESH });
+  await wf.engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  assert.equal(probes, 6, 'three accounts at the baseline and three at the end');
+});
+
+test('resume does not probe for a baseline', async () => {
+  let probes = 0;
+  const probe = async p => { probes++; return { installed: true, connected: true, windows: [], cli: p.cli }; };
+  const s = scripted({ plan: n => (n === 1 ? { ok: false, error: 'boom', usage: {}, windows: [], answer: '' } : null) });
+  const { engine } = setup({ run: s.run, probe, accounts: FRESH, cfg: { autoResume: false, maxAttempts: 1 } });
+  await engine.launch('/w', { type: 'run', prompt: 'Goal', mode: 'workflow', preference: 'auto' });
+  const before = probes;
+  await engine.launch('/w', { type: 'resume' });
+  assert.equal(probes - before, 3, 'only the end-of-task probe');
+});
+
+test('a forced refresh waits for the probe in flight and then starts a fresh one', async () => {
+  let n = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const probe = async p => { const i = ++n; if (i <= 3) await gate; return { installed: true, connected: true, windows: [], cli: p.cli }; };
+  const { engine } = setup({ run: scripted().run, probe });
+  const first = engine.refreshUsage(false);
+  const forced = engine.refreshUsage(true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(n, 3, 'the forced call has not started its own probes yet');
+  release();
+  await Promise.all([first, forced]);
+  assert.equal(n, 6, 'then three fresh probes');
+});
+
+test('undo keeps its record when nothing was restored, so it can be retried', async () => {
+  const snaps = [{ head: 'h0', files: {}, clean: {} }, { head: 'h0', files: { 'a.js': { s: 'modified', h: '2', b: 'b2' } }, clean: {} }];
+  let n = 0, outcome = 'skipped';
+  const { engine, store } = setup({ run: scripted({ direct: () => undefined }).run, snapshot: async () => snaps[Math.min(n++, 1)],
+    undoFiles: async (cwd, rec) => rec.files.map(f => ({ path: f.path, outcome })) });
+  await engine.launch('/w', { type: 'run', prompt: 'Go', mode: 'direct', preference: 'auto' });
+  await engine.undo('/w');
+  assert.equal(store.get('undo:v1:/w').used, false);
+  assert.equal(engine.view('/w').undo.available, true);
+  assert.match(engine.log('/w').at(-1).text, /Nothing could be restored.*try again/);
+  outcome = 'restored';
+  await engine.undo('/w');
+  assert.equal(store.get('undo:v1:/w').used, true);
 });

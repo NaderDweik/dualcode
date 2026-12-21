@@ -35,23 +35,27 @@ function repo() {
 const worktrees = dir => git(dir, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length - 1;
 
 // Each package's goal names the file its worker writes ("write <file>").
-async function scenario(dir, plan, writes, cfg = {}) {
+async function scenario(dir, plan, writes, cfg = {}, hook = null) {
   const store = memoryStore(), global = memoryStore();
-  const workCwds = [], notices = [];
+  const workCwds = [], notices = [], prompts = [];
+  let engine;
   let started = 0, release; const gate = new Promise(r => { release = r; });
   const run = async (p, prompt, opts) => {
     if (/Assignment: PLAN/.test(prompt)) return ok(plan);
     if (/Assignment: BUILD/.test(prompt)) {
+      prompts.push(prompt);
       const file = prompt.match(/write ([\w-]+\.txt)/)[1];
       workCwds.push({ cwd: opts.cwd, file, live: worktrees(dir) });
       if (cfg.barrier && workCwds.length <= 2) { started++; if (started === 2) release(); await gate; }
+      const hooked = hook && hook(engine, workCwds.length);
+      if (hooked) return hooked;
       fs.writeFileSync(path.join(opts.cwd, file), writes[file] ?? 'from ' + path.basename(opts.cwd) + '\n');
       return ok({ report: 'Done.' });
     }
     if (/Assignment: REVIEW/.test(prompt)) return { ...ok({ pass: true, evidence: 'ok' }), touched: false };
     return { ...ok({ pass: true, report: 'All good.', firstLook: '', deferred: [] }), touched: false };
   };
-  const engine = createEngine({
+  engine = createEngine({
     store, global, run, now: () => Date.UTC(2030, 0, 1, 10),
     probe: async p => ({ installed: true, connected: true, windows: [], checkedAt: new Date(Date.UTC(2030, 0, 1, 10)).toISOString(), cli: p.cli }),
     emit: () => {},
@@ -60,7 +64,7 @@ async function scenario(dir, plan, writes, cfg = {}) {
       useProjectRules: false, usageRefreshMs: 300000, ...cfg })
   });
   await engine.launch(dir, { type: 'run', prompt: 'Build both', mode: 'workflow', preference: 'auto' });
-  return { engine, store, workCwds, log: engine.log(dir) };
+  return { engine, store, workCwds, prompts, log: engine.log(dir) };
 }
 const PLAN = { summary: 'Two.', packages: [
   { goal: 'write one.txt', files: 'one.txt', exclude: '-', check: 'c', scope: ['one.txt'], dependsOn: [] },
@@ -108,4 +112,22 @@ test('isolateParallel: false and a single work step keep today\'s behaviour', as
   const dir2 = repo();
   const one = await scenario(dir2, { summary: 'One.', packages: [PLAN.packages[0]] }, {});
   assert.deepEqual(one.workCwds.map(w => w.cwd), [dir2]);
+});
+
+test('a stopped isolated step restarts cleanly: no pending entry, no recovery text on resume', async () => {
+  const { RECOVERY } = require('../src/playbook');
+  const dir = repo();
+  let stopped = 0;
+  const { engine, store, prompts } = await scenario(dir, PLAN, {}, { barrier: true }, (eng) => {
+    if (stopped++) return null;
+    eng.stop();
+    return { ok: false, aborted: true, usage: {}, windows: [], answer: '', touched: true };
+  });
+  const saved = store.get('job:v2:' + dir);
+  assert.equal(saved.finished, false);
+  assert.deepEqual(saved.pending, {}, 'the worktree was removed uncollected, so nothing is pending');
+  const before = prompts.length;
+  await engine.launch(dir, { type: 'resume' });
+  assert.ok(prompts.length > before);
+  assert.ok(prompts.every(p => !p.includes(RECOVERY)), 'no reconcile-partial-edits text for work that was discarded');
 });

@@ -107,6 +107,11 @@ function profiles(configured, problems = [], find = findCli) {
   return availableProfiles(out, find);
 }
 
+// Raw defaults as they may be written to user settings: optional ones whose binary is missing are left out, the flag never is written.
+function defaultList(find = findCli) {
+  return DEFAULT_PROFILES.filter(p => !p.optional || find(CLI_INFO[p.cli].bin || p.cli)).map(({ optional, ...p }) => p);
+}
+
 function availableProfiles(list, find) {
   return list.filter(p => !p.optional || find(p.command));
 }
@@ -188,4 +193,4 @@ async function checkCli(bin, cli, env = process.env) {
   return result;
 }
 
-module.exports = { availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };
+module.exports = { defaultList, availableProfiles, checkCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, family, findCli, envFor, expandHome };

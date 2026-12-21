@@ -1,13 +1,13 @@
 'use strict';
 // Applies panel edits to the raw dualcode.profiles setting without losing fields the panel does not show.
 
-const { DEFAULT_PROFILES, ROLES, profiles } = require('./profiles');
+const { defaultList, ROLES, profiles, findCli } = require('./profiles');
 
 const FIELDS = ['label', 'cli', 'model', 'configDir', 'roles', 'enabled'];
 
 // raw: configured profiles (may be empty -> start from the defaults). incoming: [{id, ...edited fields}] in the wanted order.
-function mergeProfiles(raw, incoming) {
-  const base = Array.isArray(raw) && raw.length ? raw : DEFAULT_PROFILES;
+function mergeProfiles(raw, incoming, find = findCli) {
+  const base = Array.isArray(raw) && raw.length ? raw : defaultList(find);
   const out = [];
   for (const item of Array.isArray(incoming) ? incoming : []) {
     if (!item || typeof item !== 'object') continue;
@@ -38,4 +38,7 @@ function cleanRoles(roles, list) {
   return out;
 }
 
-module.exports = { mergeProfiles, validateList, cleanRoles };
+// True when a chains object has at least one non-empty list.
+const hasRoles = c => !!c && typeof c === 'object' && ROLES.some(r => Array.isArray(c[r]) && c[r].length);
+
+module.exports = { mergeProfiles, validateList, cleanRoles, hasRoles };

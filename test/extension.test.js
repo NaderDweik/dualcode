@@ -65,11 +65,12 @@ test('activates, renders the webview and runs a task end to end', async () => {
   assert.ok(entries.some(e => e.kind === 'agent' && /plain answer/.test(e.text)));
   const after = posted.filter(m => m.type === 'state').at(-1).state;
   assert.equal(after.stats.fake.turns, 1, 'workspace stats recorded');
-  assert.equal(after.historyCount, 1);
-  // History: the answered chat is listed; clearing asks first (modal) and sends the empty list.
+  assert.equal(after.historyCount, 0, 'chat turns leave no history record');
+  await ctx.workspaceState.update('history:v1:' + folder, [{ id: 'h1', goal: 'Say hi', outcome: 'done', startedAt: 1, endedAt: 2 }]);
+  // History: a stored task is listed; clearing asks first (modal) and sends the empty list.
   await onMessage({ type: 'history' });
   const listed = posted.filter(m => m.type === 'history').at(-1).items;
-  assert.deepEqual(listed.map(h => [h.goal, h.outcome]), [['Say hi', 'answered']]);
+  assert.deepEqual(listed.map(h => [h.goal, h.outcome]), [['Say hi', 'done']]);
   notices.length = 0;
   await onMessage({ type: 'forgetHistory' });
   assert.equal(notices.at(-1).args[1].modal, true);
@@ -207,9 +208,9 @@ test('setRoles and saveProfiles write settings, materializing defaults', async (
   settings.profiles = [];
   writes.length = 0;
   const defaults = require('../src/profiles').DEFAULT_PROFILES;
-  await onMessage({ type: 'saveProfiles', profiles: defaults.map(p => ({ id: p.id, label: p.id === 'haiku' ? 'Fast' : p.label, enabled: p.id !== 'gemini' })) });
+  await onMessage({ type: 'saveProfiles', profiles: defaults.filter(p => !p.optional).map(p => ({ id: p.id, label: p.id === 'haiku' ? 'Fast' : p.label, enabled: p.id !== 'gemini' })) });
   const saved = writes.find(w => w[0] === 'profiles')[1];
-  assert.equal(saved.length, defaults.length);
+  assert.equal(saved.length, defaults.filter(p => !p.optional).length);
   assert.equal(saved.find(p => p.id === 'haiku').label, 'Fast');
   assert.equal(saved.find(p => p.id === 'haiku').model, 'haiku', 'untouched fields kept');
   assert.equal(saved.find(p => p.id === 'gemini').enabled, false);
@@ -240,5 +241,20 @@ test('removeProfile asks first and drops the profile from chains', async () => {
   fake.window.showWarningMessage = ask;
   assert.deepEqual(writes.find(w => w[0] === 'profiles')[1].map(p => p.id), ['a']);
   assert.deepEqual(writes.find(w => w[0] === 'roles')[1].lead, ['a']);
+  settings.profiles = keep; settings.roles = keepRoles;
+});
+
+test('removeProfile on default settings never writes the optional flag or all-empty roles', async () => {
+  const keep = settings.profiles, keepRoles = settings.roles;
+  settings.profiles = []; settings.roles = {};
+  writes.length = 0;
+  const ask = fake.window.showWarningMessage;
+  fake.window.showWarningMessage = async () => 'Remove';
+  await onMessage({ type: 'removeProfile', id: 'haiku' });
+  fake.window.showWarningMessage = ask;
+  const list = writes.find(w => w[0] === 'profiles')[1];
+  assert.ok(list.length >= 4 && !list.some(p => p.id === 'haiku'));
+  assert.ok(list.every(p => !('optional' in p)), 'optional is never written to user settings');
+  assert.equal(writes.some(w => w[0] === 'roles'), false, 'no custom roles, so none are written');
   settings.profiles = keep; settings.roles = keepRoles;
 });

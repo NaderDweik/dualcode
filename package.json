@@ -178,6 +178,11 @@
                   "claude",
                   "codex",
                   "gemini",
+                  "cursor",
+                  "opencode",
+                  "copilot",
+                  "qwen",
+                  "aider",
                   "stdio"
                 ],
                 "description": "Which CLI runs this profile."

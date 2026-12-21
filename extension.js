@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { profiles, roleChains, findCli, envFor, CLI_INFO, DEFAULT_PROFILES } = require('./src/profiles');
+const { profiles, roleChains, findCli, envFor, CLI_INFO, defaultList } = require('./src/profiles');
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
@@ -14,7 +14,7 @@ const { changedFiles, snapshotTree, undoFiles, writeProgress, readProjectRules }
 
 let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null, statusTimer = null, pendingPrefill = '', viewReady = false;
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-const { mergeProfiles, validateList, cleanRoles } = require('./src/teamedit');
+const { mergeProfiles, validateList, cleanRoles, hasRoles } = require('./src/teamedit');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 const PHASES = { plan: 'Plan', work: 'Build', review: 'Review', final: 'Final' };
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -208,8 +208,9 @@ async function onMessage(m) {
     case 'saveProfiles': case 'removeProfile': {
       const c = vscode.workspace.getConfiguration('dualcode');
       const raw = c.get('profiles');
-      const current = Array.isArray(raw) && raw.length ? raw : DEFAULT_PROFILES;
+      const current = Array.isArray(raw) && raw.length ? raw : defaultList(findCli);
       let incoming = m.profiles, roles = m.roles && typeof m.roles === 'object' ? m.roles : undefined;
+      const sent = !!roles;
       if (m.type === 'removeProfile') {
         const gone = current.find(p => p?.id === m.id);
         if (!gone) return;
@@ -223,7 +224,8 @@ async function onMessage(m) {
       const problems = validateList(list);
       if (problems.length) { post('toast', { text: problems[0] }); vscode.window.showWarningMessage('DualCode: ' + problems.join(' ')); pushState(); return; }
       await c.update('profiles', list, vscode.ConfigurationTarget.Global);
-      if (roles) await c.update('roles', cleanRoles(roles, list), vscode.ConfigurationTarget.Global);
+      const clean = roles ? cleanRoles(roles, list) : null;
+      if (clean && (sent || hasRoles(clean))) await c.update('roles', clean, vscode.ConfigurationTarget.Global);
       post('saved', { ok: true });
       pushState(); return;
     }

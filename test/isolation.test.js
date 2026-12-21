@@ -140,3 +140,29 @@ test('prune removes leftovers from a dead session', async () => {
   await iso.remove(live);
   assert.equal(worktrees(dir), 0);
 });
+
+test('prune treats a pid file older than 24 h as stale even if its pid is alive', async () => {
+  const dir = repo();
+  const wt = await iso.create(await iso.baseCommit(dir), 'old');
+  const pidFile = wt.dir + '.pid';
+  fs.writeFileSync(pidFile, String(process.ppid));
+  const old = new Date(Date.now() - 25 * 36e5);
+  fs.utimesSync(pidFile, old, old);
+  await iso.prune(dir);
+  assert.equal(fs.existsSync(wt.dir), false);
+});
+
+test('prune treats a pid that started after its pid file as a recycled pid', { skip: !iso.procStart(process.pid) }, async () => {
+  const { spawn } = require('node:child_process');
+  const dir = repo();
+  const wt = await iso.create(await iso.baseCommit(dir), 'recycled');
+  const child = spawn('sleep', ['30']);
+  try {
+    assert.ok(Math.abs(iso.procStart(child.pid) - Date.now()) < 60000);
+    fs.writeFileSync(wt.dir + '.pid', String(child.pid));
+    const before = new Date(Date.now() - 60000);
+    fs.utimesSync(wt.dir + '.pid', before, before); // the file predates the process
+    await iso.prune(dir);
+    assert.equal(fs.existsSync(wt.dir), false);
+  } finally { child.kill(); }
+});

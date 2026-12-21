@@ -73,7 +73,8 @@ function createEngine(deps) {
     await global.update('accounts:v2', all);
   }
   async function refreshUsage(force = false, only = null) {
-    if (probing) return probing;
+    // A forced refresh waits for a probe already in flight, then starts a fresh one: its numbers must not predate the call.
+    if (probing) { const prior = probing; if (!force) return prior; await prior.catch(() => {}); if (probing) return probing; }
     const cfg = config();
     const seen = new Map();
     for (const p of cfg.profiles) if (p.enabled && !seen.has(p.account) && (!only || only === p.account)) seen.set(p.account, p);
@@ -128,14 +129,15 @@ function createEngine(deps) {
     return cost;
   }
   // Bounded: a slow usage probe must not hold the end of a task.
+  async function boundedRefresh() {
+    let t;
+    await Promise.race([refreshUsage(true).catch(() => {}), new Promise(r => { t = setTimer(r, 8000); })]);
+    clearTimer(t);
+  }
   async function costEnd(runState, refresh) {
     const { job } = runState;
     if (!job.cost) return null;
-    if (refresh) {
-      let t;
-      await Promise.race([refreshUsage(true).catch(() => {}), new Promise(r => { t = setTimer(r, 8000); })]);
-      clearTimer(t);
-    }
+    if (refresh) await boundedRefresh();
     const snaps = accounts(), out = [];
     for (const p of config().profiles) {
       const start = job.cost.start[p.account];
@@ -161,6 +163,7 @@ function createEngine(deps) {
   // ——— task history (newest first, one record per task even across resumes) ———
   const HISTORY_LIMIT = 50;
   async function remember(cwd, job, outcome, extra = {}) {
+    if (job.mode === 'direct') return; // chat turns would evict real tasks from the cap
     const list = store.get(k.history(cwd), []);
     const startedAt = job.startedAt || now(), id = 'h' + startedAt;
     const i = list.findIndex(h => h.id === id);
@@ -228,7 +231,7 @@ function createEngine(deps) {
       }
       const { profile: p, reason } = ranked[0];
       attempts++;
-      if (recovery && !job.changes?.length) job.changes = await git(cwd);
+      if (recovery && !job.changes?.length && !options.worktree) job.changes = await git(cwd);
       const prompt = await buildPrompt(runState, step, p, recovery, cwd);
       job.pending[step.id] = { profile: p.id, at: now() };
       await save(runState);
@@ -282,7 +285,7 @@ function createEngine(deps) {
       }
       // Whatever the next profile is, it must reconcile with any partial edits the failed run left behind.
       recovery = recovery || result.touched;
-      if (result.touched) job.changes = await git(cwd);
+      if (result.touched && !options.worktree) job.changes = await git(cwd);
     }
   }
 
@@ -384,7 +387,8 @@ function createEngine(deps) {
         const wt = await isolate.create(runState.base, 'pkg' + step.index);
         if (!wt.ok) return 'rerun';
         runState.worktrees.add(wt);
-        try { return await handle(step, wt); } finally { runState.worktrees.delete(wt); await isolate.remove(wt); }
+        // A stopped or failed isolated step loses its worktree uncollected: the main tree has nothing to reconcile, so it restarts cleanly.
+        try { return await handle(step, wt); } catch (err) { delete job.pending[step.id]; throw err; } finally { runState.worktrees.delete(wt); await isolate.remove(wt); }
       };
       const outcomes = await Promise.allSettled(steps.map(isolated));
       const failure = outcomes.find(r => r.status === 'rejected' && !r.reason.capacity) || outcomes.find(r => r.status === 'rejected');
@@ -403,7 +407,7 @@ function createEngine(deps) {
     const blocked = job.workflow?.phase === 'blocked';
     job.reason = blocked ? 'Blocked · ' + (job.result || '').slice(0, 200) : '';
     job.next = blocked ? 'Read the blocker, change what it asks for, then Resume.' : '';
-    const cost = await costEnd(runState, true);
+    const cost = await costEnd(runState, job.mode !== 'direct'); // chat shows tokens only: no probe to wait for
     await save(runState);
     const after = await snapshot(cwd, { extra: Object.keys(job.baseline?.files || {}) });
     // DualCode's own progress file is bookkeeping, not the task's work: never list or undo it.
@@ -442,7 +446,6 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
     }
     job.reason = ''; job.wake = 0; job.next = '';
-    if (!job.cost) job.cost = costStart();
     const runState = { cwd, job, controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
@@ -450,6 +453,8 @@ function createEngine(deps) {
     emit('state');
     let text = '';
     try {
+      // A fresh baseline for a new workflow task (not chat, not resume), bounded like the end.
+      if (!job.cost) { if (message.type !== 'resume' && job.mode !== 'direct') await boundedRefresh(); job.cost = costStart(); }
       await save(runState);
       if (automatic) await refreshUsage(true);
       await isolate.prune(cwd);
@@ -532,10 +537,10 @@ function createEngine(deps) {
     if (!rec || rec.used) { log(cwd, { kind: 'notice', text: 'Nothing to undo.' }); return; }
     const res = await undoFiles(cwd, rec);
     const done = res.filter(r => r.outcome === 'restored'), skipped = res.filter(r => r.outcome !== 'restored');
-    await store.update(k.undo(cwd), { ...rec, used: true });
-    log(cwd, { kind: 'notice', text: 'Undid the last task: restored ' + done.length + ' file' + (done.length === 1 ? '' : 's') + '.' +
+    if (done.length) await store.update(k.undo(cwd), { ...rec, used: true });
+    log(cwd, { kind: 'notice', text: (done.length ? 'Undid the last task: restored ' + done.length + ' file' + (done.length === 1 ? '' : 's') + '.' : 'Nothing could be restored; the undo is kept, so you can try again.') +
       (skipped.length ? ' Left ' + skipped.length + ' alone because they changed after the task: ' + skipped.map(r => r.path).join(', ') + '.' : '') });
-    updateEntry(cwd, rec.entryId, { undone: true });
+    if (done.length) updateEntry(cwd, rec.entryId, { undone: true });
     emit('state');
   }
 

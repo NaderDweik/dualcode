@@ -231,3 +231,12 @@ test('workflow: approve phase pauses after the plan, approve builds, revise re-p
   assert.equal(wf.advance(revised, plan, step).phase, 'approve');
   assert.equal(wf.advance(wf.createWorkflow('x'), plan, { id: 'plan', phase: 'plan', role: 'lead' }).phase, 'work');
 });
+
+test('panel topCost escapes the account label', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../media/panel.js'), 'utf8');
+  const body = src.slice(src.indexOf('function topCost'), src.indexOf('function histAgo'));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const topCost = new Function('esc', body + '; return topCost;')(esc);
+  const out = topCost({ accounts: [{ account: '<img src=x onerror=1>', deltas: [{ delta: 7, reset: false }] }] });
+  assert.equal(out, '≈ +7% &lt;img src=x onerror=1&gt;');
+});

@@ -24,6 +24,7 @@ const fake = {
   window: {
     registerWebviewViewProvider: (id, p) => { provider = p; return { dispose() {} }; },
     createTerminal: () => ({ show() {} }), showWarningMessage: async (...a) => { notices.push({ level: 'warning', args: a }); return undefined; }, showInformationMessage: async (...a) => { notices.push({ level: 'info', args: a }); return undefined; }, showTextDocument: async () => {}, activeTextEditor: undefined,
+    onDidChangeActiveTextEditor: event(),
     createStatusBarItem: (align, priority) => { const item = { alignment: align, priority, text: '', tooltip: '', command: '', name: '', show() { item.shown = true; }, hide() {}, dispose() {} }; statusBars.push(item); return item; }
   },
   StatusBarAlignment: { Left: 1, Right: 2 },
@@ -148,4 +149,34 @@ test('openChange stays inside the workspace and falls back to opening the file',
   assert.deepEqual(calls.map(c => c[0]), ['git.openChange']);
   await onMessage({ type: 'openScm' });
   assert.equal(calls.at(-1)[0], 'workbench.view.scm');
+});
+
+test('Getting Started: command registered, opens once on first activation', async () => {
+  const calls = [], prev = fake.commands.executeCommand;
+  fake.commands.executeCommand = async (id, ...args) => { calls.push([id, ...args]); };
+  const g = memento();
+  try {
+    const ext = require('../extension.js');
+    assert.equal(typeof commands['dualcode.walkthrough'], 'function');
+    ext.activate({ extensionPath: path.join(__dirname, '..'), workspaceState: memento(), globalState: g, subscriptions: [] });
+    test.after(() => ext.deactivate());
+    const opens = () => calls.filter(c => c[0] === 'workbench.action.openWalkthrough');
+    assert.deepEqual(opens(), [['workbench.action.openWalkthrough', 'naderdweik.dualcode#dualcode.start', false]]);
+    assert.equal(g.get('walkthroughShown'), true);
+    ext.deactivate();
+    ext.activate({ extensionPath: path.join(__dirname, '..'), workspaceState: memento(), globalState: g, subscriptions: [] });
+    assert.equal(opens().length, 1, 'second activation does not reopen it');
+    ext.deactivate();
+  } finally { fake.commands.executeCommand = prev; }
+});
+
+test('Getting Started: every walkthrough media file ships in the package', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const walks = pkg.contributes.walkthroughs || [];
+  assert.equal(walks.length, 1);
+  assert.ok(pkg.contributes.commands.some(c => c.command === 'dualcode.walkthrough'));
+  const media = walks.flatMap(w => w.steps.map(s => s.media)).filter(Boolean).flatMap(m => [m.markdown, m.image]).filter(Boolean);
+  assert.equal(media.length, 4);
+  for (const rel of media) assert.ok(fs.existsSync(path.join(__dirname, '..', rel)), rel + ' is missing');
+  assert.ok(!media.some(rel => rel.startsWith('docs/')), 'docs/ is excluded from the package');
 });

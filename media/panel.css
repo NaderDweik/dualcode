@@ -220,6 +220,14 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-t
 .sstate.bad i { background: var(--bad); }
 .srow .btn { flex: none; min-width: 62px; }
 
+.quick { margin-bottom: var(--s4); }
+.quick h2 { margin-bottom: var(--s1); }
+.quick-row { display: block; width: calc(100% + 2 * var(--s1)); margin: 0 calc(-1 * var(--s1)); padding: var(--s2) var(--s1); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background .12s; }
+.quick-row:hover { background: var(--raise-2); }
+.quick-row:disabled { opacity: .5; cursor: default; background: transparent; }
+.quick-row b { display: block; font-size: 12px; font-weight: 600; }
+.quick-row small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+
 /* ——— Usage tab ——— */
 .acct { padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line); }
 .acct:first-child { padding-top: 0; }

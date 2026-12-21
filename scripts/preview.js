@@ -27,7 +27,7 @@ const THEMES = {
 const H = 36e5, now = Date.now();
 const at = ms => new Date(now + ms).toISOString();
 const state = {
-  cwd: '/Users/you/projects/dualcode', folder: 'dualcode', trusted: true, running: true, busyElsewhere: false, now,
+  cwd: '/Users/you/projects/dualcode', folder: 'dualcode', trusted: true, activeFile: 'src/usage.js', running: true, busyElsewhere: false, now,
   profiles: [
     { id: 'opus', label: 'Claude Opus', cli: 'claude', model: 'opus', account: 'claude', enabled: true },
     { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', account: 'claude', enabled: true },

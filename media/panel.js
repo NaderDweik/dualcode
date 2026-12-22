@@ -114,14 +114,14 @@
   const label = id => profileById(id)?.label || id || '';
   function accountName(id) {
     const [cli, dir] = id.split(':');
-    const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }[cli];
+    const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', opencode: 'OpenCode', copilot: 'Copilot', qwen: 'Qwen', aider: 'Aider', ollama: 'Ollama', lmstudio: 'LM Studio' }[cli];
     if (!base) return label(id);
     if (!dir) return base;
     const name = dir.split(/[\\/]/).filter(Boolean).pop().replace(/^\./, ''), n = name.match(new RegExp('^' + cli + '-(\\d+)$'));
     return n ? base + ' ' + n[1] : base + ' · ' + name;
   }
   // Extra subscriptions made by "Add a subscription" live in ~/.claude-2 …; their seat reads C2.
-  const seatMono = id => { const m = accountName(id).match(/ (\d+)$/); return (MONO[id.split(':')[0]] || id[0].toUpperCase()) + (m ? m[1] : ''); };
+  const seatMono = id => { const m = accountName(id).match(/ (\d+)$/); return (MONO[id.split(':')[0]] || (accountName(id) || id)[0].toUpperCase()) + (m ? m[1] : ''); };
   const ADD_CLIS = ['claude', 'codex'];
   function accountsInOrder() {
     const seen = [];
@@ -198,7 +198,7 @@
 
   // ——— ensemble: one seat per account; the ring is the room left in its binding window ———
   const RING = 2 * Math.PI * 9.5;
-  const MONO = { claude: 'C', codex: 'X', gemini: 'G' };
+  const MONO = { claude: 'C', codex: 'X', gemini: 'G', cursor: 'Cu', opencode: 'Op', copilot: 'Cp', qwen: 'Q', aider: 'A', ollama: 'Ol', lmstudio: 'LM' };
   const hm = ms => {
     const m = Math.max(1, Math.round(ms / 60000));
     if (m < 60) return m + ' m';
@@ -397,6 +397,34 @@
     renderUsageCore();
     $('dc-usage').innerHTML = DC.html('usage', state);
   }
+  // ——— add a subscription or provider ———
+  let addMenu = false, addCustom = null; // addCustom: draft { label, command, args } while the form is open
+  function addCard() {
+    const has = cli => state.profiles.some(p => p.cli === cli);
+    const quick = ADD_CLIS.map(c => '<button class="btn" data-addacct="' + c + '"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>' + (c === 'claude' ? 'Claude' : 'Codex') + '</button>').join('') +
+      '<button class="btn" data-addother aria-expanded="' + addMenu + '" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>Other provider</button>';
+    const others = (state.clis || []).filter(c => !ADD_CLIS.includes(c.id));
+    const note = c => has(c.id) ? (c.multi ? 'Add another account' : 'Added') : c.installed === false ? 'Not installed yet' : c.local ? 'Local model' : 'Ready to add';
+    const menu = !addMenu ? '' : '<div class="add-menu" role="menu">' + others.map(c => {
+      const off = has(c.id) && !c.multi;
+      return '<button role="menuitem" data-addacct="' + esc(c.id) + '"' + (off ? ' disabled title="Already added. It keeps one sign-in per computer."' : '') + '><b>' + esc(c.label) + '</b><small>' + esc(note(c)) + '</small></button>';
+    }).join('') + '<button role="menuitem" data-addcustom><b>Custom command…</b><small>Any other coding CLI</small></button></div>';
+    const d = addCustom;
+    const form = !d ? '' : '<form class="add-form" id="add-form"><label><span>Name</span><input class="in" name="label" value="' + esc(d.label) + '" placeholder="My agent" autocomplete="off" spellcheck="false"></label>' +
+      '<label><span>Command</span><input class="in" name="command" value="' + esc(d.command) + '" placeholder="my-agent --quiet" autocomplete="off" spellcheck="false"><small>Runs in your project. It reads the task on stdin and prints its answer.</small></label>' +
+      (d.error ? '<div class="add-err" role="alert">' + esc(d.error) + '</div>' : '') +
+      '<div class="add-acts"><button type="button" class="btn" data-addcancel>Cancel</button><button type="submit" class="btn primary">Add</button></div></form>';
+    return '<div class="acct add" id="acct-add"><div class="acct-head"><span class="acct-name">Add a subscription or provider</span></div>' +
+      '<div class="acct-models">Sign in with another account, or bring in any coding CLI. DualCode spreads work across them and switches when one is full.</div>' +
+      '<div class="add-row">' + quick + '</div>' + menu + form + '</div>';
+  }
+  function submitCustom(fm) {
+    const label = fm.label.value.trim(), line = fm.command.value.trim();
+    const parts = line.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+    const args = parts.slice(1).map(a => a.replace(/^(["'])(.*)\1$/, '$2'));
+    if (!parts.length) { addCustom = { label, command: line, error: 'Type the command that runs the CLI.' }; renderUsage(); $('add-form')?.command.focus(); return; }
+    vscode.postMessage({ type: 'addAccount', cli: 'stdio', label: label || parts[0].replace(/^.*[\\/]/, ''), command: parts[0].replace(/^(["'])(.*)\1$/, '$2'), args });
+  }
   function renderUsageCore() {
     const cards = accountsInOrder().map(id => {
       const acct = state.accounts[id];
@@ -411,17 +439,17 @@
         '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
         : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
       const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span><span class="acct-acts">' +
-        (id.includes(':') && ADD_CLIS.includes(first?.cli) ? '<button class="link rm-acct" data-rmacct="' + esc(id) + '">Remove</button>' : '') +
+        ((id.includes(':') || !ADD_CLIS.includes(first?.cli)) && accountsInOrder().length > 1 ? '<button class="link rm-acct" data-rmacct="' + esc(id) + '">Remove</button>' : '') +
         (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">' + (acct.installed === false ? 'Install' : 'Install official') + '</button>'
           : acct?.connected === false && canSignIn(acct, first) ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</span></div>';
       return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
         '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';
     });
-    const addable = ADD_CLIS.filter(c => state.profiles.some(p => p.cli === c) && state.accounts[c]?.installed !== false);
-    const add = addable.length ? '<div class="acct add" id="acct-add"><div class="acct-head"><span class="acct-name">Add a subscription</span></div>' +
-      '<div class="acct-models">Sign in with another account. DualCode spreads work across your plans and switches when one is full.</div>' +
-      '<div class="add-row">' + addable.map(c => '<button class="btn" data-addacct="' + c + '"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>' + (c === 'claude' ? 'Claude' : 'Codex') + '</button>').join('') + '</div></div>' : '';
+    const add = addCard();
+    const fm = $('add-form'), focus = fm && fm.contains(document.activeElement) ? document.activeElement.name : '';
+    if (fm) addCustom = { ...addCustom, label: fm.label.value, command: fm.command.value };
     $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + '<div class="accts">' + cards.join('') + add + '</div>';
+    if (focus) { const el = $('add-form')?.[focus]; if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } }
     const rows = state.profiles.map(p => [p, state.stats[p.id]]).filter(([, s]) => s && (s.turns || s.failed));
     if (!rows.length) { $('activity').innerHTML = '<div class="note">Nothing has run in this folder yet.</div>'; return; }
     const tot = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -1127,7 +1155,10 @@
     if (!t) return;
     if (t.dataset.install) return vscode.postMessage({ type: 'install', profile: t.dataset.install });
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
-    if (t.dataset.addacct) { t.disabled = true; setTimeout(() => { t.disabled = false; }, 2000); return vscode.postMessage({ type: 'addAccount', cli: t.dataset.addacct }); }
+    if (t.dataset.addacct) { t.disabled = true; setTimeout(() => { t.disabled = false; }, 2000); addMenu = false; return vscode.postMessage({ type: 'addAccount', cli: t.dataset.addacct }); }
+    if (t.dataset.addother !== undefined) { addMenu = !addMenu; addCustom = null; renderUsage(); if (addMenu) document.querySelector('.add-menu button:not([disabled])')?.focus({ preventScroll: true }); return; }
+    if (t.dataset.addcustom !== undefined) { addMenu = false; addCustom = { label: '', command: '' }; renderUsage(); $('add-form')?.label.focus(); return; }
+    if (t.dataset.addcancel !== undefined) { addCustom = null; renderUsage(); document.querySelector('[data-addother]')?.focus(); return; }
     if (t.dataset.rmacct) return vscode.postMessage({ type: 'removeAccount', account: t.dataset.rmacct });
     if (t.id === 'btn-addacct') return showAdd();
     if (t.dataset.open) return vscode.postMessage({ type: 'openChange', path: t.dataset.open, status: t.dataset.status });
@@ -1170,6 +1201,11 @@
   $('btn-refresh').addEventListener('click', () => { probing = true; $('btn-refresh').classList.add('spin'); vscode.postMessage({ type: 'refresh' }); });
   $('preference').addEventListener('change', e => { ui.preference = e.target.value; persist(); if (state) renderRun(); });
   $('prompt').addEventListener('input', () => { grow(); updateSend(); persist(); });
+  $('accounts').addEventListener('submit', e => { if (e.target.id === 'add-form') { e.preventDefault(); submitCustom(e.target); } });
+  $('accounts').addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || (!addMenu && !addCustom)) return;
+    e.stopPropagation(); addMenu = false; addCustom = null; renderUsage(); document.querySelector('[data-addother]')?.focus();
+  });
   $('prompt').addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.altKey && !e.isComposing) { e.preventDefault(); DC.emit('action:q-add'); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
@@ -1205,6 +1241,7 @@
       case 'probing': $('btn-refresh').classList.add('spin'); probing = true; break;
       case 'history': hist.items = m.items || []; renderHistory(); break;
       case 'toast': toast(m.text); break;
+      case 'added': addMenu = false; addCustom = null; if (state) renderUsage(); break;
       case 'prefill': if (m.text?.quick === 'tests') runQuick(QUICK.find(q => q.id === 'tests')); else fillTask(m.text, false); break;
       case 'saved': break;
       case 'models': cats[catKey(m.cli, m.configDir)] = m.catalog || null; if (state) { if (team.form) { team.form = { ...(readForm() || team.form), focus: '' }; renderTeam(); } else if (!teamBusy()) renderTeam(); } break;

@@ -54,7 +54,7 @@ const state = {
   stats: { haiku: { turns: 6, failed: 0, input: 4200, output: 18400, cacheRead: 212000, cacheWrite: 9000, lastRun: now - 120000 },
     sonnet: { turns: 3, failed: 0, input: 2100, output: 6400, cacheRead: 88000, cacheWrite: 3000, lastRun: now - 600000 },
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
-  problems: [], clis: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'gemini', label: 'Gemini CLI' }]
+  problems: [], clis: [{ id: 'claude', label: 'Claude Code', installed: true, multi: true }, { id: 'codex', label: 'Codex', installed: true, multi: true }, { id: 'gemini', label: 'Gemini CLI', installed: true, multi: true }, { id: 'cursor', label: 'Cursor Agent', installed: true }, { id: 'opencode', label: 'OpenCode', installed: false }, { id: 'copilot', label: 'Copilot CLI', installed: false, multi: true }, { id: 'qwen', label: 'Qwen Code', installed: false }, { id: 'aider', label: 'Aider', installed: false }, { id: 'ollama', label: 'Ollama', installed: true, local: true }, { id: 'lmstudio', label: 'LM Studio', installed: true, local: true }]
 };
 state.ext = { ...state.ext, eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
 const PRESETS = [{ id: 'fast', name: 'Fast and cheap', note: 'Lightest models first, low effort.' }, { id: 'best', name: 'Best quality', note: 'Strongest models first, high effort.' },
@@ -211,6 +211,8 @@ const runState = { ...state, running: false, job: null, ext: { ...state.ext, tok
       'review-narrow': { tab: 'session', state: reviewState, entries, width: 300, data: rvData, after: () => { document.querySelector('.pk[data-i="0"] .pk-head').click(); document.querySelector('.pk[data-i="0"] .rv').scrollIntoView({ block: 'start' }); } },
       timeline: { tab: 'session', state: timelineState, entries, after: () => { document.querySelector('.tl-dot[data-id="p3"]').click(); document.getElementById('scroll').scrollTop = 0; } },
       usage: { tab: 'usage', state, entries },
+      'usage-other': { tab: 'usage', state: { ...state, running: false }, entries, after: () => { document.querySelector('[data-addother]').click(); document.getElementById('acct-add').scrollIntoView({ block: 'start', behavior: 'instant' }); } },
+      'usage-custom': { tab: 'usage', state: { ...state, running: false }, entries, after: () => { document.querySelector('[data-addother]').click(); document.querySelector('[data-addcustom]').click(); const s = document.getElementById('scroll'); s.scrollTop = document.getElementById('acct-add').offsetTop - 120; } },
       'usage-two': { tab: 'usage', state: { ...state, running: false, profiles: state.profiles.concat({ id: 'opus-2', label: 'Claude Opus · 2', cli: 'claude', model: 'opus', account: 'claude:/Users/you/.claude-2', configDir: '~/.claude-2', enabled: true }),
         accounts: { ...state.accounts, 'claude:/Users/you/.claude-2': { connected: false, installed: true, windows: [] } } }, entries, after: () => { const s = document.getElementById('scroll'); s.scrollTop = document.getElementById('acct-add').offsetTop - 260; } },
       'drop': { tab: 'session', state: { ...state, running: false, job: null }, entries: [], width: 300, after: () => { document.getElementById('prompt').closest('.field').classList.add('dc-drop'); } },

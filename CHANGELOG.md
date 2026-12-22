@@ -2,7 +2,7 @@
 
 ## 0.8.0
 
-- **Add a subscription in one click.** A **+** next to the account rings (and a card on the Usage tab) adds a second Claude or Codex account: its models are copied onto `~/.claude-2` (or `~/.codex-2`), placed after the originals in every role, and a sign-in terminal opens. Extra accounts show as C2, X2 and can be removed from their Usage card.
+- **Add a subscription in one click.** A **+** next to the account rings (and a card on the Usage tab) adds a second Claude or Codex account: its models are copied onto `~/.claude-2` (or `~/.codex-2`), placed after the originals in every role, and a sign-in terminal opens. Extra accounts show as C2, X2 and can be removed from their Usage card. **Other provider** adds any coding CLI the same way: Gemini, Cursor Agent, OpenCode, Copilot, Qwen, Aider, Ollama, LM Studio, or a custom command.
 
 **A calmer panel ("Conductor" redesign)**
 - Models sit in the header as rings showing how much plan room is left. The one working turns, and a line draws when work passes to another model. They replace the usage bars.

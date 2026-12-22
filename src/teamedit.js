@@ -1,7 +1,7 @@
 'use strict';
 // Applies panel edits to the raw dualcode.profiles setting without losing fields the panel does not show.
 
-const { defaultList, ROLES, profiles, findCli, cleanEffort, DEFAULT_PROFILES, expandHome } = require('./profiles');
+const { defaultList, ROLES, profiles, findCli, cleanEffort, DEFAULT_PROFILES, expandHome, CLI_INFO } = require('./profiles');
 const { cleanChain, cleanCustomRoles, entries, store } = require('./roles');
 
 const FIELDS = ['label', 'cli', 'model', 'effort', 'configDir', 'roles', 'enabled'];
@@ -52,11 +52,15 @@ const hasRoles = c => !!c && typeof c === 'object' && ROLES.some(r => Array.isAr
 // One click "add a subscription": copies the CLI's main-account models (same model, effort and roles) onto a new
 // config folder, ~/.claude-2, ~/.claude-3 …, and puts each copy right after its original in every chain, so the
 // router can spread work across both plans and switch when one is full. Returns null for CLIs without a login folder.
-const SUBSCRIPTION_CLIS = ['claude', 'codex'];
+// CLIs whose sign-in can live in its own folder (a config env var), so two accounts can run side by side.
+const SUBSCRIPTION_CLIS = Object.keys(CLI_INFO).filter(c => CLI_INFO[c].configEnv);
+// Roles a newly added provider starts with. Local models answer in text only, so they review.
+const startRoles = cli => DEFAULT_PROFILES.find(p => p.cli === cli)?.roles || (CLI_INFO[cli]?.local ? ['reviewer'] : ['worker', 'reviewer']);
+const cliOf = p => p.cli || p.adapter;
 function addSubscription({ raw, roles, customRoles, cli, find = findCli }) {
   if (!SUBSCRIPTION_CLIS.includes(cli)) return null;
   const list = (Array.isArray(raw) && raw.length ? raw : defaultList(find)).filter(Boolean).map(p => ({ ...p }));
-  const mine = list.filter(p => (p.cli || p.adapter) === cli);
+  const mine = list.filter(p => cliOf(p) === cli);
   const used = new Set(mine.map(p => expandHome(p.configDir)));
   let n = 2;
   while (used.has(expandHome('~/.' + cli + '-' + n))) n++;
@@ -72,7 +76,7 @@ function addSubscription({ raw, roles, customRoles, cli, find = findCli }) {
     return { ...rest, id, label: String(p.label || p.id).slice(0, 36) + ' · ' + n, configDir: dir };
   });
   // Copies sit right after the last profile of this CLI, so chains built from profile order stay grouped.
-  const last = list.reduce((at, p, i) => ((p.cli || p.adapter) === cli ? i : at), list.length - 1);
+  const last = list.reduce((at, p, i) => (cliOf(p) === cli ? i : at), list.length - 1);
   list.splice(last + 1, 0, ...copies);
   const grow = chain => { const out = []; for (const e of entries(chain)) { out.push(e); if (twin.has(e.id)) out.push({ ...e, id: twin.get(e.id) }); } return store(out); };
   const nextRoles = hasRoles(roles) ? Object.fromEntries(Object.entries(roles).map(([r, c]) => [r, Array.isArray(c) ? grow(c) : c])) : null;
@@ -80,11 +84,42 @@ function addSubscription({ raw, roles, customRoles, cli, find = findCli }) {
   return { list, roles: nextRoles, customRoles: nextCustom, first: copies[0]?.id || '', dir, n };
 }
 
-// Removes every profile on one account (cli + config folder). The main account of a CLI is never removed here.
-function removeSubscription(raw, account) {
-  const list = Array.isArray(raw) ? raw.filter(Boolean) : [];
-  const gone = list.filter(p => p.configDir && (p.account || ((p.cli || p.adapter) + ':' + expandHome(p.configDir))) === account);
+// A provider not in the team yet: one profile with its usual roles, added to the end of any explicit chain.
+// cli 'stdio' is any other coding CLI: a command that reads the task on stdin and prints its answer.
+function addProvider({ raw, roles, cli, label, command, args, find = findCli }) {
+  if (!CLI_INFO[cli]) return null;
+  const list = (Array.isArray(raw) && raw.length ? raw : defaultList(find)).filter(Boolean).map(p => ({ ...p }));
+  const name = String(label || CLI_INFO[cli].label).trim().slice(0, 40);
+  if (cli === 'stdio' && !String(command || '').trim()) return { error: 'Give the command that runs the CLI.' };
+  const ids = new Set(list.map(p => p.id));
+  const base = (cli === 'stdio' ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '') : cli).slice(0, 32) || 'cli';
+  let id = base;
+  for (let k = 2; ids.has(id); k++) id = base + '-' + k;
+  const item = { id, label: name || id, cli, model: '', roles: startRoles(cli) };
+  if (cli === 'stdio') { item.command = String(command).trim(); if (Array.isArray(args) && args.length) item.args = args.map(String).filter(Boolean); }
+  list.push(item);
+  const nextRoles = hasRoles(roles) ? Object.fromEntries(Object.entries(roles).map(([r, c]) => [r, Array.isArray(c) && item.roles.includes(r) ? c.concat(id) : c])) : null;
+  return { list, roles: nextRoles, customRoles: null, first: id, added: 'provider' };
+}
+
+// The "+" in the panel: a CLI already in the team gets another account (when it can keep one per folder);
+// a new one is added as a provider. { error } when neither is possible.
+function addAccount(opts) {
+  const list = Array.isArray(opts.raw) && opts.raw.length ? opts.raw : defaultList(opts.find || findCli);
+  if (opts.cli !== 'stdio' && list.some(p => p && cliOf(p) === opts.cli)) {
+    if (!SUBSCRIPTION_CLIS.includes(opts.cli)) return { error: CLI_INFO[opts.cli].label + ' is already added. It keeps one sign-in per computer, so a second account cannot run beside it.' };
+    const r = addSubscription(opts);
+    return r && { ...r, added: 'account' };
+  }
+  return addProvider(opts);
+}
+
+// Removes every profile on one account (all models that share its plan).
+function removeSubscription(raw, account, find = findCli) {
+  const list = (Array.isArray(raw) && raw.length ? raw : defaultList(find)).filter(Boolean);
+  const accountOf = new Map(profiles(list, [], () => 'x').map(p => [p.id, p.account]));
+  const gone = list.filter(p => accountOf.get(p.id) === account);
   return { list: list.filter(p => !gone.includes(p)), gone };
 }
 
-module.exports = { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addSubscription, removeSubscription, SUBSCRIPTION_CLIS };
+module.exports = { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addSubscription, addProvider, addAccount, removeSubscription, SUBSCRIPTION_CLIS };

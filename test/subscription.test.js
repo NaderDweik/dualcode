@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { addSubscription, removeSubscription } = require('../src/teamedit');
+const { addSubscription, addAccount, removeSubscription } = require('../src/teamedit');
 const { profiles, roleChains } = require('../src/profiles');
 
 const find = () => '/usr/bin/x';
@@ -45,7 +45,8 @@ test('third plan takes the next free folder; Codex works too; others refused', (
   assert.equal(r.list.filter(p => p.configDir === '~/.claude-3').length, 3);
   const c = addSubscription({ raw, cli: 'codex', find });
   assert.equal(c.dir, '~/.codex-2'); assert.equal(c.first, 'codex-2');
-  assert.equal(addSubscription({ raw, cli: 'gemini', find }), null);
+  assert.equal(addSubscription({ raw, cli: 'gemini', find }).dir, '~/.gemini-2');
+  assert.equal(addSubscription({ raw, cli: 'cursor', find }), null);
 });
 
 test('empty settings start from the defaults', () => {
@@ -54,11 +55,37 @@ test('empty settings start from the defaults', () => {
   assert.ok(r.list.some(p => p.id === 'codex'));
 });
 
-test('remove takes every model of that account and never the main one', () => {
+test('remove takes every model of that account', () => {
   const list = addSubscription({ raw, cli: 'claude', find }).list;
   const acct = profiles(list, [], find).find(p => p.id === 'opus-2').account;
   const { list: left, gone } = removeSubscription(list, acct);
   assert.deepEqual(gone.map(p => p.id), ['opus-2', 'sonnet-2', 'haiku-2']);
   assert.deepEqual(left.map(p => p.id), raw.map(p => p.id));
-  assert.equal(removeSubscription(list, 'claude').gone.length, 0);
+  assert.deepEqual(removeSubscription(list, 'claude').gone.map(p => p.id), ['opus', 'sonnet', 'haiku']);
+});
+
+test('other provider: a CLI not in the team is added once, with its usual roles, at the end of explicit chains', () => {
+  const roles = { lead: ['opus'], worker: ['haiku'], reviewer: ['sonnet'] };
+  const r = addAccount({ raw, roles, cli: 'cursor', find });
+  assert.equal(r.added, 'provider'); assert.equal(r.first, 'cursor');
+  assert.deepEqual(r.list.at(-1), { id: 'cursor', label: 'Cursor Agent', cli: 'cursor', model: '', roles: ['worker', 'reviewer'] });
+  assert.deepEqual(r.roles, { lead: ['opus'], worker: ['haiku', 'cursor'], reviewer: ['sonnet', 'cursor'] });
+  const again = addAccount({ raw: r.list, cli: 'cursor', find });
+  assert.match(again.error, /one sign-in per computer/);
+  assert.equal(addAccount({ raw, cli: 'lmstudio', find }).list.at(-1).roles[0], 'reviewer');
+});
+
+test('other provider: a CLI already in the team that keeps per-folder sign-ins gets a second account', () => {
+  const withGemini = raw.concat({ id: 'gemini', label: 'Gemini', cli: 'gemini', roles: ['worker'] });
+  const r = addAccount({ raw: withGemini, cli: 'gemini', find });
+  assert.equal(r.added, 'account'); assert.equal(r.first, 'gemini-2'); assert.equal(r.dir, '~/.gemini-2');
+});
+
+test('custom command: any CLI on stdin/stdout, named by the user, unique id', () => {
+  const r = addAccount({ raw, cli: 'stdio', label: 'My Agent', command: 'my-agent', args: ['--quiet'], find });
+  assert.deepEqual(r.list.at(-1), { id: 'my-agent', label: 'My Agent', cli: 'stdio', model: '', roles: ['worker', 'reviewer'], command: 'my-agent', args: ['--quiet'] });
+  assert.equal(profiles(r.list, [], find).length, raw.length + 1);
+  const r2 = addAccount({ raw: r.list, cli: 'stdio', label: 'My Agent', command: 'my-agent', find });
+  assert.equal(r2.first, 'my-agent-2');
+  assert.match(addAccount({ raw, cli: 'stdio', label: 'x', command: ' ', find }).error, /command/);
 });

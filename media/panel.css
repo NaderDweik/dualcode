@@ -629,3 +629,18 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 @media (prefers-reduced-motion: reduce) { .acct.add.flash { animation: none; } .seat-add circle { transition: none; } }
 .seat.two b { font-size: 8px; letter-spacing: -.02em; }
 .acct-acts { display: flex; align-items: center; gap: var(--s3); }
+
+.add-menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px; margin-top: var(--s2); padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); animation: enter var(--d2) var(--ease-out); }
+.add-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
+.add-menu button b { font-weight: 500; font-size: 12px; }
+.add-menu button small { font-size: 11px; color: var(--faint); }
+.add-menu button:hover:not([disabled]), .add-menu button:focus-visible { background: var(--vscode-list-hoverBackground, var(--raise-2)); outline: none; }
+.add-menu button[disabled] { opacity: .45; cursor: default; }
+.add-form { display: grid; gap: var(--s3); margin-top: var(--s3); animation: enter var(--d2) var(--ease-out); }
+.add-form label { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
+.add-form small { color: var(--faint); }
+.add-form .in { font-family: var(--vscode-editor-font-family, monospace); }
+.add-form label:first-child .in { font-family: inherit; }
+.add-err { font-size: 11px; color: var(--bad); }
+.add-acts { display: flex; justify-content: flex-end; gap: var(--s2); }
+@media (prefers-reduced-motion: reduce) { .add-menu, .add-form { animation: none; } }

@@ -19,7 +19,7 @@ let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null,
 // Runs a read-only CLI command and resolves with stdout (used for `codex debug models`).
 const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addSubscription, removeSubscription } = require('./src/teamedit');
+const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addAccount, removeSubscription } = require('./src/teamedit');
 const { cleanCustomRoles } = require('./src/roles');
 const { cleanPlaybook } = require('./src/playbook');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
@@ -86,7 +86,7 @@ function pushState() {
   if (!view) return;
   const v = engine.view(root()), cfg = settings();
   const dirs = Object.fromEntries(cfg.profiles.map(p => [p.id, p.configDir]));
-  const clis = Object.entries(CLI_INFO).filter(([id]) => id !== 'stdio').map(([id, i]) => ({ id, label: i.label }));
+  const clis = Object.entries(CLI_INFO).filter(([id]) => id !== 'stdio').map(([id, i]) => ({ id, label: i.label, installed: id === 'lmstudio' || !!findCli(i.bin || id), multi: !!i.configEnv, local: !!i.local }));
   post('state', { state: { ...v, profiles: (v.profiles || []).map(p => ({ ...p, configDir: dirs[p.id] || '' })), clis, trusted: vscode.workspace.isTrusted, folder: root() ? path.basename(root()) : '', activeFile: activeFile() } });
 }
 
@@ -209,7 +209,7 @@ function signIn(profileId) {
   if (!p || p.cli === 'stdio' || !vscode.workspace.isTrusted) return;
   const bin = findCli(p.command);
   if (!bin) { vscode.window.showWarningMessage(CLI_INFO[p.cli].label + ' is not installed or not on PATH.'); return; }
-  const args = p.cli === 'claude' ? ['auth', 'login', '--claudeai'] : p.cli === 'codex' ? ['login'] : [];
+  const args = { claude: ['auth', 'login', '--claudeai'], codex: ['login'], cursor: ['login'], opencode: ['auth', 'login'] }[p.cli] || [];
   const env = {};
   const name = CLI_INFO[p.cli].configEnv;
   if (name && p.configDir) env[name] = envFor(p)[name];
@@ -277,27 +277,30 @@ async function onMessage(m) {
       pushState(); return;
     }
     case 'addAccount': {
-      const cli = String(m.cli || '');
-      if (!vscode.workspace.isTrusted) { post('toast', { text: 'Trust this folder to add a subscription.' }); return; }
-      if (!findCli(CLI_INFO[cli]?.bin || cli)) { vscode.window.showWarningMessage((CLI_INFO[cli]?.label || cli) + ' is not installed or not on PATH.'); return; }
+      const cli = String(m.cli || ''), info = CLI_INFO[cli];
+      if (!info) return;
+      if (!vscode.workspace.isTrusted) { post('toast', { text: 'Trust this folder to add a provider.' }); return; }
       const c = vscode.workspace.getConfiguration('dualcode');
-      const r = addSubscription({ raw: c.get('profiles'), roles: c.get('roles'), customRoles: c.get('customRoles'), cli });
-      if (!r || !r.first) return;
+      const r = addAccount({ raw: c.get('profiles'), roles: c.get('roles'), customRoles: c.get('customRoles'), cli, label: m.label, command: m.command, args: m.args });
+      if (!r) return;
+      if (r.error) { post('toast', { text: r.error }); return; }
+      if (r.added === 'account' && !findCli(info.bin || cli)) { vscode.window.showWarningMessage(info.label + ' is not installed or not on PATH.'); return; }
       const problems = validateList(r.list);
       if (problems.length) { post('toast', { text: problems[0] }); return; }
       await c.update('profiles', r.list, vscode.ConfigurationTarget.Global);
       if (r.roles) await c.update('roles', cleanRoles(r.roles, r.list), vscode.ConfigurationTarget.Global);
       if (r.customRoles) await c.update('customRoles', cleanCustom(r.customRoles, r.list), vscode.ConfigurationTarget.Global);
+      post('added', { cli, id: r.first });
       pushState();
-      post('toast', { text: 'Sign in with your other ' + (cli === 'claude' ? 'Claude' : 'Codex') + ' account in the terminal.' });
-      signIn(r.first);
+      if (r.added === 'account') { post('toast', { text: 'Sign in with your other ' + info.label + ' account in the terminal.' }); signIn(r.first); }
+      else post('toast', { text: (m.label || info.label) + ' added. Its card on this tab shows if it needs installing or a sign-in.' });
       return;
     }
     case 'removeAccount': {
       const c = vscode.workspace.getConfiguration('dualcode');
       const { list, gone } = removeSubscription(c.get('profiles'), String(m.account || ''));
       if (!gone.length) return;
-      const ok = await vscode.window.showWarningMessage('Remove this subscription from DualCode?', { modal: true, detail: gone.map(p => p.label || p.id).join(', ') + ' will leave every role. The sign-in folder ' + gone[0].configDir + ' is not deleted.' }, 'Remove');
+      const ok = await vscode.window.showWarningMessage('Remove this account from DualCode?', { modal: true, detail: gone.map(p => p.label || p.id).join(', ') + ' will leave every role.' + (gone[0].configDir ? ' The sign-in folder ' + gone[0].configDir + ' is not deleted.' : ' Your CLI sign-in is not touched.') }, 'Remove');
       if (ok !== 'Remove') return;
       if (validateList(list).length) { post('toast', { text: 'Keep at least one model on.' }); return; }
       await c.update('profiles', list, vscode.ConfigurationTarget.Global);

@@ -608,3 +608,24 @@ textarea.in { height: auto; min-height: 44px; padding: 4px 8px; resize: vertical
 .e-user.is-goal { display: none; }
 .tk-live .tk-l { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tk-live .tk-m { flex: none; width: 72px; height: 2px; }
+
+/* Add a subscription: header "+" and the Usage card */
+.seat-add { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 8px 0 -2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--faint); transition: color var(--d1), transform var(--d3) var(--spring); }
+.seat-add svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.seat-add circle { stroke-dasharray: 2.6 2.4; transition: stroke-dasharray var(--d3) var(--ease-out); }
+.seat-add:hover, .seat-add:focus-visible { color: var(--fg); }
+.seat-add:hover circle { stroke-dasharray: 60 0; }
+.seat-add:active { transform: scale(.92); }
+.seat-add:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+.seats:empty + .seat-add { display: none; }
+.acct.add { border-style: dashed; background: none; }
+.acct.add .acct-models { margin-top: 2px; line-height: 1.45; }
+.acct.add .add-row { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+.acct.add .btn svg { width: 12px; height: 12px; margin-right: 4px; fill: none; stroke: currentColor; stroke-width: 1.6; vertical-align: -1px; }
+.acct.add.flash { animation: add-flash .9s var(--ease-out); }
+@keyframes add-flash { 0% { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.acct-foot .rm-acct { color: var(--faint); }
+.acct-foot .rm-acct:hover { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .acct.add.flash { animation: none; } .seat-add circle { transition: none; } }
+.seat.two b { font-size: 8px; letter-spacing: -.02em; }
+.acct-acts { display: flex; align-items: center; gap: var(--s3); }

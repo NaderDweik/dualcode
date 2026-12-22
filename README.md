@@ -109,6 +109,8 @@ Each role's **+** menu offers one pool: your set-up models first, then every mod
 
 In the Team tab, **Add model** and **Change model…** offer a model picker and a reasoning-effort picker. Codex models are read live from `codex debug models` (cached for a day, with Codex's own default from its `config.toml` shown as the default); Claude lists Fable, Opus, Sonnet and Haiku. Other CLIs keep a free-text model box. The choice is saved as `model` and `effort` on the profile.
 
+**More than one subscription.** Click **+** next to the account rings in the header (or **Add a subscription** at the bottom of the Usage tab), then pick Claude or Codex. DualCode copies that CLI's models onto a new sign-in folder (`~/.claude-2`, `~/.claude-3` …), places each copy right after its original in every role, and opens a terminal to sign in with the other account. Work is then spread across both plans and moves to the other one when a plan is full. **Remove** on the account's Usage card takes it out again; the sign-in folder is kept.
+
 ```jsonc
 "dualcode.profiles": [
   { "id": "opus",   "cli": "claude", "model": "opus",   "roles": ["lead"] },

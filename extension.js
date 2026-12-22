@@ -19,7 +19,7 @@ let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null,
 // Runs a read-only CLI command and resolves with stdout (used for `codex debug models`).
 const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom } = require('./src/teamedit');
+const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addSubscription, removeSubscription } = require('./src/teamedit');
 const { cleanCustomRoles } = require('./src/roles');
 const { cleanPlaybook } = require('./src/playbook');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
@@ -275,6 +275,38 @@ async function onMessage(m) {
       if (!m.reset && !Array.isArray(m.rules)) return;
       await c.update('playbook', m.reset ? undefined : cleanPlaybook(m.rules), vscode.ConfigurationTarget.Global);
       pushState(); return;
+    }
+    case 'addAccount': {
+      const cli = String(m.cli || '');
+      if (!vscode.workspace.isTrusted) { post('toast', { text: 'Trust this folder to add a subscription.' }); return; }
+      if (!findCli(CLI_INFO[cli]?.bin || cli)) { vscode.window.showWarningMessage((CLI_INFO[cli]?.label || cli) + ' is not installed or not on PATH.'); return; }
+      const c = vscode.workspace.getConfiguration('dualcode');
+      const r = addSubscription({ raw: c.get('profiles'), roles: c.get('roles'), customRoles: c.get('customRoles'), cli });
+      if (!r || !r.first) return;
+      const problems = validateList(r.list);
+      if (problems.length) { post('toast', { text: problems[0] }); return; }
+      await c.update('profiles', r.list, vscode.ConfigurationTarget.Global);
+      if (r.roles) await c.update('roles', cleanRoles(r.roles, r.list), vscode.ConfigurationTarget.Global);
+      if (r.customRoles) await c.update('customRoles', cleanCustom(r.customRoles, r.list), vscode.ConfigurationTarget.Global);
+      pushState();
+      post('toast', { text: 'Sign in with your other ' + (cli === 'claude' ? 'Claude' : 'Codex') + ' account in the terminal.' });
+      signIn(r.first);
+      return;
+    }
+    case 'removeAccount': {
+      const c = vscode.workspace.getConfiguration('dualcode');
+      const { list, gone } = removeSubscription(c.get('profiles'), String(m.account || ''));
+      if (!gone.length) return;
+      const ok = await vscode.window.showWarningMessage('Remove this subscription from DualCode?', { modal: true, detail: gone.map(p => p.label || p.id).join(', ') + ' will leave every role. The sign-in folder ' + gone[0].configDir + ' is not deleted.' }, 'Remove');
+      if (ok !== 'Remove') return;
+      if (validateList(list).length) { post('toast', { text: 'Keep at least one model on.' }); return; }
+      await c.update('profiles', list, vscode.ConfigurationTarget.Global);
+      const chains = c.get('roles');
+      if (hasRoles(chains)) await c.update('roles', cleanRoles(chains, list), vscode.ConfigurationTarget.Global);
+      const cr = c.get('customRoles');
+      if (Array.isArray(cr) && cr.length) await c.update('customRoles', cleanCustom(cr, list), vscode.ConfigurationTarget.Global);
+      pushState();
+      return;
     }
     case 'saveProfiles': case 'removeProfile': {
       const c = vscode.workspace.getConfiguration('dualcode');

@@ -116,8 +116,13 @@
     const [cli, dir] = id.split(':');
     const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }[cli];
     if (!base) return label(id);
-    return dir ? base + ' · ' + dir.split(/[\\/]/).filter(Boolean).pop().replace(/^\./, '') : base;
+    if (!dir) return base;
+    const name = dir.split(/[\\/]/).filter(Boolean).pop().replace(/^\./, ''), n = name.match(new RegExp('^' + cli + '-(\\d+)$'));
+    return n ? base + ' ' + n[1] : base + ' · ' + name;
   }
+  // Extra subscriptions made by "Add a subscription" live in ~/.claude-2 …; their seat reads C2.
+  const seatMono = id => { const m = accountName(id).match(/ (\d+)$/); return (MONO[id.split(':')[0]] || id[0].toUpperCase()) + (m ? m[1] : ''); };
+  const ADD_CLIS = ['claude', 'codex'];
   function accountsInOrder() {
     const seen = [];
     for (const p of state.profiles) if (p.enabled && !seen.includes(p.account)) seen.push(p.account);
@@ -222,8 +227,8 @@
     const box = $('seats'), ids = accountsInOrder(), key = ids.join('|');
     if (key !== seatKey) {
       seatKey = key;
-      box.innerHTML = ids.map(id => '<button type="button" class="seat" data-acct="' + esc(id) + '"><svg class="ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="trk" cx="11" cy="11" r="9.5"/><circle class="arc" cx="11" cy="11" r="9.5" transform="rotate(-90 11 11)"/></svg><b aria-hidden="true">' +
-        esc(MONO[id.split(':')[0]] || id[0].toUpperCase()) + '</b><i class="sdot"></i></button>').join('');
+      box.innerHTML = ids.map(id => '<button type="button" class="seat' + (seatMono(id).length > 1 ? ' two' : '') + '" data-acct="' + esc(id) + '"><svg class="ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="trk" cx="11" cy="11" r="9.5"/><circle class="arc" cx="11" cy="11" r="9.5" transform="rotate(-90 11 11)"/></svg><b aria-hidden="true">' +
+        esc(seatMono(id)) + '</b><i class="sdot"></i></button>').join('');
     }
     const cur = stageAcct();
     for (const el of box.querySelectorAll('.seat')) {
@@ -405,13 +410,18 @@
         meter(w.usedPercent, w.expired) +
         '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
         : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
-      const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span>' +
+      const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span><span class="acct-acts">' +
+        (id.includes(':') && ADD_CLIS.includes(first?.cli) ? '<button class="link rm-acct" data-rmacct="' + esc(id) + '">Remove</button>' : '') +
         (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">' + (acct.installed === false ? 'Install' : 'Install official') + '</button>'
-          : acct?.connected === false && canSignIn(acct, first) ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</div>';
+          : acct?.connected === false && canSignIn(acct, first) ? '<button class="btn" data-signin="' + esc(first.id) + '">Sign in</button>' : '') + '</span></div>';
       return '<div class="acct"><div class="acct-head"><span class="acct-name">' + esc(accountName(id)) + (acct?.plan ? '<span class="plan">' + esc(acct.plan) + '</span>' : '') + '</span>' +
         '<span class="acct-state ' + st.tone + '">' + esc(st.text) + '</span></div>' + (models ? '<div class="acct-models">' + esc(models) + '</div>' : '') + body + foot + '</div>';
     });
-    $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + '<div class="accts">' + cards.join('') + '</div>';
+    const addable = ADD_CLIS.filter(c => state.profiles.some(p => p.cli === c) && state.accounts[c]?.installed !== false);
+    const add = addable.length ? '<div class="acct add" id="acct-add"><div class="acct-head"><span class="acct-name">Add a subscription</span></div>' +
+      '<div class="acct-models">Sign in with another account. DualCode spreads work across your plans and switches when one is full.</div>' +
+      '<div class="add-row">' + addable.map(c => '<button class="btn" data-addacct="' + c + '"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>' + (c === 'claude' ? 'Claude' : 'Codex') + '</button>').join('') + '</div></div>' : '';
+    $('accounts').innerHTML = '<div class="section-head"><h2>Plan usage</h2><span class="hint">Account-wide, same as your plan page</span></div>' + '<div class="accts">' + cards.join('') + add + '</div>';
     const rows = state.profiles.map(p => [p, state.stats[p.id]]).filter(([, s]) => s && (s.turns || s.failed));
     if (!rows.length) { $('activity').innerHTML = '<div class="note">Nothing has run in this folder yet.</div>'; return; }
     const tot = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -1075,6 +1085,16 @@
     ind.style.width = t.offsetWidth + 'px'; ind.style.transform = 'translateX(' + t.offsetLeft + 'px)';
     if (!ind.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => ind.classList.add('ready')));
   }
+  // Header "+": open Usage and bring the add card into view, its first button focused.
+  function showAdd() {
+    selectTab('usage');
+    requestAnimationFrame(() => {
+      const card = $('acct-add'); if (!card) return;
+      card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+      card.querySelector('button')?.focus({ preventScroll: true });
+    });
+  }
   function selectTab(name) {
     const changed = ui.tab !== name;
     ui.tab = name; persist(); moveInd();
@@ -1107,6 +1127,9 @@
     if (!t) return;
     if (t.dataset.install) return vscode.postMessage({ type: 'install', profile: t.dataset.install });
     if (t.dataset.signin) return vscode.postMessage({ type: 'signin', profile: t.dataset.signin });
+    if (t.dataset.addacct) { t.disabled = true; setTimeout(() => { t.disabled = false; }, 2000); return vscode.postMessage({ type: 'addAccount', cli: t.dataset.addacct }); }
+    if (t.dataset.rmacct) return vscode.postMessage({ type: 'removeAccount', account: t.dataset.rmacct });
+    if (t.id === 'btn-addacct') return showAdd();
     if (t.dataset.open) return vscode.postMessage({ type: 'openChange', path: t.dataset.open, status: t.dataset.status });
     if (t.dataset.all) { const box = t.closest('.changes'); const on = box.classList.toggle('all'); t.textContent = on ? 'Show fewer' : 'Show all ' + box.querySelectorAll('.fl').length; return; }
     if (t.dataset.hopen) return openHistory(t.dataset.hopen);

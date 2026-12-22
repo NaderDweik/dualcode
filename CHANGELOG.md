@@ -2,6 +2,8 @@
 
 ## 0.8.0
 
+- **Add a subscription in one click.** A **+** next to the account rings (and a card on the Usage tab) adds a second Claude or Codex account: its models are copied onto `~/.claude-2` (or `~/.codex-2`), placed after the originals in every role, and a sign-in terminal opens. Extra accounts show as C2, X2 and can be removed from their Usage card.
+
 **A calmer panel ("Conductor" redesign)**
 - Models sit in the header as rings showing how much plan room is left. The one working turns, and a line draws when work passes to another model. They replace the usage bars.
 - A quiet start screen: one question, an animated Plan → Build → Review → Final line, three starters and **More…**. Setup takes over only on a first run; anything else is one dismissible line.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.3
+
+Everything in 1.1.2, with the terminal binaries built this time.
+
+- The Apple Silicon (macOS arm64) binary is now built and signed on Linux, like the others, so a release no longer waits for a hosted Mac that may never start. 1.1.1 and 1.1.2 shipped without binaries for this reason.
+- `/model` lists the Claude models even when Claude Code is installed somewhere DualCode does not look.
+
 ## 1.1.2
 
 - **A new session screen.** A gradient wordmark, a bordered input box that stays put, a status bar with the mode and each account's usage, your messages on a soft band, and a breathing star with a light sweeping across "Building…" and a progress bar while the team works.

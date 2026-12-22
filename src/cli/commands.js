@@ -168,7 +168,7 @@ async function modelRows(ctx) {
   const lists = await Promise.all([...accounts].map(async ([account, list]) => {
     const base = list[0], cli = base.cli, bin = findCli(base.command || CLI_INFO[cli]?.bin || cli);
     let cat = null;
-    try { cat = bin ? await models.catalog(cli, { run, store: ctx.store, bin, env: envFor(base), configDir: base.configDir || '' }) : null; } catch {}
+    try { cat = await models.catalog(cli, { run, store: ctx.store, bin: bin || cli, env: envFor(base), configDir: base.configDir || '' }); } catch {}
     const found = (cat?.models || []).map(m => ({ ...m }));
     // Models set in profiles that the catalog does not list (custom names, other CLIs) still appear.
     for (const p of list) if (p.model && !found.some(m => m.id === p.model)) found.push({ id: p.model, label: p.model, note: p.label, efforts: [], defaultEffort: p.effort || '' });

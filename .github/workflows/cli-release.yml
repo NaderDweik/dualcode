@@ -26,8 +26,9 @@ jobs:
           - { os: ubuntu-latest, target: bun-linux-x64, name: dualcode-linux-x64 }
           - { os: ubuntu-latest, target: bun-linux-arm64, name: dualcode-linux-arm64 }
           - { os: ubuntu-latest, target: bun-windows-x64, name: dualcode-windows-x64.exe }
-          - { os: macos-latest, target: bun-darwin-arm64, name: dualcode-darwin-arm64 }
-          # Intel Macs need no signature, so this cross-compiles on Linux instead of waiting for a Mac runner.
+          # Both Mac builds cross-compile on Linux: hosted Mac runners can sit in a queue until the job times out.
+          # Apple Silicon needs a signature, so that one is signed ad hoc with rcodesign below.
+          - { os: ubuntu-latest, target: bun-darwin-arm64, name: dualcode-darwin-arm64 }
           - { os: ubuntu-latest, target: bun-darwin-x64, name: dualcode-darwin-x64 }
     runs-on: ${{ matrix.os }}
     steps:
@@ -43,11 +44,15 @@ jobs:
         run: npm test
       - name: Compile
         run: bun build src/cli/binary.js --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.name }}
-      - name: Sign (macOS, ad hoc)
-        if: runner.os == 'macOS'
-        run: codesign --force --sign - dist/${{ matrix.name }}
+      - name: Sign (Apple Silicon, ad hoc)
+        if: matrix.target == 'bun-darwin-arm64'
+        run: |
+          curl -fsSL -o rcodesign.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz"
+          tar xzf rcodesign.tgz --strip-components=1 --wildcards '*/rcodesign'
+          ./rcodesign sign dist/${{ matrix.name }}
+          ./rcodesign print-signature-info dist/${{ matrix.name }} | head -20
       - name: Smoke test
-        if: matrix.target == 'bun-linux-x64' || matrix.target == 'bun-darwin-arm64'
+        if: matrix.target == 'bun-linux-x64'
         run: |
           ./dist/${{ matrix.name }} --version
           ./dist/${{ matrix.name }} --help | head -3

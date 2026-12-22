@@ -27,7 +27,8 @@ jobs:
           - { os: ubuntu-latest, target: bun-linux-arm64, name: dualcode-linux-arm64 }
           - { os: ubuntu-latest, target: bun-windows-x64, name: dualcode-windows-x64.exe }
           - { os: macos-latest, target: bun-darwin-arm64, name: dualcode-darwin-arm64 }
-          - { os: macos-latest, target: bun-darwin-x64, name: dualcode-darwin-x64 }
+          # Intel Macs need no signature, so this cross-compiles on Linux instead of waiting for a Mac runner.
+          - { os: ubuntu-latest, target: bun-darwin-x64, name: dualcode-darwin-x64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

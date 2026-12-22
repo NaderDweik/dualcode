@@ -13,6 +13,7 @@
 // Ctrl+A/E start/end · Ctrl+U/K kill · Ctrl+W word · ←→ Home End Delete
 
 const tui = require('./tui');
+const mouse = require('./mouse');
 
 // Splits raw terminal input into keys. Bracketed pastes come through as one { paste } token.
 function* keys(data, state = { paste: null }) {
@@ -172,12 +173,14 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     lines.push(color('│') + ' ' + tui.pad(lead + body, inner) + ' ' + color('│'));
   });
   lines.push(color('╰' + '─'.repeat(W - 2) + '╯'));
+  const items = [];
   if (m.list.length) {
     const top = Math.max(0, Math.min(m.sel - 3, m.list.length - 8));
     const nameW = Math.min(W < 50 ? 14 : 28, Math.max(...m.list.map(x => tui.width(x.label))) + 2);
     for (const [i, item] of m.list.slice(top, top + 8).entries()) {
       const on = top + i === m.sel;
       const label = tui.pad(item.label, nameW);
+      items.push({ line: lines.length, index: top + i });
       lines.push(tui.truncate('  ' + (on ? c.blue('▸ ' + label) : '  ' + c.bold(label)) + c.gray(item.detail || ''), W));
     }
     if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, tab to complete'));
@@ -192,7 +195,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     if (!pick) pick = [tui.truncate(S[S.length - 1], W - 2), ''];
     lines.push('  ' + pick[0] + ' '.repeat(Math.max(1, W - 2 - tui.width(pick[0]) - tui.width(pick[1]))) + pick[1]);
   }
-  return { lines, caretRow: 1 + caret.row, caretCol: 2 + tui.width(prompt) + caret.col };
+  return { lines, items, caretRow: 1 + caret.row, caretCol: 2 + tui.width(prompt) + caret.col };
 }
 
 // Runs one prompt on a TTY. opts.decorate(model) gives { prompt, accent, status, right, hint, placeholder } per redraw.
@@ -201,7 +204,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
 function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0 }) {
   return new Promise(resolve => {
     const { m, press } = createModel({ history, suggest });
-    let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '';
+    let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '', items = [], boxTop = 0, mouseOn = false;
     const parse = { paste: null };
     const cols = () => Math.max(20, stdout.columns || 100);
     // Moves from the caret back to the composer's first row and clears everything below.
@@ -217,6 +220,11 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       const up = r.lines.length - 1 - r.caretRow;
       stdout.write((up ? '\x1b[' + up + 'A' : '') + '\r' + (r.caretCol ? '\x1b[' + r.caretCol + 'C' : ''));
       drawn = { rows: r.lines.length, caretRow: r.caretRow };
+      items = r.items;
+      // The mouse is tracked only while a list is open, so selecting text in the terminal works the rest of the time.
+      if (items.length && !mouseOn) { stdout.write(mouse.ON); mouseOn = true; }
+      else if (!items.length && mouseOn) { stdout.write(mouse.OFF); mouseOn = false; }
+      if (items.length) stdout.write(mouse.ASK_POSITION);
     }
     // A resize reflows what is on screen, so positions are no longer known: repaint everything, then the box.
     let resizeTimer = null;
@@ -239,17 +247,35 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       drawn = { rows: 0, caretRow: 0 };
       stdin.off('data', onData);
       stdout.off?.('resize', onResizeEvent);
-      stdout.write('\x1b[?2004l');
+      stdout.write('\x1b[?2004l' + (mouseOn ? mouse.OFF : ''));
       if (stdin.isTTY) stdin.setRawMode(false);
       stdin.pause();
       resolve(result);
     };
     // An escape sequence can arrive split across reads (slow links): hold a trailing piece for a moment.
     let held = '', holdTimer = null;
+    // A click on a suggestion picks it: a command runs (like Enter), a file name is completed (like Tab).
+    function onMouse(e) {
+      if (e.button === 'up' || e.button === 'down') { if (e.press && m.list.length) { m.sel = (m.sel + (e.button === 'up' ? -1 : 1) + m.list.length) % m.list.length; return 'draw'; } return null; }
+      if (e.button !== 'left' || !e.press || !boxTop) return null;
+      const hit = items.find(it => it.line === e.y - boxTop);
+      if (!hit) return null;
+      m.sel = hit.index;
+      return m.list[hit.index]?.kind === 'command' ? { name: 'enter' } : { name: 'tab' };
+    }
     function onData(data) {
       data = held + String(data); held = '';
+      const mp = mouse.parse(data);
+      if (mp.position) boxTop = mp.position.row - drawn.caretRow;
+      for (const e of mp.mouse) {
+        const act = onMouse(e);
+        if (act === 'draw') draw();
+        else if (act) { const r = press(act, now()); if (r && r.submit !== undefined) return finish(r); draw(); }
+      }
+      data = mp.rest;
       clearTimeout(holdTimer);
-      const tail = /\x1b(?:\[[0-9;]*|O)?$/.exec(data);
+      if (!data) return;
+      const tail = /\x1b(?:\[[<0-9;]*|O)?$/.exec(data);
       if (tail && parse.paste === null) {
         held = tail[0]; data = data.slice(0, tail.index);
         holdTimer = setTimeout(() => { const h = held; held = ''; if (h) handle(h, true); }, 40);

@@ -3,6 +3,7 @@
 
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 const pkg = require('../../package.json');
+const CHAT_MODEL = 'chat-model';
 const { loadConfig } = require('./config');
 const { renderEntry, palette } = require('./render');
 const tui = require('./tui');
@@ -132,6 +133,9 @@ async function main(argv, io = {}, deps = {}) {
     if (flags.eco) s.eco = flags.eco;
     if (flags.approvePlan || overrides.approvePlan) s.approvePlan = true;
     if (overrides.eco) s.eco = overrides.eco;
+    // The model picked with /model, as a profile on the same account (same sign-in, usage and limits).
+    const pk = overrides.pick, base = pk && (s.profiles.find(p => p.id === pk.base && p.account === pk.account) || s.profiles.find(p => p.account === pk.account && p.enabled));
+    if (base) s.profiles = [...s.profiles, { ...base, id: CHAT_MODEL, label: pk.group + ' · ' + pk.label, model: pk.model || base.model, effort: pk.effort || '' }];
     if (env.DUALCODE_SELF) s.profiles = s.profiles.map(p => (p.cli === 'lmstudio' && p.command === 'node' ? { ...p, command: process.execPath } : p));
     return s;
   };
@@ -262,8 +266,8 @@ async function main(argv, io = {}, deps = {}) {
       if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return 2; }
       if (what === 'run' || what === 'chat') {
         totals.messages++;
-        const want = overrides.lead || flags.lead;
-        const preference = want && cfg.profiles.some(p => p.id === want) ? want : 'auto';
+        const want = what === 'chat' && overrides.pick ? CHAT_MODEL : overrides.lead || flags.lead;
+        const preference = want && settingsNow().profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
         await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
@@ -303,9 +307,10 @@ async function main(argv, io = {}, deps = {}) {
 
   // Small talk: one lean call to the cheapest Claude model, streamed as it is written. null when none can take it.
   const quickLib = deps.quick || require('./quick');
-  async function quick(text, recent = [], signal) {
+  async function quick(text, recent = [], signal, pick = null) {
     const v = engine.view(cwd);
-    const profile = quickLib.pickProfile(cfg.profiles, v.accounts || {});
+    let profile = quickLib.pickProfile(cfg.profiles, v.accounts || {});
+    if (pick) { overrides.pick = pick; profile = settingsNow().profiles.find(p => p.id === CHAT_MODEL); if (profile?.cli !== 'claude') return null; }
     if (!profile) return null;
     let frame = 0, started = false, col = 0, shown = '';
     const W = tui.frameWidth(cols()) - 1;
@@ -348,7 +353,7 @@ async function main(argv, io = {}, deps = {}) {
 
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
-    if (cmd === 'session') return finish(await session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
+    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
     if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
@@ -390,13 +395,17 @@ function logo(c) {
   });
 }
 
-function banner({ cfg, cwd, engine, c, cols }) {
+function banner({ cfg, cwd, engine, c, cols, store, pick }) {
   const { CLI_INFO } = require('../profiles');
-  const accounts = new Map();
-  for (const p of cfg.profiles.filter(x => x.enabled)) {
+  const models = require('../models');
+  const accounts = new Map(), counts = new Map();
+  for (const p of cfg.profiles.filter(x => x.enabled && x.id !== CHAT_MODEL)) {
     const name = accountName(p, CLI_INFO);
     if (!accounts.has(name)) accounts.set(name, []);
-    accounts.get(name).push(p.model || p.id);
+    // A profile without a model runs the CLI's own default: show that model's name, not the profile id.
+    accounts.get(name).push(p.model || (p.cli === 'codex' && models.codexDefault(p.configDir || '')?.model) || p.id);
+    const cached = p.cli === 'claude' ? models.CLAUDE.length : store?.get?.('dualcode.models.' + p.cli)?.models?.length;
+    if (cached) counts.set(name, cached);
   }
   let homeDir = os.homedir();
   try { homeDir = fs.realpathSync(homeDir); } catch {}
@@ -410,7 +419,11 @@ function banner({ cfg, cwd, engine, c, cols }) {
   else rows.push(c.accent('✻ ') + c.bold('DualCode') + c.gray(' v' + pkg.version), '');
   rows.push(inner >= 52 ? c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team') : c.bold('Welcome to DualCode'));
   rows.push(c.gray(tui.tail((inner >= 30 ? 'cwd: ' : '') + where, inner)), '');
-  for (const [name, models] of accounts) rows.push(c.green('● ') + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(models)].join(' · ')) : ''));
+  for (const [name, list] of accounts) {
+    const more = counts.get(name) > new Set(list).size ? ' · ' + counts.get(name) + ' models' : '';
+    rows.push(c.green('● ') + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
+  }
+  rows.push('', c.gray('chat model: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(inner >= 60 ? '  · /model to change' : ''));
   if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /doctor.'));
   const out = ['', ...tui.card(rows, c, cols)];
   const W = tui.frameWidth(cols);
@@ -436,12 +449,15 @@ const modeLines = (m, c) => { const [name, what, col] = MODE_TEXT[m]; const n = 
 const MODE_LINE = Object.fromEntries(Object.keys(MODE_TEXT).map(m => [m, c => modeLines(m, c)[1]]));
 const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
+async function session({ global, repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
   let armed = false, leaving = false, turn = 0;
+  // The chat model from /model, remembered across sessions while its account is still set up.
+  const saved = global?.get?.('cli.chatModel', null);
+  if (saved && cfg.profiles.some(p => p.enabled && p.account === saved.account)) state.pick = saved;
   const history = [], recent = [], cols = () => Math.max(20, stdout.columns || 100);
-  const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols() })) : print(banner({ cfg, cwd, engine, c, cols: cols() })));
+  const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick })) : print(banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick })));
   showBanner();
   engine.refreshUsage?.(false)?.catch?.(() => {});
 
@@ -475,7 +491,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
   };
   const lastAnswer = () => { const log = engine.log?.(cwd) || []; for (let i = log.length - 1; i >= 0; i--) if (log[i].kind === 'agent' || log[i].kind === 'result') return log[i].text; return ''; };
   const run = async (what, text, opts = {}) => {
-    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead });
+    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead, pick: state.pick });
     const t0 = Date.now();
     const code = await whileRunning(() => exec(what, text));
     totals.ms += Date.now() - t0;
@@ -488,7 +504,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
     const route = state.mode === 'chat' ? 'chat' : state.mode === 'team' || state.mode === 'plan' ? 'run' : tui.intent(text);
     if (route === 'small' && quick) {
       const t0 = Date.now();
-      const r = await whileRunning(signal => quick(text, recent, signal));
+      const r = await whileRunning(signal => quick(text, recent, signal, state.pick));
       totals.ms += Date.now() - t0;
       if (r) { totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
     }
@@ -496,7 +512,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
   };
 
   const ctx = {
-    engine, cwd, c, print, state, totals, accountName, cols, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
+    engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
     exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts) : whileRunning(() => exec(what, text)).then(r => { print(['']); return r; })),
     run: name => commands.find(name).run(ctx, ''),
     setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },
@@ -513,7 +529,10 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: modeLines(state.mode, c), right: usageLines()
+        status: modeLines(state.mode, c), right: (() => {
+          const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
+          return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));
+        })()
       }),
       onMode: () => { state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length]; },
       onClear: () => { print.reset ? print.reset() : stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); },

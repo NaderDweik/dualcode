@@ -65,6 +65,7 @@ In a session, the same keys as Claude Code work:
 
 | | |
 |---|---|
+| `/model` | pick the chat model from every connected provider's live list (arrows or mouse, ←→ for effort) |
 | `/` | command menu: `/usage`, `/cost`, `/model`, `/status`, `/doctor`, `/init`, `/memory`, `/review`, `/clear`, `/export`, `/resume`, `/undo` and more (`/help` lists them all) |
 | `@` | mention a file, with completion |
 | `!` | run a shell command in the project |
@@ -225,7 +226,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 331 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 333 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

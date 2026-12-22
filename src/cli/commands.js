@@ -20,7 +20,7 @@ const bar = (pct, c, w = 20) => {
 const until = iso => {
   const ms = Date.parse(iso) - Date.now();
   if (!Number.isFinite(ms) || ms <= 0) return '';
-  const h = Math.floor(ms / 3600e3), m = Math.round((ms % 3600e3) / 60e3);
+  const total = Math.round(ms / 60e3), h = Math.floor(total / 60), m = total % 60;
   return 'resets in ' + (h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h' : h ? h + 'h ' + m + 'm' : m + 'm');
 };
 
@@ -59,16 +59,21 @@ const COMMANDS = [
       c.gray('    Plan usage per account: /usage'), '']);
   } },
   { name: 'status', desc: 'Version, folder, settings and accounts', run: ctx => ctx.exec('status') },
-  { name: 'model', args: '[profile]', desc: 'Choose the lead for this session, or list the models', run: (ctx, arg) => {
-    const v = ctx.engine.view(ctx.cwd), c = ctx.c;
+  { name: 'model', args: '[name]', desc: 'Pick the model for chat, from every connected provider', run: async (ctx, arg) => {
+    const c = ctx.c;
+    ctx.print([c.gray('  Reading the models each provider offers…')]);
+    const rows = await modelRows(ctx);
     if (arg) {
-      const p = v.profiles.find(x => x.id === arg || x.model === arg || x.label.toLowerCase() === arg.toLowerCase());
-      if (arg === 'auto') { ctx.state.lead = ''; ctx.print([c.gray('  The lead is chosen automatically again.')]); return; }
-      if (!p) { ctx.print([c.yellow('  No model called ' + arg + '. /model lists them.')]); return; }
-      ctx.state.lead = p.id; ctx.print([c.gray('  ' + p.label + ' leads this session. /model auto to undo.')]); return;
+      const q = arg.toLowerCase();
+      const r = q === 'auto' ? rows[0] : rows.find(x => x.value && (x.value.model.toLowerCase() === q || x.label.toLowerCase() === q)) || rows.find(x => x.value && (x.value.model + ' ' + x.label).toLowerCase().includes(q));
+      if (!r) { ctx.print([c.yellow('  No model matches ' + arg + '. /model shows them all.')]); return; }
+      return choose(ctx, r, r.effort);
     }
-    ctx.print(['', ...v.profiles.map(p => '  ' + (ctx.state.lead === p.id ? c.blue('▸ ') : '  ') + tui.pad(c.bold(p.id), 16) + tui.pad(p.label, 22) + c.gray((p.roles || []).join(', ') || 'no role') + (p.enabled ? '' : c.gray(' · off'))),
-      c.gray('  /model <id> picks the lead · /model auto lets DualCode choose'), '']);
+    if (!ctx.stdin?.isTTY) { ctx.print(rows.map(r => '  ' + (r.group ? r.group + ' · ' : '') + r.label)); return; }
+    const got = await require('./picker').pick({ stdin: ctx.stdin, stdout: ctx.stdout, c, title: 'Model for chat', rows,
+      hint: 'Questions and small talk use this model. Team tasks keep their roles (/agents). Your choice is remembered.' });
+    if (!got) { ctx.print([c.gray('  Kept ' + currentLabel(ctx) + '.')]); return; }
+    return choose(ctx, got.row, got.effort);
   } },
   { name: 'agents', desc: 'Who plays each role', run: ctx => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, lab = id => v.profiles.find(p => p.id === id)?.label || id;
@@ -149,6 +154,50 @@ const COMMANDS = [
   { name: 'exit', desc: 'Leave (Ctrl+D)', run: ctx => ctx.leave() },
   { name: 'quit', desc: 'Leave', hidden: true, run: ctx => ctx.leave() }
 ];
+
+// Every connected account and the models its CLI offers right now: Codex, Antigravity and Ollama list their own
+// (cached for a day), Claude Code's documented names, and for other CLIs the models set in your profiles.
+async function modelRows(ctx) {
+  const { CLI_INFO, findCli, envFor } = require('../profiles');
+  const models = require('../models');
+  const run = (bin, args, o = {}) => new Promise((res, rej) => cp.execFile(bin, args, { timeout: o.timeout, env: { ...process.env, ...(o.env || {}) }, maxBuffer: 32 << 20 }, (e, out) => (e ? rej(e) : res(out))));
+  const cfg = ctx.cfg, pick = ctx.state.pick;
+  const rows = [{ label: 'Auto', note: 'DualCode chooses: small talk on the cheapest model, questions on the lead', value: null, current: !pick }];
+  const accounts = new Map();
+  for (const p of cfg.profiles) if (p.enabled) { if (!accounts.has(p.account)) accounts.set(p.account, []); accounts.get(p.account).push(p); }
+  const lists = await Promise.all([...accounts].map(async ([account, list]) => {
+    const base = list[0], cli = base.cli, bin = findCli(base.command || CLI_INFO[cli]?.bin || cli);
+    let cat = null;
+    try { cat = bin ? await models.catalog(cli, { run, store: ctx.store, bin, env: envFor(base), configDir: base.configDir || '' }) : null; } catch {}
+    const found = (cat?.models || []).map(m => ({ ...m }));
+    // Models set in profiles that the catalog does not list (custom names, other CLIs) still appear.
+    for (const p of list) if (p.model && !found.some(m => m.id === p.model)) found.push({ id: p.model, label: p.model, note: p.label, efforts: [], defaultEffort: p.effort || '' });
+    if (!found.length) found.push({ id: '', label: 'Default model', note: (CLI_INFO[cli]?.label || cli) + ' decides', efforts: [], defaultEffort: '' });
+    const def = cat?.fallback?.model, defEffort = cat?.fallback?.effort || '';
+    return { account, base, group: ctx.accountName(base, CLI_INFO), found, def, defEffort };
+  }));
+  for (const { account, base, group, found, def, defEffort } of lists) {
+    for (const m of found) {
+      const efforts = m.efforts || [];
+      const inProfile = base.model === m.id ? base.effort : '';
+      // Start from: the effort you picked before, the profile's, your CLI's configured one, the model's default, medium.
+      const effort = pick?.account === account && pick.model === m.id ? pick.effort
+        : [inProfile, efforts.includes(defEffort) ? defEffort : '', m.defaultEffort, efforts.includes('medium') ? 'medium' : efforts[0] || ''].find(Boolean) || '';
+      rows.push({ group, label: m.label, note: [m.id === def ? 'default' : '', m.note].filter(Boolean).join(' · '), efforts, effort,
+        current: !!pick && pick.account === account && pick.model === m.id,
+        value: { account, base: base.id, cli: base.cli, model: m.id, label: m.label, group } });
+    }
+  }
+  return rows;
+}
+
+function currentLabel(ctx) { const p = ctx.state.pick; return p ? p.group + ' · ' + p.label + (p.effort ? ' (' + p.effort + ')' : '') : 'Auto'; }
+
+function choose(ctx, row, effort) {
+  ctx.state.pick = row.value ? { ...row.value, effort: effort || '' } : null;
+  try { ctx.store?.update('cli.chatModel', ctx.state.pick); } catch {}
+  ctx.print(['', '  ' + ctx.c.green('✓ ') + 'Chat model: ' + ctx.c.bold(currentLabel(ctx)) + (row.value ? '' : ctx.c.gray(' · DualCode picks per message')), '']);
+}
 
 const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n || 0));
 
@@ -232,4 +281,4 @@ function suggest(cwd) {
 
 function find(name) { return COMMANDS.find(k => k.name === name.toLowerCase()); }
 
-module.exports = { COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };
+module.exports = { modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };

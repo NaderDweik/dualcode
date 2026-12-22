@@ -257,3 +257,37 @@ test('commands: Claude Code names are there, # saves a rule', () => {
   commands.remember(dir, 'Tests live in test/');
   assert.strictEqual(fs.readFileSync(path.join(dir, '.dualcode', 'RULES.md'), 'utf8'), '# Project rules for DualCode\n- Use pnpm, not npm\n- Tests live in test/\n');
 });
+
+test('mouse: clicks, wheel and the cursor-position reply are split from keys', () => {
+  const mouse = require('../src/cli/mouse');
+  const r = mouse.parse('\x1b[<0;12;7M\x1b[<0;12;7m\x1b[<65;3;3M\x1b[20;1Rab');
+  assert.deepStrictEqual(r.mouse, [{ button: 'left', x: 12, y: 7, press: true }, { button: 'left', x: 12, y: 7, press: false }, { button: 'down', x: 3, y: 3, press: true }]);
+  assert.deepStrictEqual(r.position, { row: 20, col: 1 });
+  assert.strictEqual(r.rest, 'ab');
+  const twice = mouse.clicker();
+  assert.strictEqual(twice(4, 1000), false);
+  assert.strictEqual(twice(4, 1200), true, 'second click on the same row within 450 ms');
+  assert.strictEqual(twice(4, 1300), false);
+});
+
+test('/model: every account with its catalog, picked by name, remembered', async () => {
+  const commands = require('../src/cli/commands');
+  const { palette } = require('../src/cli/render');
+  const printed = [], saved = {};
+  const ctx = {
+    c: palette(false), print: l => printed.push(...l), state: {}, stdin: { isTTY: false },
+    store: { get: k => saved[k], update: (k, v) => { saved[k] = v; } },
+    cfg: { profiles: [{ id: 'opus', cli: 'claude', model: 'opus', account: 'claude:a', enabled: true, label: 'Claude Opus' }, { id: 'x', cli: 'mystery', model: 'm-1', account: 'mystery:b', enabled: true, label: 'Mystery' }] },
+    accountName: p => (p.cli === 'claude' ? 'Claude Code' : 'Mystery')
+  };
+  const rows = await commands.modelRows(ctx);
+  assert.strictEqual(rows[0].label, 'Auto');
+  assert.ok(rows.some(r => r.group === 'Claude Code' && r.label === 'Haiku'), 'Claude lists its models, not just the profile');
+  assert.ok(rows.some(r => r.group === 'Mystery' && r.value.model === 'm-1'), 'a CLI without a catalog shows its profile models');
+  await commands.find('model').run(ctx, 'haiku');
+  assert.strictEqual(ctx.state.pick.model, 'haiku');
+  assert.strictEqual(saved['cli.chatModel'].model, 'haiku');
+  assert.match(printed.join('\n'), /Chat model: Claude Code · Haiku/);
+  await commands.find('model').run(ctx, 'auto');
+  assert.strictEqual(ctx.state.pick, null);
+});

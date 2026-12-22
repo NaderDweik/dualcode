@@ -1,0 +1,126 @@
+'use strict';
+// A full-width list picker for the terminal: grouped rows, ↑↓ to move, ←→ to change a row's effort, typing filters,
+// Enter picks, Esc cancels. Responsive: notes and effort hints drop away as the window narrows; a resize redraws it.
+//
+//   Model for chat                                          ↑↓ choose · ←→ effort · type to filter · ⏎ pick · esc
+//   ❯ Auto                DualCode chooses: small talk on the cheapest model, questions on the lead
+//   Claude Code
+//     ✓ Opus              Deep reasoning for hard problems                          effort ‹ high ›
+//   Codex
+//       GPT-6.3-Astra     …
+
+const tui = require('./tui');
+const mouse = require('./mouse');
+
+// rows: [{ group?, label, note?, efforts?: [], effort?, current?, value }]. Resolves { row, effort } or null.
+function pick({ stdin, stdout, c, title, rows, hint = '', maxRows }) {
+  return new Promise(resolve => {
+    let sel = Math.max(0, rows.findIndex(r => r.current)), query = '', drawn = 0, done = false;
+    // Where the picker sits on screen (from the cursor-position reply) and which list row each line shows.
+    let top = 0, lineMap = [], effortCol = [];
+    const twice = mouse.clicker();
+    const effortOf = new Map(rows.map(r => [r, r.effort || r.efforts?.[0] || '']));
+    const cols = () => Math.max(20, stdout.columns || 100);
+    const visible = () => {
+      const q = query.toLowerCase();
+      return q ? rows.filter(r => (r.label + ' ' + (r.group || '') + ' ' + (r.note || '') + ' ' + (r.value?.model || '')).toLowerCase().includes(q)) : rows;
+    };
+    function render() {
+      const W = tui.frameWidth(cols()), list = visible();
+      if (sel >= list.length) sel = Math.max(0, list.length - 1);
+      const keys = W >= 90 ? '↑↓ choose · ←→ effort · type to filter · ⏎ pick · esc cancel' : W >= 50 ? '↑↓ ←→ · ⏎ pick · esc' : '⏎ · esc';
+      const head = c.bold(title) + (query ? c.accent('  /' + query) : '');
+      const map = [], eff = [];
+      const out = ['', tui.truncate(' ' + head + ' '.repeat(Math.max(2, W - 1 - tui.width(head) - tui.width(keys))) + c.gray(keys), W)];
+      out.push(c.gray(' ' + '─'.repeat(W - 2)));
+      const labelW = Math.min(26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
+      // Show a window of rows around the selection when the list is taller than the screen.
+      const room = Math.max(4, (maxRows || (stdout.rows || 30)) - 8);
+      const lines = [];
+      let lastGroup = null;
+      list.forEach((r, i) => {
+        if (r.group !== lastGroup) { lastGroup = r.group; if (r.group) lines.push({ text: ' ' + c.gray(r.group), i: -1 }); }
+        const on = i === sel, eff = effortOf.get(r);
+        const effTxt = r.efforts?.length > 1 ? (on ? c.accent('‹ ') + c.bold(eff) + c.accent(' ›') : c.gray(eff)) : eff ? c.gray(eff) : '';
+        const left = (on ? c.accent(' ❯ ') : '   ') + (r.current ? c.green('✓ ') : '  ') + (on ? c.bold(tui.pad(r.label, labelW)) : tui.pad(r.label, labelW));
+        const rightW = effTxt ? tui.width(effTxt) + 2 : 0;
+        const noteW = W - 1 - tui.width(left) - rightW;
+        const note = r.note && noteW >= 16 ? c.gray(tui.truncate(r.note, noteW - 1)) : '';
+        lines.push({ text: left + note + ' '.repeat(Math.max(1, W - 1 - tui.width(left) - tui.width(note) - tui.width(effTxt))) + effTxt, i, eff: effTxt ? W - tui.width(effTxt) : 0 });
+      });
+      if (!list.length) lines.push({ text: c.gray('   Nothing matches "' + query + '".'), i: -1 });
+      const at = Math.max(0, lines.findIndex(l => l.i === sel));
+      let from = Math.max(0, Math.min(at - Math.floor(room / 2), lines.length - room));
+      const slice = lines.slice(from, from + room);
+      out.forEach(() => { map.push(-1); eff.push(0); });
+      if (from > 0) { out.push(c.gray('   ↑ ' + from + ' more')); map.push('up'); eff.push(0); }
+      for (const l of slice) { out.push(l.text); map.push(l.i); eff.push(l.eff); }
+      if (from + room < lines.length) { out.push(c.gray('   ↓ ' + (lines.length - from - room) + ' more')); map.push('down'); eff.push(0); }
+      lineMap = map; effortCol = eff;
+      if (hint) out.push(c.gray(' ' + '─'.repeat(W - 2)), ...tui.wrap(hint, W - 2, ' ', ' ').map(l => c.gray(l)));
+      return out;
+    }
+    function draw() {
+      const out = render();
+      stdout.write((drawn ? '\x1b[' + drawn + 'A\r' : '\r') + '\x1b[J' + out.join('\n') + '\n' + mouse.ASK_POSITION);
+      drawn = out.length;
+    }
+    let rt = null;
+    const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { stdout.write('\x1b[2J\x1b[H'); drawn = 0; draw(); }, 60); };
+    const finish = result => {
+      if (done) return;
+      done = true;
+      clearTimeout(rt);
+      stdout.write((drawn ? '\x1b[' + drawn + 'A\r' : '\r') + '\x1b[J');
+      stdin.off('data', onData); stdout.off?.('resize', onResize);
+      stdout.write('\x1b[?25h' + mouse.OFF);
+      if (stdin.isTTY) stdin.setRawMode(false);
+      stdin.pause();
+      resolve(result);
+    };
+    const moveEffort = (r, dir) => { const i = r.efforts.indexOf(effortOf.get(r)); effortOf.set(r, r.efforts[Math.max(0, Math.min(r.efforts.length - 1, i + dir))]); };
+    // Click: highlight a row; click it again (or double-click) to pick it. ‹ › change the effort. The wheel scrolls.
+    function onMouse(e) {
+      const list = visible();
+      if (e.button === 'up' || e.button === 'down') { if (!e.press) return false; sel = Math.max(0, Math.min(list.length - 1, sel + (e.button === 'up' ? -1 : 1))); return true; }
+      if (e.button !== 'left' || !e.press || !top) return false;
+      const line = e.y - top, at = lineMap[line];
+      if (at === 'up') { sel = Math.max(0, sel - 5); return true; }
+      if (at === 'down') { sel = Math.min(list.length - 1, sel + 5); return true; }
+      if (typeof at !== 'number' || at < 0) return false;
+      const r = list[at];
+      if (effortCol[line] && e.x >= effortCol[line] && r.efforts?.length > 1) { sel = at; moveEffort(r, e.x < effortCol[line] + 3 ? -1 : 1); return true; }
+      if (twice(at) || at === sel) { finish({ row: r, effort: effortOf.get(r) }); return null; }
+      sel = at;
+      return true;
+    }
+    function onData(d) {
+      const parsed = mouse.parse(d);
+      if (parsed.position) top = parsed.position.row - drawn;
+      let changed = false;
+      for (const e of parsed.mouse) { const r = onMouse(e); if (r === null) return; changed = changed || r; }
+      if (!parsed.rest) { if (changed) draw(); return; }
+      const s = parsed.rest, list = visible(), r = list[sel];
+      if (s === '\x1b' || s === '\x03') return finish(null);
+      if (s === '\r' || s === '\n') return finish(r ? { row: r, effort: effortOf.get(r) } : null);
+      if (s === '\x1b[A' || s === '\x1bOA' || s === '\x10') sel = (sel - 1 + list.length) % Math.max(1, list.length);
+      else if (s === '\x1b[B' || s === '\x1bOB' || s === '\x0e' || s === '\t') sel = (sel + 1) % Math.max(1, list.length);
+      else if (s === '\x1b[5~') sel = Math.max(0, sel - 8);
+      else if (s === '\x1b[6~') sel = Math.min(list.length - 1, sel + 8);
+      else if ((s === '\x1b[C' || s === '\x1b[D' || s === '\x1bOC' || s === '\x1bOD') && r?.efforts?.length > 1) moveEffort(r, s.endsWith('C') ? 1 : -1); else if (s === '\x7f' || s === '\b') { query = query.slice(0, -1); sel = 0; }
+      else if (s === '\x15') { query = ''; sel = 0; }
+      else if (/^[\x20-\x7e]+$/.test(s) && !s.startsWith('\x1b')) { query += s; sel = 0; }
+      else return;
+      draw();
+    }
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdout.write('\x1b[?25l' + mouse.ON);
+    stdin.setEncoding?.('utf8');
+    stdin.on('data', onData);
+    stdout.on?.('resize', onResize);
+    stdin.resume();
+    draw();
+  });
+}
+
+module.exports = { pick };

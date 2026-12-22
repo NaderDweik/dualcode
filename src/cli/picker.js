@@ -37,7 +37,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
       const map = [], eff = [];
       const out = ['', tui.truncate(' ' + head + ' '.repeat(Math.max(2, W - 1 - tui.width(head) - tui.width(keys))) + c.gray(keys), W)];
       out.push(c.gray(' ' + '─'.repeat(W - 2)));
-      const labelW = Math.min(26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
+      const labelW = Math.min(W >= 90 ? 34 : 26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
       // Show a window of rows around the selection when the list is taller than the screen.
       const room = Math.max(4, (maxRows || (stdout.rows || 30)) - 8);
       const lines = [];
@@ -46,7 +46,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
         if (r.group !== lastGroup) { lastGroup = r.group; if (r.group) lines.push({ text: ' ' + c.gray(r.group), i: -1 }); }
         const on = i === sel, eff = effortOf.get(r);
         const effTxt = r.efforts?.length > 1 ? (on ? c.accent('‹ ') + c.bold(eff) + c.accent(' ›') : c.gray(eff)) : eff ? c.gray(eff) : '';
-        const left = (on ? c.accent(' ❯ ') : '   ') + (r.current ? c.green('✓ ') : '  ') + (r.tone ? c[r.tone] : (x => x))(on ? c.bold(tui.pad(r.label, labelW)) : tui.pad(r.label, labelW));
+        const left = (on ? c.accent(' ❯ ') : '   ') + (r.current ? c.green('✓ ') : '  ') + (r.tone ? c[r.tone] : (x => x))((on ? c.bold : (x => x))(tui.pad(tui.truncate(r.label, labelW - 1), labelW)));
         const rightW = effTxt ? tui.width(effTxt) + 2 : 0;
         const noteW = W - 1 - tui.width(left) - rightW;
         const note = r.note && noteW >= 16 ? c.gray(tui.truncate(r.note, noteW - 1)) : '';

@@ -296,6 +296,10 @@ function createEngine(deps) {
         const n = (runState.inUse.get(p.account) || 1) - 1;
         if (n) runState.inUse.set(p.account, n); else runState.inUse.delete(p.account);
       }
+      if (result?.denied?.length) {
+        job.denied = job.denied || [];
+        for (const d of result.denied) if (!job.denied.some(x => x.tool === d.tool && x.command === d.command)) job.denied.push({ ...d, profile: p.id });
+      }
       await record(home, p, result, job);
       await hooks.run('result', { step, profile: p, job, result, cfg, cwd: home, stepCwd: cwd, signal: controller.signal });
       // A feature halted the step (risky command) and is waiting for a decision: 'allow' continues the same step, anything else stops the task.
@@ -521,7 +525,7 @@ function createEngine(deps) {
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
       for (const n of request.notices || []) log(cwd, { kind: 'notice', text: n });
     }
-    job.reason = ''; job.wake = 0; job.next = '';
+    job.reason = ''; job.wake = 0; job.next = ''; job.denied = [];
     const runState = { cwd, job, force: message.force || message.type === 'resume', controller: new AbortController(), writes: Promise.resolve(), inUse: new Map(), steps: new Map(), worktrees: new Set(), merging: Promise.resolve(), base: null, noDuel: new Set(), began: now() };
     active = runState;
     if (message.type !== 'resume') tails.clear();
@@ -644,7 +648,7 @@ function createEngine(deps) {
       running: !!active && active.cwd === cwd,
       busyElsewhere: !!active && active.cwd !== cwd,
       job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0,
-        status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', workflow: job.workflow ? {
+        status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', denied: job.denied || [], workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
           packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, exclude: p.exclude, check: p.check, profile: p.profile || '', effort: p.effort || '', tier: p.tier || '', complexity: p.complexity, status: p.status, failures: p.failures, kind: p.kind,
             by: p.by, report: p.report || '', review: p.review || '', role: p.role || '', verified: !!p.verified, notes: p.notes || [], tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',

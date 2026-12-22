@@ -395,3 +395,52 @@ test('picker: keys that arrive together, filtering, ←→ values saved at once,
   t.stdin.emit('data', '\x1b');
   assert.strictEqual(await p, null, 'esc cancels');
 });
+
+test('permissions: a refused command becomes a rule; the session offers it and continues the task', async () => {
+  const perms = require('../src/cli/permissions');
+  assert.strictEqual(perms.ruleFor({ tool: 'Bash', command: 'systemd-run --user --scope -p MemoryMax=3G -- node scripts/hero-shots.mjs baseline' }), 'Bash(systemd-run:*)');
+  assert.strictEqual(perms.ruleFor({ tool: 'Bash', command: 'npm test -- --watch=false' }), 'Bash(npm test:*)');
+  assert.strictEqual(perms.ruleFor({ tool: 'Bash', command: 'git diff HEAD && npm run build' }), 'Bash(git diff:*)');
+  assert.strictEqual(perms.ruleFor({ tool: 'Bash', command: 'npm --version' }), 'Bash(npm:*)');
+  assert.strictEqual(perms.ruleFor({ tool: 'WebFetch', command: 'https://example.com' }), 'WebFetch');
+  assert.deepStrictEqual(perms.rulesFor({ tool: 'Bash', command: 'ls -la && (systemd-run --version | head -n 1 > out.txt); git -C /x status' }),
+    ['Bash(ls:*)', 'Bash(systemd-run:*)', 'Bash(head:*)', 'Bash(git:*)'], 'every part of a chain');
+
+  // Claude Code's result lists the refused calls; the adapter hands them to the runner.
+  const { ADAPTERS } = require('../src/adapters');
+  const got = [];
+  const r = { usage() {}, final() {}, complete() {}, error() {}, denied: l => got.push(...l) };
+  ADAPTERS.claude.handle({ type: 'result', subtype: 'success', result: 'blocked', usage: {},
+    permission_denials: [{ tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'systemd-run --version' } }] }, r);
+  assert.deepStrictEqual(got, [{ tool: 'Bash', command: 'systemd-run --version' }]);
+
+  // Allowing saves the rule to claudeAllowedTools and asks the caller to continue.
+  const script = [choose(r => r.label === 'Allow `systemd-run` commands')];
+  const { ctx, saved, printed } = menuCtx(script, [{ id: 'haiku', cli: 'claude', model: 'haiku', roles: ['worker'] }]);
+  assert.strictEqual(await perms.offer(ctx, [{ tool: 'Bash', command: 'systemd-run --user --scope -- node x.mjs' }]), true);
+  assert.deepStrictEqual(saved().claudeAllowedTools, ['Bash(systemd-run:*)']);
+  assert.deepStrictEqual(ctx.cfg.profiles.find(p => p.id === 'haiku').allowedTools, ['Bash(systemd-run:*)'], 'builders get it on the next step');
+  assert.match(printed.join('\n'), /\$ systemd-run --user --scope/);
+  // "Not now" keeps the task blocked.
+  script.push(choose(r => r.value === null));
+  assert.strictEqual(await perms.offer(ctx, [{ tool: 'Bash', command: 'docker compose up' }]), false);
+});
+
+test('session: entries that show nothing leave no blank lines; a run blocked on approval says how to allow it', async () => {
+  const home = tmp(), cwd = tmp(), out = sink(true);
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  let job = null;
+  const createEngine = deps => ({
+    launch: async dir => {
+      for (let i = 0; i < 12; i++) deps.emit('entry', { cwd: dir, entry: { kind: i % 2 ? 'tool' : 'command', text: 'ls ' + i } });
+      job = { goal: 'x', finished: true, denied: [{ tool: 'Bash', command: 'systemd-run --version' }] };
+      deps.emit('entry', { cwd: dir, entry: { kind: 'agent', text: 'blocked on approval' } });
+    },
+    view: () => ({ job, canResume: !!job }), isRunning: () => false, stop() {}, dispose() {}
+  });
+  const inputs = [{ line: '/team' }, { line: 'add tests' }];
+  const readEntry = async () => inputs.shift() || { eof: true };
+  await main([], { stdout: out, stderr: sink(), stdin: { isTTY: true }, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true, readEntry }, { createEngine });
+  assert.ok(!/\n\s*\n\s*\n\s*\n\s*\n/.test(out.text.slice(out.text.indexOf('blocked on approval') - 200)), 'no run of blank lines from hidden entries');
+  assert.match(out.text, /A builder needed approval for this:[\s\S]*\$ systemd-run --version[\s\S]*Allow it with \/permissions, then \/resume/);
+});

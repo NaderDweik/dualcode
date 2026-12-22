@@ -60,7 +60,7 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
       const out = ['', c.blue('◆ ') + c.bold('Plan') + c.gray(' · ' + (e.packages || []).length + ' package' + ((e.packages || []).length === 1 ? '' : 's'))];
       if (e.text) out.push(...markdown(e.text, c, cols - 2, '  '));
       (e.packages || []).forEach((p, i) => {
-        out.push('  ' + c.blue(String(i + 1).padStart(2)) + '  ' + p.goal);
+        out.push(...require('./tui').wrap(String(p.goal), cols - 7, '  ' + c.blue(String(i + 1).padStart(2)) + '  ', '      '));
         if (verbose && p.files?.length) out.push(c.gray('      ' + p.files.join(', ')));
       });
       out.push('');

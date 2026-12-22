@@ -16,7 +16,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
   const started = Date.now();
   const commands = new Set();
   const out = { touched: false, completed: false, limit: null, answer: '', final: '', errors: '', sessionId: undefined,
-    model: '', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: 0, windows: [], tools: 0 };
+    model: '', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: 0, windows: [], tools: 0, denied: [] };
   const emit = (type, fields) => { try { onEvent(type, { profile: profile.id, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, clean(v)])) }); } catch {} };
   let pending = '';
   const flushDelta = () => { if (pending.trim()) emit('message', { text: pending }); pending = ''; };
@@ -42,6 +42,8 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     window: w => { out.windows.push(w); },
     limit: (resetsAt, type) => { out.limit = { resetsAt: resetsAt || null, type: type || null }; },
     complete: () => { out.completed = true; },
+    // Tool calls the CLI refused because they needed approval: [{ tool, command }].
+    denied: list => { for (const d of list || []) if (d && !out.denied.some(x => x.tool === d.tool && x.command === d.command)) out.denied.push({ tool: String(d.tool || ''), command: String(d.command || '').slice(0, 2000) }); },
     error: text => { out.errors = (out.errors + String(text) + '\n').slice(-8000); }
   };
 
@@ -122,7 +124,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
       answer, sessionId: out.sessionId, model: out.model,
       error: stalled ? 'No output for ' + Math.round(idleMs / 60000) + ' minutes; stopped the process.' : errText.slice(-1200),
       commands: commands.size, tools: out.tools, usage: out.usage, contextTokens: out.contextTokens,
-      windows: out.windows, durationMs: Date.now() - started, exitCode: code
+      windows: out.windows, denied: out.denied, durationMs: Date.now() - started, exitCode: code
     };
   }
 }

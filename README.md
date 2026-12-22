@@ -68,6 +68,7 @@ In a session, the same keys as Claude Code work:
 | | |
 |---|---|
 | `/connect` | add Claude Code, Codex, Antigravity, Gemini, Qwen Code, Copilot, Cursor, OpenCode, Aider or Ollama: installs it if needed, signs in with the CLI's own login, picks its model. A second account of the same CLI runs side by side |
+| `/permissions` | what Claude Code builders may run without asking; when a builder is refused a command, DualCode asks and continues once you allow it |
 | `/model` | pick the chat model from every connected provider's live list (arrows or mouse, ←→ for effort) |
 | `/` | command menu: `/usage`, `/agents`, `/config`, `/doctor`, `/login`, `/memory`, `/review`, `/init`, `/undo`, `/export` and more. Each opens a menu you drive with ↑↓ and Enter or the mouse (`/help` lists them all) |
 | `@` | mention a file, with completion |
@@ -229,7 +230,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 336 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 338 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

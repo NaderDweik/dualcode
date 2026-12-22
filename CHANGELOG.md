@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.5
+
+- **Commands a builder needs are no longer a dead end.** Claude Code builders run headless, so a command that needs approval was refused and the task ended "Blocked". Now DualCode shows the refused commands and asks, like Claude Code: allow these, allow every shell command, or not now. Allowing saves the rule and continues the task by itself. When a task finished anyway, the same question allows the command for the next task.
+- **`/permissions`** lists what builders may run without asking, removes rules, and adds the common dev tools (npm, npx, node, pnpm, yarn, bun, python3, pytest, cargo, go, make, git status/diff/log) in one step.
+- Fixed: a long run left a block of empty lines on screen (one for every command and tool call it hid).
+- The team summary after a run uses the window's width instead of cutting goals at 60 characters, and plan steps wrap instead of running past the edge.
+
 ## 1.1.4
 
 - **`/connect`.** Pick a provider with ↑↓ or the mouse: Claude Code, Codex, Antigravity, Gemini CLI, Qwen Code, Copilot CLI, Cursor Agent, OpenCode, Aider or Ollama. DualCode installs it if it is missing (after you say yes), runs the CLI's own sign-in in your terminal, checks that it worked, lets you choose the model it runs, and adds it to the team. Pick a CLI you already have to add a second account; it signs in to its own folder and runs side by side with the first. A connected account opens a menu: sign in again, change its model, turn it off, or remove it. The welcome card points to it.

@@ -164,7 +164,7 @@ async function main(argv, io = {}, deps = {}) {
   // A function in the transcript is drawn again at the new width (the welcome card).
   const flat = () => transcript.flatMap(x => (typeof x === 'function' ? x() : [x]));
   const repaint = () => { panelRows = 0; const all = flat(); stdout.write('\x1b[2J\x1b[3J\x1b[H' + (all.length ? all.join('\n') + '\n' : '')); };
-  print.live = fn => { clearStatus(); transcript.push(fn); stdout.write(fn().join('\n') + '\n'); };
+  print.live = fn => { transcript.push(fn); const lines = fn(); if (!lines.length) return; clearStatus(); stdout.write(lines.join('\n') + '\n'); };
   print.remember = fn => transcript.push(fn);
   print.reset = () => { transcript.length = 0; repaint(); };
   // Who did what, from the route entries: the lead, and per package its builder and reviewer.
@@ -192,7 +192,7 @@ async function main(argv, io = {}, deps = {}) {
     const pk = engine.view(cwd).job?.workflow?.packages || [];
     if (!pk.length) return [];
     const short = id => (id ? label(id).replace(/^Claude /, '') : '');
-    const goalCols = Math.max(20, Math.min(60, cols() - 30));
+    const goalCols = Math.max(20, Math.min(120, cols() - 30));
     return ['', ...pk.map((p, i) => {
       const st = team.step.get(i) || {}, ok = p.status === 'done' || p.verified;
       const by = [short(st.builder), st.reviewer ? short(st.reviewer) : ''].filter(Boolean).join(c.gray(' → '));
@@ -497,6 +497,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     try { return await fn(ctl.signal); } finally { clearTimeout(rt); stdout.off?.('resize', onResize); if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); } }
   };
   const lastAnswer = () => { const log = engine.log?.(cwd) || []; for (let i = log.length - 1; i >= 0; i--) if (log[i].kind === 'agent' || log[i].kind === 'result') return log[i].text; return ''; };
+  // A run that stopped on calls needing approval: show them, offer to allow them, and continue when allowed.
+  const afterRun = async () => {
+    const v = engine.view(cwd);
+    if (!v.job?.denied?.length) return;
+    // Blocked: allowing continues the task. Finished anyway: allowing only helps the next task.
+    if (await require('./permissions').offer(ctx, v.job.denied, { resume: !!v.canResume }) && v.canResume) await ctx.exec('resume');
+  };
   const run = async (what, text, opts = {}) => {
     Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead, pick: state.pick });
     const t0 = Date.now();
@@ -505,6 +512,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (what === 'chat') totals.chats++; else if (what === 'run') totals.tasks++;
     if (text && (what === 'chat' || what === 'run')) { recent.push({ role: 'user', text }); const a = lastAnswer(); if (a) recent.push({ role: 'assistant', text: a.slice(0, 400) }); }
     print(['']);
+    if (what === 'run') await afterRun();
     return code;
   };
   const say = async text => {
@@ -522,7 +530,8 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
-    exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts) : whileRunning(() => exec(what, text)).then(r => { print(['']); return r; })),
+    exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts)
+      : whileRunning(() => exec(what, text)).then(async r => { print(['']); if (what === 'resume' || what === 'approve') await afterRun(); return r; })),
     run: name => commands.find(name).run(ctx, ''),
     setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },
     leave: () => { leaving = true; },

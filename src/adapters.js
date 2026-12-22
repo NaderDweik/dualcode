@@ -88,6 +88,9 @@ const claude = {
         cacheRead: tokens(u.cache_read_input_tokens), cacheWrite: tokens(u.cache_creation_input_tokens) });
       const ok = !e.is_error && e.subtype === 'success';
       if (typeof e.result === 'string' && e.result) r.final(e.result);
+      // Calls refused for want of approval (headless runs cannot ask): the session offers to allow them.
+      if (Array.isArray(e.permission_denials) && e.permission_denials.length && r.denied)
+        r.denied(e.permission_denials.map(d => ({ tool: d.tool_name, command: d.tool_input?.command || d.tool_input?.file_path || d.tool_input?.url || '' })));
       if (ok) r.complete();
       else r.error(String(e.result || (Array.isArray(e.errors) ? e.errors.join('; ') : e.errors) || e.subtype || 'Claude Code reported an error.'));
     }

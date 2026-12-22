@@ -172,6 +172,7 @@ const COMMANDS = [
     if (f?.install) return require('./connect').install(ctx, f.install);
     if (f?.signin) return require('./connect').signIn(ctx, ctx.cfg.profiles.find(p => p.id === f.signin));
   } },
+  { name: 'permissions', group: 'Providers', desc: 'What builders may run without asking', run: ctx => require('./permissions').command(ctx) },
   { name: 'review', group: 'Work', desc: 'Review your uncommitted changes', run: ctx => ctx.exec('run', PRESETS.review) },
   { name: 'explain', group: 'Work', desc: 'Explain this project', run: ctx => ctx.exec('chat', PRESETS.explain) },
   { name: 'fix-tests', group: 'Work', desc: 'Find and fix failing tests', run: ctx => ctx.exec('run', PRESETS.tests) },

@@ -9,6 +9,7 @@ const { renderEntry, statusLine, palette } = require('./render');
 const HELP = `DualCode ${pkg.version}: your coding CLIs as one team. A lead plans, others build in parallel, another model reviews.
 
 Usage
+  dualcode                   Open a session in this folder: type tasks and questions
   dualcode "<task>"          Plan, build and review a task in this folder
   dualcode --chat "<question>"  One quick answer, no plan or review
   dualcode resume            Continue the open task from its last checkpoint
@@ -108,10 +109,13 @@ async function main(argv, io = {}, deps = {}) {
   if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) { stderr.write('No such folder: ' + cwd + '\n'); return 2; }
 
   let task = args.task;
+  const tty = !!stdin.isTTY && !!stdout.isTTY && !flags.json;
   const piped = args.cmd === 'run' || args.cmd === '' ? await readStdin(stdin) : '';
   if (piped) task = task ? task + '\n\n' + piped : piped;
-  if (!args.cmd && !task) { stdout.write(HELP + '\n'); return 0; }
-  const cmd = args.cmd || 'run';
+  // `dualcode` (or `dualcode --chat`) with nothing to do opens a session in a terminal; elsewhere it prints the help.
+  const interactive = !args.cmd && !task && tty;
+  if (!args.cmd && !task && !interactive) { stdout.write((flags.chat ? 'Write a question after --chat.\n\n' : '') + HELP + '\n'); return flags.chat ? 2 : 0; }
+  const cmd = interactive ? 'session' : args.cmd || 'run';
 
   // ——— settings and stores ———
   const { buildSettings } = require('../settings');
@@ -130,7 +134,7 @@ async function main(argv, io = {}, deps = {}) {
   const store = createFileStore(path.join(dir, 'projects', key + '.json'));
   const global = createFileStore(path.join(dir, 'global.json'));
   const lockFile = path.join(dir, 'projects', key + '.lock');
-  const mutating = cmd === 'run' || cmd === 'resume' || cmd === 'approve' || cmd === 'undo' || cmd === 'close';
+  const mutating = cmd !== 'status';
   if (mutating && !takeLock(lockFile)) { stderr.write('DualCode is already running in this folder in another terminal.\n'); return 3; }
   const release = () => { if (mutating) try { if (Number(fs.readFileSync(lockFile, 'utf8')) === process.pid) fs.rmSync(lockFile, { force: true }); } catch {} };
 
@@ -153,7 +157,7 @@ async function main(argv, io = {}, deps = {}) {
   const { createEngine } = deps.createEngine ? { createEngine: deps.createEngine } : require('../engine');
   const { createHooks } = require('../hooks');
   const hooks = createHooks();
-  for (const [id, f] of Object.entries(require('../features/list'))) for (const [point, fn] of Object.entries(f.hooks || {})) hooks.on(point, fn);
+  for (const f of Object.values(require('../features/list'))) for (const [point, fn] of Object.entries(f.hooks || {})) hooks.on(point, fn);
   const cont = require('../continuity');
   const engine = createEngine({
     hooks, store, global,
@@ -169,6 +173,8 @@ async function main(argv, io = {}, deps = {}) {
   });
   const nextDone = () => new Promise(r => doneWaiters.push(r));
 
+  // Ctrl-C during a task stops it at the next saved step; a second one quits. At the session prompt the
+  // terminal is in raw mode, so the prompt handles Ctrl-C itself.
   let stopping = false;
   const onSigint = () => {
     if (stopping) { clearStatus(); stderr.write('\n'); release(); (io.exit || process.exit)(130); return; }
@@ -195,49 +201,149 @@ async function main(argv, io = {}, deps = {}) {
     return code;
   };
 
+  // One command: run, chat, resume, approve, undo, close or status. Returns the exit code.
+  async function exec(what, text = '') {
+    stopping = false; seenErrors.length = 0; began = Date.now();
+    try {
+      if (what === 'status') return await status(engine, cwd, conf, { print, c });
+      if (what === 'undo') { await engine.undo(cwd); return 0; }
+      if (what === 'close') { await engine.close(cwd); return 0; }
+      if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return 2; }
+      if (what === 'run' || what === 'chat') {
+        const preference = flags.lead && cfg.profiles.some(p => p.id === flags.lead) ? flags.lead : 'auto';
+        if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
+        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference });
+      } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
+      else if (what === 'approve') await engine.approve(cwd);
+
+      // Waiting for capacity: the engine resumes by itself at the reset; stay open until it does.
+      for (;;) {
+        const v = engine.view(cwd);
+        if (stopping || !v.job || v.job.finished || !v.job.wake || v.job.wake <= Date.now()) break;
+        const at = new Date(v.job.wake);
+        print([c.gray('· Every plan is full. Waiting until ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' to resume. Ctrl-C to stop; resume continues later.')]);
+        began = Date.now();
+        await nextDone();
+      }
+
+      // The plan is waiting for a yes.
+      let v = engine.view(cwd);
+      while (!stopping && v.job?.awaitingApproval) {
+        if (!tty) { print([c.bold('The plan is waiting.') + ' Run ' + c.blue('dualcode approve') + ' to build it.']); return 0; }
+        const answer = await ask(io, c.bold('Build this plan? ') + c.gray('[Enter] build · type changes for the lead · n to stop: '));
+        if (answer === null || /^n(o)?$/i.test(answer)) { print([c.gray('· The plan is saved. Approve it later to build it.')]); return 0; }
+        began = Date.now();
+        if (answer.trim()) await engine.revise(cwd, answer.trim()); else await engine.approve(cwd);
+        v = engine.view(cwd);
+      }
+
+      if (stopping) return 130;
+      v = engine.view(cwd);
+      if (v.job?.workflow?.phase === 'blocked') return 1;
+      if (v.job && !v.job.finished && seenErrors.length) return 1;
+      return 0;
+    } catch (e) {
+      print([c.red('✖ ' + (e.message || e))]);
+      return 1;
+    } finally { clearStatus(); }
+  }
+
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
-    if (cmd === 'status') return finish(await status(engine, cwd, conf, { print, c }));
-    if (cmd === 'undo') { await engine.undo(cwd); return finish(0); }
-    if (cmd === 'close') { await engine.close(cwd); return finish(0); }
-    if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return finish(2); }
-
-    if (cmd === 'run') {
-      const preference = flags.lead && cfg.profiles.some(p => p.id === flags.lead) ? flags.lead : 'auto';
-      if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
-      await engine.launch(cwd, { type: 'run', prompt: task, mode: flags.chat ? 'direct' : 'workflow', preference });
-    } else if (cmd === 'resume') await engine.launch(cwd, { type: 'resume' });
-    else if (cmd === 'approve') await engine.approve(cwd);
-
-    // Waiting for capacity: the engine resumes by itself at the reset; stay open until it does.
-    for (;;) {
-      const v = engine.view(cwd);
-      if (stopping || !v.job || v.job.finished || !v.job.wake || v.job.wake <= Date.now()) break;
-      const at = new Date(v.job.wake);
-      print([c.gray('· Every plan is full. Waiting until ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' to resume. Ctrl-C to stop; dualcode resume continues later.')]);
-      began = Date.now();
-      await nextDone();
-    }
-
-    // The plan is waiting for a yes.
-    let v = engine.view(cwd);
-    while (!stopping && v.job?.awaitingApproval) {
-      if (!stdin.isTTY || !stdout.isTTY || flags.json) { print([c.bold('The plan is waiting.') + ' Run ' + c.blue('dualcode approve') + ' to build it.']); return finish(0); }
-      const answer = await ask(io, c.bold('Build this plan? ') + c.gray('[Enter] build · type changes for the lead · n to stop: '));
-      if (answer === null || /^n(o)?$/i.test(answer)) { print([c.gray('· The plan is saved. Run dualcode approve to build it.')]); return finish(0); }
-      began = Date.now();
-      if (answer.trim()) await engine.revise(cwd, answer.trim()); else await engine.approve(cwd);
-      v = engine.view(cwd);
-    }
-
-    if (stopping) return finish(130);
-    v = engine.view(cwd);
-    if (v.job?.workflow?.phase === 'blocked') return finish(1);
-    if (v.job && !v.job.finished && seenErrors.length) return finish(1);
-    return finish(0);
+    if (cmd === 'session') return finish(await session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }));
+    return finish(await exec(cmd === 'run' && flags.chat ? 'chat' : cmd, task));
   } catch (e) {
     print([c.red('✖ ' + (e.message || e))]);
     return finish(1);
+  }
+}
+
+// ——— the interactive session ———
+const SESSION_HELP = [
+  ['<task>', 'Plan, build and review it with the team'],
+  ['/chat [question]', 'Quick answers: one question, or switch to chat until /team'],
+  ['/team', 'Back to team tasks'],
+  ['/status', 'Your CLIs, accounts and usage'],
+  ['/resume', 'Continue the open task'],
+  ['/approve', 'Build the plan that is waiting'],
+  ['/undo', 'Restore the files the last task changed'],
+  ['/close', 'Close the open task'],
+  ['/clear', 'Clear the screen'],
+  ['/exit', 'Leave (or Ctrl-D, or Ctrl-C twice)']
+];
+
+function accountName(p, CLI_INFO) {
+  const n = /[-_](\d+)\/?$/.exec(String(p.account).split(':').slice(1).join(':'))?.[1];
+  return (CLI_INFO[p.cli]?.label || p.cli) + (n ? ' ' + n : '');
+}
+
+function banner({ cfg, cwd, engine, c, chat }) {
+  const { CLI_INFO } = require('../profiles');
+  const accounts = new Map();
+  for (const p of cfg.profiles.filter(x => x.enabled)) {
+    const name = accountName(p, CLI_INFO);
+    if (!accounts.has(name)) accounts.set(name, []);
+    accounts.get(name).push(p.model || p.id);
+  }
+  const team = [...accounts].map(([name, models]) => name + c.gray(' (' + [...new Set(models)].join(', ') + ')')).join(c.gray(' · '));
+  const where = cwd.startsWith(os.homedir()) ? '~' + cwd.slice(os.homedir().length) : cwd;
+  const bar = c.blue('▌ ');
+  const lines = ['', bar + c.bold('DualCode ' + pkg.version) + c.gray('  ·  ' + where), bar + c.gray('Team  ') + (team || c.yellow('no CLI set up yet: run /status')), bar,
+    bar + (chat ? 'Chat mode: ask anything about this project. ' + c.gray('/team for planned tasks.') : 'Describe a task: the lead plans it, others build it, another model reviews it.'),
+    bar + c.gray('/chat for quick answers · /status · /help · Ctrl-D to leave')];
+  const v = engine.view(cwd);
+  if (v.job && !v.job.finished) lines.push('', c.yellow('! An open task is waiting: ') + v.job.goal.slice(0, 120) + c.gray(' · /resume continues it, /close closes it.'));
+  lines.push('');
+  return lines;
+}
+
+// Reads one entry. Lines that arrive together (a paste) are joined into one entry instead of running as separate tasks.
+function readEntry({ stdin, stdout }, prompt, history) {
+  const readline = require('node:readline');
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true, history: history.slice(), historySize: 200 });
+    let done = false, buf = [], timer = null;
+    const end = v => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      if (Array.isArray(rl.history)) history.splice(0, history.length, ...rl.history);
+      rl.close();
+      resolve(v);
+    };
+    rl.on('line', l => { buf.push(l); clearTimeout(timer); timer = setTimeout(() => end({ line: buf.join('\n') }), 35); });
+    rl.on('SIGINT', () => { const had = !!rl.line || buf.length; stdout.write('\n'); end({ interrupt: true, had }); });
+    rl.on('close', () => end(buf.length ? { line: buf.join('\n') } : { eof: true }));
+    rl.setPrompt(prompt);
+    rl.prompt();
+  });
+}
+
+async function session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }) {
+  let chat = flags.chat, armed = false;
+  const history = [];
+  print(banner({ cfg, cwd, engine, c, chat }));
+  for (;;) {
+    const got = await (io.readEntry || readEntry)({ stdin, stdout }, (chat ? c.gray('chat ') : '') + c.blue('❯ '), history);
+    if (got.eof) { print([c.gray('Bye.')]); return 0; }
+    if (got.interrupt) {
+      if (got.had) { armed = false; continue; }
+      if (armed) { print([c.gray('Bye.')]); return 0; }
+      armed = true; print([c.gray('Press Ctrl-C again to leave, or type /exit.')]); continue;
+    }
+    armed = false;
+    const text = got.line.trim();
+    if (!text) continue;
+    if (!text.startsWith('/')) { await exec(chat ? 'chat' : 'run', text); print(['']); continue; }
+    const word = text.split(/\s+/)[0], rest = text.slice(word.length).trim();
+    switch (word.toLowerCase()) {
+      case '/exit': case '/quit': case '/q': print([c.gray('Bye.')]); return 0;
+      case '/help': case '/?': print(['', ...SESSION_HELP.map(([k, d]) => '  ' + c.blue(k.padEnd(18)) + d), '']); break;
+      case '/chat': if (rest) { await exec('chat', rest); print(['']); } else { chat = true; print([c.gray('· Chat mode. Questions get one quick answer. /team goes back.')]); } break;
+      case '/team': case '/task': chat = false; print([c.gray('· Team mode. Tasks are planned, built and reviewed.')]); break;
+      case '/status': case '/resume': case '/approve': case '/undo': case '/close': await exec(word.slice(1).toLowerCase()); print(['']); break;
+      case '/clear': stdout.write('\x1b[2J\x1b[3J\x1b[H'); print(banner({ cfg, cwd, engine, c, chat })); break;
+      default: print([c.yellow('! Unknown command ' + word + '. /help lists them.')]);
+    }
   }
 }
 
@@ -256,8 +362,7 @@ async function status(engine, cwd, conf, { print, c }) {
   for (const p of v.profiles) { if (!groups.has(p.account)) groups.set(p.account, []); groups.get(p.account).push(p); }
   for (const [account, list] of groups) {
     const a = v.accounts[account] || {}, first = list[0];
-    const n = /[-_](\d+)\/?$/.exec(String(account).split(':').slice(1).join(':'))?.[1];
-    const name = (CLI_INFO[first.cli]?.label || first.cli) + (n ? ' ' + n : '');
+    const name = accountName(first, CLI_INFO);
     const on = list.some(p => p.enabled);
     const mark = !on ? c.gray('○') : a.connected ? c.green('●') : a.installed === false ? c.gray('○') : c.yellow('●');
     const windows = (a.windows || []).filter(w => Number.isFinite(w.usedPercent)).map(w => w.label + ' ' + Math.round(w.usedPercent) + '%').join(' · ');
@@ -271,4 +376,4 @@ async function status(engine, cwd, conf, { print, c }) {
   return 0;
 }
 
-module.exports = { main, parseArgs, HELP, projectKey };
+module.exports = { main, parseArgs, HELP, projectKey, readEntry };

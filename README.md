@@ -52,7 +52,8 @@ irm https://naderdweik.com/dualcode/install.ps1 | iex                  # Windows
 
 ```sh
 cd your-project
-dualcode "fix the failing tests"            # plan, build in parallel, review, final pass
+dualcode                                    # open a session: type tasks, /chat for questions, /help
+dualcode "fix the failing tests"            # or run one task: plan, build in parallel, review, final pass
 dualcode --chat "why is login slow?"        # one quick answer
 git diff | dualcode "review this change"    # the task can come on stdin
 dualcode status                             # your CLIs, accounts and usage
@@ -210,7 +211,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 324 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 326 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

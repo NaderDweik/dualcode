@@ -140,3 +140,34 @@ test('update: picks the asset, checks the checksum, swaps the file', async () =>
   assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'old', 'a bad download changes nothing');
   assert.match((await update({ current: '9.0.0', exe, platform: 'linux', arch: 'x64', fetch })).message, /newest/);
 });
+
+test('session: tasks, chat mode, slash commands and leaving', async () => {
+  const home = tmp(), cwd = tmp(), out = sink(true);
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  const launches = [];
+  const createEngine = deps => ({
+    launch: async (dir, msg) => { launches.push(msg.mode + ':' + msg.prompt); deps.emit('entry', { cwd: dir, entry: { kind: 'agent', text: 'answer to ' + msg.prompt } }); },
+    view: () => ({ job: null }), isRunning: () => false, stop() {}, dispose() {}, undo: async () => launches.push('undo')
+  });
+  const inputs = [{ line: '/help' }, { line: 'fix the bug' }, { line: '/chat why is it slow?' }, { line: '/chat' }, { line: 'what is this?' },
+    { line: '/team' }, { line: 'add tests' }, { line: '/undo' }, { line: '/nope' }, { interrupt: true, had: false }, { line: '' }, { interrupt: true, had: false }, { interrupt: true, had: false }];
+  const readEntry = async () => inputs.shift() || { eof: true };
+  const code = await main([], { stdout: out, stderr: sink(), stdin: { isTTY: true }, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true, readEntry }, { createEngine });
+  assert.strictEqual(code, 0);
+  assert.deepStrictEqual(launches, ['workflow:fix the bug', 'direct:why is it slow?', 'direct:what is this?', 'workflow:add tests', 'undo']);
+  assert.match(out.text, /DualCode \d+\.\d+\.\d+/);
+  assert.match(out.text, /Team  Claude Code \(haiku\)/);
+  assert.match(out.text, /\/approve\s+Build the plan that is waiting/);
+  assert.match(out.text, /Unknown command \/nope/);
+  assert.match(out.text, /Press Ctrl-C again to leave[\s\S]*Press Ctrl-C again to leave[\s\S]*Bye\./, 'an empty line in between disarms the first Ctrl-C');
+  assert.strictEqual(inputs.length, 0);
+});
+
+test('session only in a terminal; --chat alone elsewhere asks for a question', async () => {
+  const out = sink();
+  assert.strictEqual(await main([], { stdout: out, stderr: sink(), stdin: { isTTY: false, [Symbol.asyncIterator]: async function* () {} }, env: {}, noSignals: true }), 0);
+  assert.match(out.text, /^DualCode .*\n\nUsage/);
+  const out2 = sink();
+  assert.strictEqual(await main(['--chat'], { stdout: out2, stderr: sink(), stdin: { isTTY: false, [Symbol.asyncIterator]: async function* () {} }, env: {}, noSignals: true }), 2);
+  assert.match(out2.text, /Write a question after --chat/);
+});

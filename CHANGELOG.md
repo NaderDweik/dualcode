@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- **`dualcode` opens a session.** Run it with no task and you get a prompt in your project: type tasks one after another, `/chat` for quick answers (or `/chat <question>` for one), `/status`, `/resume`, `/approve`, `/undo`, `/close`, `/clear`, `/help`. Pasted text stays one entry. Ctrl-C stops a running task; at the prompt, Ctrl-C twice or Ctrl-D leaves. `dualcode --chat` with no question opens the session in chat mode.
+
 ## 1.1.0
 
 - **DualCode in the terminal.** `dualcode "task"` runs the same team as the extension from any terminal: the lead plans, workers build in parallel, a reviewer verifies, and the lead does a final pass, with a live status line and the same final report. Also `--chat` for a quick answer, `status`, `resume`, `approve`, `undo`, `close` and `update`. Tasks can come on stdin. Ctrl-C stops after the current step is saved.

@@ -183,8 +183,10 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, tab to complete'));
   } else if (hint) lines.push(tui.truncate('  ' + hint, W));
   else {
-    const gap = Math.max(1, W - 2 - tui.width(status) - tui.width(right));
-    lines.push('  ' + status + ' '.repeat(gap) + right);
+    // Narrow window: the usage goes first, then the mode line is cut to fit.
+    const r = W - 2 - tui.width(right) < 26 ? '' : right;
+    const st = tui.truncate(status, W - 3 - (r ? tui.width(r) + 1 : 0));
+    lines.push('  ' + st + ' '.repeat(Math.max(1, W - 2 - tui.width(st) - tui.width(r))) + r);
   }
   return { lines, caretRow: 1 + caret.row, caretCol: 2 + tui.width(prompt) + caret.col };
 }
@@ -192,35 +194,47 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
 // Runs one prompt on a TTY. opts.decorate(model) gives { prompt, accent, status, right, hint, placeholder } per redraw.
 // Resolves with the press() result that ended it: { submit }, { interrupt }, { eof }; { mode } and { clear } call
 // opts.onMode / opts.onClear and keep reading.
-function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, now = Date.now, ticker = 0 }) {
+function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0 }) {
   return new Promise(resolve => {
     const { m, press } = createModel({ history, suggest });
-    let drawn = { rows: 0, caretRow: 0 }, done = false;
+    let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '';
     const parse = { paste: null };
     const cols = () => Math.max(40, stdout.columns || 100);
     // Moves from the caret back to the composer's first row and clears everything below.
     const wipe = () => { if (drawn.rows) stdout.write((drawn.caretRow ? '\x1b[' + drawn.caretRow + 'A' : '') + '\r\x1b[J'); };
-    function draw() {
+    function draw(force = true) {
       const d = decorate(m);
       const r = render({ m }, { c, cols: cols(), ...d });
+      const frame = r.lines.join('\n') + '|' + r.caretRow + ':' + r.caretCol;
+      if (!force && frame === lastFrame) return;
+      lastFrame = frame;
       wipe();
       stdout.write(r.lines.join('\n'));
       const up = r.lines.length - 1 - r.caretRow;
       stdout.write((up ? '\x1b[' + up + 'A' : '') + '\r' + (r.caretCol ? '\x1b[' + r.caretCol + 'C' : ''));
       drawn = { rows: r.lines.length, caretRow: r.caretRow };
     }
-    const onResize = () => draw();
+    // A resize reflows what is on screen, so positions are no longer known: repaint everything, then the box.
+    let resizeTimer = null;
+    const onResizeEvent = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (done) return;
+        if (onResize) { drawn = { rows: 0, caretRow: 0 }; onResize(); }
+        draw();
+      }, 60);
+    };
     // Redraws now and then so the status bar picks up new usage numbers.
-    const tick = ticker ? setInterval(() => { if (!done) draw(); }, ticker) : null;
+    const tick = ticker ? setInterval(() => { if (!done) draw(false); }, ticker) : null;
     const finish = result => {
       if (done) return;
       done = true;
       if (tick) clearInterval(tick);
-      clearTimeout(holdTimer);
+      clearTimeout(holdTimer); clearTimeout(resizeTimer);
       wipe();
       drawn = { rows: 0, caretRow: 0 };
       stdin.off('data', onData);
-      stdout.off?.('resize', onResize);
+      stdout.off?.('resize', onResizeEvent);
       stdout.write('\x1b[?2004l');
       if (stdin.isTTY) stdin.setRawMode(false);
       stdin.pause();
@@ -253,7 +267,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     stdout.write('\x1b[?2004h');
     stdin.setEncoding?.('utf8');
     stdin.on('data', onData);
-    stdout.on?.('resize', onResize);
+    stdout.on?.('resize', onResizeEvent);
     stdin.resume();
     draw();
   });

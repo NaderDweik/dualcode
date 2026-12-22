@@ -153,7 +153,16 @@ async function main(argv, io = {}, deps = {}) {
   // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
   let panelRows = 0;
   const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelRows > 1 ? '\x1b[' + (panelRows - 1) + 'A' : '') + '\x1b[J'); panelRows = 0; } };
-  const print = lines => { if (!lines.length) return; clearStatus(); stdout.write(lines.join('\n') + '\n'); };
+  // Everything printed is kept (the last 4000 lines) so a resize can repaint the screen cleanly.
+  const transcript = [];
+  const keep = lines => { transcript.push(...lines); if (transcript.length > 4000) transcript.splice(0, transcript.length - 4000); };
+  const print = lines => { if (!lines.length) return; clearStatus(); keep(lines); stdout.write(lines.join('\n') + '\n'); };
+  // A function in the transcript is drawn again at the new width (the welcome card).
+  const flat = () => transcript.flatMap(x => (typeof x === 'function' ? x() : [x]));
+  const repaint = () => { panelRows = 0; const all = flat(); stdout.write('\x1b[2J\x1b[3J\x1b[H' + (all.length ? all.join('\n') + '\n' : '')); };
+  print.live = fn => { clearStatus(); transcript.push(fn); stdout.write(fn().join('\n') + '\n'); };
+  print.remember = fn => transcript.push(fn);
+  print.reset = () => { transcript.length = 0; repaint(); };
   // Who did what, from the route entries: the lead, and per package its builder and reviewer.
   const team = { lead: '', step: new Map() };
   const seenErrors = [];
@@ -171,7 +180,8 @@ async function main(argv, io = {}, deps = {}) {
     if (entry.quick) return; // already on screen: quick replies stream in as they are written
     if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
-    print(renderEntry(entry, { color, verbose: flags.verbose, label, cols: cols(), live }));
+    const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, live });
+    if (live && print.live) print.live(draw); else print(draw());
   };
   // The finished team, once, above the report: every package with who built it and who reviewed it.
   const teamSummary = () => {
@@ -297,17 +307,18 @@ async function main(argv, io = {}, deps = {}) {
     const v = engine.view(cwd);
     const profile = quickLib.pickProfile(cfg.profiles, v.accounts || {});
     if (!profile) return null;
-    let frame = 0, started = false, col = 0;
-    const W = tui.frameWidth(cols()) - 2;
+    let frame = 0, started = false, col = 0, shown = '';
+    const W = tui.frameWidth(cols()) - 1;
     const spin = live ? setInterval(() => { if (!started) { stderr.write('\r\x1b[2K' + tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)); } }, 80) : null;
     const write = chunk => {
-      if (!started) { started = true; if (live) stderr.write('\r\x1b[2K'); stdout.write('\n' + c.accent('●') + ' '); col = 2; }
+      const out = s2 => { shown += s2; stdout.write(s2); };
+      if (!started) { started = true; if (live) stderr.write('\r\x1b[2K'); out('\n' + c.accent('●') + ' '); col = 2; }
       for (const word of chunk.split(/(\s+)/)) {
         if (!word) continue;
-        if (/\n/.test(word)) { stdout.write('\n  '); col = 2; continue; }
-        if (/^\s+$/.test(word)) { if (col > 2) { stdout.write(' '); col++; } continue; }
-        if (col + tui.width(word) > W) { stdout.write('\n  '); col = 2; }
-        stdout.write(word); col += tui.width(word);
+        if (/\n/.test(word)) { out('\n  '); col = 2; continue; }
+        if (/^\s+$/.test(word)) { if (col > 2) { out(' '); col++; } continue; }
+        if (col + tui.width(word) > W) { out('\n  '); col = 2; }
+        out(word); col += tui.width(word);
       }
     };
     let r = null;
@@ -316,6 +327,7 @@ async function main(argv, io = {}, deps = {}) {
     if (!r) return null;
     if (!started) write(r.text);
     stdout.write('\n');
+    print.remember(() => renderEntry({ kind: 'agent', text: r.text }, { color, label, cols: tui.frameWidth(cols()) + 1, live: true }).slice(0, -1));
     totals.messages++; totals.fresh += r.tokens.read; totals.cached += r.tokens.cached; totals.written += r.tokens.written;
     const all = r.tokens.read + r.tokens.cached;
     print(['', c.gray('  ' + (r.ms / 1000).toFixed(1) + 's · ' + tui.compact(all) + ' tokens · ' + label(r.profile).replace(/^Claude /, ''))]);
@@ -336,7 +348,7 @@ async function main(argv, io = {}, deps = {}) {
 
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
-    if (cmd === 'session') return finish(await session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
+    if (cmd === 'session') return finish(await session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
     if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
@@ -398,10 +410,10 @@ function banner({ cfg, cwd, engine, c, cols }) {
   for (const [name, models] of accounts) rows.push(c.green('● ') + name + '  ' + c.gray([...new Set(models)].join(' · ')));
   if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /doctor.'));
   const out = ['', ...tui.card(rows, c, cols)];
-  out.push('', c.gray('  Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it'),
-    c.gray('  ') + c.accent('/') + c.gray(' commands · ') + c.accent('@') + c.gray(' files · ') + c.accent('!') + c.gray(' shell · ') + c.accent('#') + c.gray(' rules · ') + c.accent('shift+tab') + c.gray(' modes · ') + c.accent('/help'));
+  out.push('', tui.truncate(c.gray('  Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it'), cols - 1),
+    tui.truncate(c.gray('  ') + c.accent('/') + c.gray(' commands · ') + c.accent('@') + c.gray(' files · ') + c.accent('!') + c.gray(' shell · ') + c.accent('#') + c.gray(' rules · ') + c.accent('shift+tab') + c.gray(' modes · ') + c.accent('/help'), cols - 1));
   const v = engine.view(cwd);
-  if (v.job && !v.job.finished) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
+  if (v.job && !v.job.finished && !engine.isRunning?.()) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
   out.push('');
   return out;
 }
@@ -415,12 +427,12 @@ const MODE_LINE = {
 };
 const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
+async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
   let armed = false, leaving = false, turn = 0;
   const history = [], recent = [], cols = () => Math.max(40, stdout.columns || 100);
-  const showBanner = () => print(banner({ cfg, cwd, engine, c, cols: cols() }));
+  const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols() })) : print(banner({ cfg, cwd, engine, c, cols: cols() })));
   showBanner();
   engine.refreshUsage?.(false)?.catch?.(() => {});
 
@@ -445,8 +457,11 @@ async function session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, prin
     const raw = !!stdin.isTTY && typeof stdin.setRawMode === 'function';
     const ctl = new AbortController();
     const onKey = d => { const k = String(d); if (k === '\x1b' || k === '\x03') { ctl.abort(); interrupt(k === '\x03'); } };
+    let rt = null;
+    const onResize = () => { clearTimeout(rt); rt = setTimeout(repaint, 60); };
     if (raw) { stdin.setRawMode(true); stdin.on('data', onKey); stdin.resume(); }
-    try { return await fn(ctl.signal); } finally { if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); } }
+    stdout.on?.('resize', onResize);
+    try { return await fn(ctl.signal); } finally { clearTimeout(rt); stdout.off?.('resize', onResize); if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); } }
   };
   const lastAnswer = () => { const log = engine.log?.(cwd) || []; for (let i = log.length - 1; i >= 0; i--) if (log[i].kind === 'agent' || log[i].kind === 'result') return log[i].text; return ''; };
   const run = async (what, text, opts = {}) => {
@@ -476,7 +491,7 @@ async function session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, prin
     run: name => commands.find(name).run(ctx, ''),
     setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },
     leave: () => { leaving = true; },
-    clearScreen: () => { stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
+    clearScreen: () => { print.reset ? print.reset() : stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
   };
 
   const readOne = io.readEntry
@@ -491,15 +506,17 @@ async function session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, prin
         status: MODE_LINE[state.mode](c), right: usageLine()
       }),
       onMode: () => { state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length]; },
-      onClear: () => { stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
+      onClear: () => { print.reset ? print.reset() : stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); },
+      onResize: repaint
     }).then(r => (r.submit !== undefined ? { line: r.submit } : r.interrupt ? { interrupt: true, had: false } : r));
 
   // Your message, set on a soft band like a chat bubble.
-  const echo = (text, mark = '❯') => {
+  const echo = (text, mark = '❯') => print.live ? print.live(() => band(text, mark)) : print(band(text, mark));
+  const band = (text, mark) => {
     const W = tui.frameWidth(cols()), lines = text.split('\n');
     const shown = lines.slice(0, 6).map((l, i) => c.band(' ' + tui.pad((i ? '  ' : c.gray(mark) + ' ') + tui.truncate(l, W - 5), W - 2) + ' '));
     if (lines.length > 6) shown.push(c.band(' ' + tui.pad(c.gray('  … ' + (lines.length - 6) + ' more lines'), W - 2) + ' '));
-    print(shown);
+    return shown;
   };
 
   for (;;) {

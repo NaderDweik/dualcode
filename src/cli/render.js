@@ -70,7 +70,7 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
       // The answer, marked like a speaker: a blue dot on its first line.
       const body = markdown(e.text || '', c, cols - 2, '  ');
       const first = body.findIndex(l => l.trim());
-      if (first >= 0) body[first] = c.blue('●') + body[first].slice(1);
+      if (first >= 0) body[first] = (c.accent || c.blue)('●') + body[first].slice(1);
       return ['', ...body, ''];
     }
     case 'command': return verbose ? [c.gray('  $ ' + e.text)] : [];

@@ -4,7 +4,8 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 const pkg = require('../../package.json');
 const { loadConfig } = require('./config');
-const { renderEntry, statusLine, palette } = require('./render');
+const { renderEntry, palette } = require('./render');
+const tui = require('./tui');
 
 const HELP = `DualCode ${pkg.version}: your coding CLIs as one team. A lead plans, others build in parallel, another model reviews.
 
@@ -23,6 +24,7 @@ Options
   -C, --cwd <dir>     Run in another folder
   --eco <mode>        max, balanced or eco (how much to spend)
   --lead <id>         Prefer this profile for the lead (see dualcode status)
+  --team              Always run as a team task (plan, build, review)
   --approve-plan      Show the plan and ask before building
   -v, --verbose       Also print tool calls and commands
   --json              Print log entries as JSON lines
@@ -36,7 +38,7 @@ The task can also come on stdin: git diff | dualcode "review this"`;
 const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version']);
 
 function parseArgs(argv) {
-  const flags = { verbose: false, json: false, color: undefined, chat: false, approvePlan: false, cwd: '', eco: '', lead: '' };
+  const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -48,6 +50,7 @@ function parseArgs(argv) {
     else if (a === '--json') flags.json = true;
     else if (a === '--no-color') flags.color = false;
     else if (a === '--chat') flags.chat = true;
+    else if (a === '--team') flags.team = true;
     else if (a === '--approve-plan') flags.approvePlan = true;
     else if (a === '-C' || a === '--cwd') flags.cwd = value();
     else if (a === '--eco') { flags.eco = value(); if (!['max', 'balanced', 'eco'].includes(flags.eco)) throw new Error('--eco is max, balanced or eco.'); }
@@ -142,14 +145,38 @@ async function main(argv, io = {}, deps = {}) {
   const labels = new Map(cfg.profiles.map(p => [p.id, p.label]));
   const label = id => labels.get(id) || id;
   const live = !!stderr.isTTY && !flags.json;
-  let statusShown = false;
-  const clearStatus = () => { if (statusShown) { stderr.write('\r\x1b[2K'); statusShown = false; } };
+  const cols = () => Math.max(40, (stdout.columns || stderr.columns || 100));
+  // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
+  let panelRows = 0;
+  const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelRows > 1 ? '\x1b[' + (panelRows - 1) + 'A' : '') + '\x1b[J'); panelRows = 0; } };
   const print = lines => { if (!lines.length) return; clearStatus(); stdout.write(lines.join('\n') + '\n'); };
+  // Who did what, from the route entries: the lead, and per package its builder and reviewer.
+  const team = { lead: '', step: new Map() };
   const seenErrors = [];
   const onEntry = entry => {
     if (entry.kind === 'error') seenErrors.push(entry.text);
+    if (entry.kind === 'route') {
+      if (entry.phase === 'plan' || entry.phase === 'final' || entry.phase === 'direct') team.lead = entry.profile;
+      else if (Number.isInteger(entry.index)) {
+        const st = team.step.get(entry.index) || {};
+        team.step.set(entry.index, { ...st, profile: entry.profile, [entry.phase === 'review' ? 'reviewer' : 'builder']: entry.profile });
+      }
+    }
     if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
-    print(renderEntry(entry, { color, verbose: flags.verbose, label }));
+    if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
+    print(renderEntry(entry, { color, verbose: flags.verbose, label, cols: cols(), live }));
+  };
+  // The finished team, once, above the report: every package with who built it and who reviewed it.
+  const teamSummary = () => {
+    const pk = engine.view(cwd).job?.workflow?.packages || [];
+    if (!pk.length) return [];
+    const short = id => (id ? label(id).replace(/^Claude /, '') : '');
+    const goalCols = Math.max(20, Math.min(60, cols() - 30));
+    return ['', ...pk.map((p, i) => {
+      const st = team.step.get(i) || {}, ok = p.status === 'done' || p.verified;
+      const by = [short(st.builder), st.reviewer ? short(st.reviewer) : ''].filter(Boolean).join(c.gray(' → '));
+      return '  ' + (ok ? c.green('✓') : c.yellow('•')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + tui.pad(tui.truncate(p.goal, goalCols), goalCols) + '  ' + c.gray(by);
+    })];
   };
 
   // ——— engine ———
@@ -188,9 +215,11 @@ async function main(argv, io = {}, deps = {}) {
   let tick = 0, began = Date.now();
   const timer = live ? setInterval(() => {
     if (!engine.isRunning()) { clearStatus(); return; }
-    stderr.write('\r\x1b[2K' + statusLine(engine.view(cwd), tick++, Date.now() - began, { color }));
-    statusShown = true;
-  }, 120) : null;
+    const rows = tui.panel(engine.view(cwd), team, { tick: tick++, elapsed: Date.now() - began, c, cols: cols(), label });
+    clearStatus();
+    stderr.write(rows.join('\n'));
+    panelRows = rows.length;
+  }, 100) : null;
 
   const finish = code => {
     if (timer) clearInterval(timer);
@@ -203,7 +232,7 @@ async function main(argv, io = {}, deps = {}) {
 
   // One command: run, chat, resume, approve, undo, close or status. Returns the exit code.
   async function exec(what, text = '') {
-    stopping = false; seenErrors.length = 0; began = Date.now();
+    stopping = false; seenErrors.length = 0; began = Date.now(); team.lead = ''; team.step.clear();
     try {
       if (what === 'status') return await status(engine, cwd, conf, { print, c });
       if (what === 'undo') { await engine.undo(cwd); return 0; }
@@ -251,7 +280,7 @@ async function main(argv, io = {}, deps = {}) {
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
     if (cmd === 'session') return finish(await session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }));
-    return finish(await exec(cmd === 'run' && flags.chat ? 'chat' : cmd, task));
+    return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'chat' ? 'chat' : 'run') : cmd, task));
   } catch (e) {
     print([c.red('✖ ' + (e.message || e))]);
     return finish(1);
@@ -260,9 +289,10 @@ async function main(argv, io = {}, deps = {}) {
 
 // ——— the interactive session ———
 const SESSION_HELP = [
-  ['<task>', 'Plan, build and review it with the team'],
-  ['/chat [question]', 'Quick answers: one question, or switch to chat until /team'],
-  ['/team', 'Back to team tasks'],
+  ['<message>', 'Questions get a quick answer; tasks are planned, built and reviewed'],
+  ['/chat [question]', 'A quick answer, or answer everything until /auto'],
+  ['/team [task]', 'Run with the team, or send everything to the team until /auto'],
+  ['/auto', 'Decide per message (the default)'],
   ['/status', 'Your CLIs, accounts and usage'],
   ['/resume', 'Continue the open task'],
   ['/approve', 'Build the plan that is waiting'],
@@ -277,7 +307,7 @@ function accountName(p, CLI_INFO) {
   return (CLI_INFO[p.cli]?.label || p.cli) + (n ? ' ' + n : '');
 }
 
-function banner({ cfg, cwd, engine, c, chat }) {
+function banner({ cfg, cwd, engine, c, mode, cols }) {
   const { CLI_INFO } = require('../profiles');
   const accounts = new Map();
   for (const p of cfg.profiles.filter(x => x.enabled)) {
@@ -285,33 +315,49 @@ function banner({ cfg, cwd, engine, c, chat }) {
     if (!accounts.has(name)) accounts.set(name, []);
     accounts.get(name).push(p.model || p.id);
   }
-  const team = [...accounts].map(([name, models]) => name + c.gray(' (' + [...new Set(models)].join(', ') + ')')).join(c.gray(' · '));
-  const where = cwd.startsWith(os.homedir()) ? '~' + cwd.slice(os.homedir().length) : cwd;
-  const bar = c.blue('▌ ');
-  const lines = ['', bar + c.bold('DualCode ' + pkg.version) + c.gray('  ·  ' + where), bar + c.gray('Team  ') + (team || c.yellow('no CLI set up yet: run /status')), bar,
-    bar + (chat ? 'Chat mode: ask anything about this project. ' + c.gray('/team for planned tasks.') : 'Describe a task: the lead plans it, others build it, another model reviews it.'),
-    bar + c.gray('/chat for quick answers · /status · /help · Ctrl-D to leave')];
+  let homeDir = os.homedir();
+  try { homeDir = fs.realpathSync(homeDir); } catch {}
+  let where = cwd;
+  try { where = fs.realpathSync(cwd); } catch {}
+  if (where === homeDir || where.startsWith(homeDir + path.sep)) where = '~' + where.slice(homeDir.length);
+  const rows = [c.blue('✦ ') + c.bold('DualCode') + c.gray(' ' + pkg.version), c.gray(where), ''];
+  for (const [name, models] of accounts) rows.push(c.green('● ') + name + '  ' + c.gray([...new Set(models)].join(' · ')));
+  if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /status.'));
+  const out = ['', ...tui.card(rows, c, cols)];
+  const hint = mode === 'chat' ? 'Chat mode: every message gets a quick answer. /team for tasks.'
+    : mode === 'team' ? 'Team mode: every message is planned, built and reviewed. /auto to mix.'
+    : 'Ask anything, or describe a task and the team builds it.';
+  out.push('  ' + hint + c.gray('  /help'));
   const v = engine.view(cwd);
-  if (v.job && !v.job.finished) lines.push('', c.yellow('! An open task is waiting: ') + v.job.goal.slice(0, 120) + c.gray(' · /resume continues it, /close closes it.'));
-  lines.push('');
-  return lines;
+  if (v.job && !v.job.finished) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
+  out.push('');
+  return out;
 }
 
-// Reads one entry. Lines that arrive together (a paste) are joined into one entry instead of running as separate tasks.
-function readEntry({ stdin, stdout }, prompt, history) {
+// Reads one entry under a thin rule. Lines that arrive together (a paste) are joined into one entry instead of
+// running as separate tasks. On Enter the rule and prompt are replaced by the entry as a quiet line.
+function readEntry({ stdin, stdout, c }, prompt, history) {
   const readline = require('node:readline');
+  const cols = Math.max(40, stdout.columns || 100);
+  stdout.write(c.gray('─'.repeat(tui.frameWidth(cols))) + '\n');
   return new Promise(resolve => {
     const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true, history: history.slice(), historySize: 200 });
     let done = false, buf = [], timer = null;
+    const lead = tui.width(prompt);
     const end = v => {
       if (done) return;
       done = true; clearTimeout(timer);
       if (Array.isArray(rl.history)) history.splice(0, history.length, ...rl.history);
       rl.close();
+      // Rows the box took: the top border, then the typed lines as they wrapped.
+      const typed = v.line !== undefined ? v.line.split('\n') : [rl.line || ''];
+      const rows = 1 + typed.reduce((n, l, i) => n + Math.max(1, Math.ceil(((i ? 0 : lead) + tui.width(l)) / cols)), 0);
+      stdout.write('\x1b[' + (v.line !== undefined ? rows : rows - 1) + 'A\r\x1b[J');
+      if (v.line !== undefined && v.line.trim()) stdout.write(c.gray('❯ ') + c.bold(tui.truncate(v.line.split('\n')[0], cols - 4)) + (typed.length > 1 ? c.gray('  (+' + (typed.length - 1) + ' lines)') : '') + '\n');
       resolve(v);
     };
     rl.on('line', l => { buf.push(l); clearTimeout(timer); timer = setTimeout(() => end({ line: buf.join('\n') }), 35); });
-    rl.on('SIGINT', () => { const had = !!rl.line || buf.length; stdout.write('\n'); end({ interrupt: true, had }); });
+    rl.on('SIGINT', () => end({ interrupt: true, had: !!rl.line || buf.length > 0 }));
     rl.on('close', () => end(buf.length ? { line: buf.join('\n') } : { eof: true }));
     rl.setPrompt(prompt);
     rl.prompt();
@@ -319,37 +365,40 @@ function readEntry({ stdin, stdout }, prompt, history) {
 }
 
 async function session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }) {
-  let chat = flags.chat, armed = false;
-  const history = [];
-  print(banner({ cfg, cwd, engine, c, chat }));
+  // auto: questions get a quick answer, tasks go to the team. chat and team force one of them.
+  let mode = flags.chat ? 'chat' : flags.team ? 'team' : 'auto', armed = false;
+  const history = [], cols = () => Math.max(40, stdout.columns || 100);
+  print(banner({ cfg, cwd, engine, c, mode, cols: cols() }));
   for (;;) {
-    const got = await (io.readEntry || readEntry)({ stdin, stdout }, (chat ? c.gray('chat ') : '') + c.blue('❯ '), history);
+    const tag = mode === 'auto' ? '' : c.gray(mode + ' ');
+    const got = await (io.readEntry || readEntry)({ stdin, stdout, c }, tag + c.blue('❯ '), history);
     if (got.eof) { print([c.gray('Bye.')]); return 0; }
     if (got.interrupt) {
       if (got.had) { armed = false; continue; }
       if (armed) { print([c.gray('Bye.')]); return 0; }
-      armed = true; print([c.gray('Press Ctrl-C again to leave, or type /exit.')]); continue;
+      armed = true; print([c.gray('  Press Ctrl-C again to leave, or type /exit.')]); continue;
     }
     armed = false;
     const text = got.line.trim();
     if (!text) continue;
-    if (!text.startsWith('/')) { await exec(chat ? 'chat' : 'run', text); print(['']); continue; }
+    if (!text.startsWith('/')) {
+      const as = mode === 'chat' ? 'chat' : mode === 'team' ? 'run' : tui.intent(text) === 'chat' ? 'chat' : 'run';
+      await exec(as, text);
+      print(['']);
+      continue;
+    }
     const word = text.split(/\s+/)[0], rest = text.slice(word.length).trim();
     switch (word.toLowerCase()) {
       case '/exit': case '/quit': case '/q': print([c.gray('Bye.')]); return 0;
       case '/help': case '/?': print(['', ...SESSION_HELP.map(([k, d]) => '  ' + c.blue(k.padEnd(18)) + d), '']); break;
-      case '/chat': if (rest) { await exec('chat', rest); print(['']); } else { chat = true; print([c.gray('· Chat mode. Questions get one quick answer. /team goes back.')]); } break;
-      case '/team': case '/task': chat = false; print([c.gray('· Team mode. Tasks are planned, built and reviewed.')]); break;
+      case '/chat': if (rest) { await exec('chat', rest); print(['']); } else { mode = 'chat'; print([c.gray('  Chat mode: every message gets a quick answer. /auto to mix, /team for tasks.')]); } break;
+      case '/team': case '/task': if (rest) { await exec('run', rest); print(['']); } else { mode = 'team'; print([c.gray('  Team mode: every message is planned, built and reviewed. /auto to mix.')]); } break;
+      case '/auto': mode = 'auto'; print([c.gray('  Auto: questions get a quick answer, tasks go to the team.')]); break;
       case '/status': case '/resume': case '/approve': case '/undo': case '/close': await exec(word.slice(1).toLowerCase()); print(['']); break;
-      case '/clear': stdout.write('\x1b[2J\x1b[3J\x1b[H'); print(banner({ cfg, cwd, engine, c, chat })); break;
-      default: print([c.yellow('! Unknown command ' + word + '. /help lists them.')]);
+      case '/clear': stdout.write('\x1b[2J\x1b[3J\x1b[H'); print(banner({ cfg, cwd, engine, c, mode, cols: cols() })); break;
+      default: print([c.yellow('  Unknown command ' + word + '. /help lists them.')]);
     }
   }
-}
-
-async function ask(io, question) {
-  const rl = require('node:readline/promises').createInterface({ input: io.stdin || process.stdin, output: io.stderr || process.stderr });
-  try { return await rl.question(question); } catch { return null; } finally { rl.close(); }
 }
 
 async function status(engine, cwd, conf, { print, c }) {

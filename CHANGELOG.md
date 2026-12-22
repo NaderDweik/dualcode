@@ -2,6 +2,8 @@
 
 ## 1.1.1
 
+- **A real terminal UI.** A header card with your team, a live team panel while it works (every package, who builds it, who reviews it, a clock), answers and reports rendered from markdown, and a summary of who did what above each report.
+- **Questions get a quick answer, tasks go to the team.** "hi" or "why is login slow?" answers in seconds with one model; "fix the failing tests" is planned, built and reviewed. `/chat`, `/team` and `/auto` switch, and `--team` forces a task from the command line.
 - **`dualcode` opens a session.** Run it with no task and you get a prompt in your project: type tasks one after another, `/chat` for quick answers (or `/chat <question>` for one), `/status`, `/resume`, `/approve`, `/undo`, `/close`, `/clear`, `/help`. Pasted text stays one entry. Ctrl-C stops a running task; at the prompt, Ctrl-C twice or Ctrl-D leaves. `dualcode --chat` with no question opens the session in chat mode.
 
 ## 1.1.0

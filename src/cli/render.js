@@ -5,7 +5,7 @@ const ESC = '\x1b[';
 function palette(color) {
   const wrap = (open, close) => (color ? s => ESC + open + 'm' + s + ESC + close + 'm' : s => String(s));
   return {
-    bold: wrap('1', '22'), dim: wrap('2', '22'), red: wrap('31', '39'), green: wrap('32', '39'), yellow: wrap('33', '39'),
+    bold: wrap('1', '22'), dim: wrap('2', '22'), italic: wrap('3', '23'), red: wrap('31', '39'), green: wrap('32', '39'), yellow: wrap('33', '39'),
     blue: wrap('38;5;75', '39'), gray: wrap('90', '39'), cyan: wrap('36', '39')
   };
 }
@@ -21,7 +21,6 @@ function duration(ms) {
   return m < 60 ? m + 'm ' + String(s % 60).padStart(2, '0') + 's' : Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm';
 }
 const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n));
-const indent = (text, pad) => String(text).split('\n').map(l => (l ? pad + l : l)).join('\n');
 
 function costLines(cost, c) {
   if (!cost) return [];
@@ -37,39 +36,49 @@ function fileLines(files, c) {
   if (!files?.length) return [];
   const shown = files.slice(0, 20).map(f => '  ' + c.gray(STATUS[f.status] || 'M') + ' ' + f.path);
   if (files.length > 20) shown.push(c.gray('  … and ' + (files.length - 20) + ' more'));
-  return ['', c.bold('Changed ' + files.length + ' file' + (files.length === 1 ? '' : 's')), ...shown];
+  return ['', '  ' + c.bold('Changed ' + files.length + ' file' + (files.length === 1 ? '' : 's')), ...shown.map(l => '  ' + l)];
 }
 
-// Lines for one log entry, or [] to print nothing. label(id) gives a profile's display name.
-function renderEntry(e, { color = true, verbose = false, label = id => id } = {}) {
+// Lines for one log entry, or [] to print nothing. label(id) gives a profile's display name. live: a session with the
+// team panel on screen, which already shows who works on what, and the user's own words are on screen as typed.
+function renderEntry(e, { color = true, verbose = false, label = id => id, cols = 80, live = false } = {}) {
   const c = palette(color);
+  const { markdown } = require('./tui');
   switch (e.kind) {
-    case 'user': return [c.bold(c.blue('❯ ') + e.text)];
+    case 'user': return live ? [] : [c.bold(c.blue('❯ ') + e.text)];
     case 'notice': return [c.gray('· ' + e.text)];
     case 'warn': return [c.yellow('! ' + e.text)];
     case 'error': return [c.red('✖ ' + e.text)];
     case 'route': {
+      if (live && !verbose) return [];
       const step = e.phase === 'work' || e.phase === 'review' ? ' ' + (Number(e.index) + 1) : '';
       return [c.cyan('→ ') + c.bold((PHASE[e.phase] || e.phase || e.role) + step) + ' ' + label(e.profile) + c.gray(e.text ? ' · ' + e.text : '')];
     }
     case 'plan': {
-      const out = ['', c.bold('Plan') + (e.text ? ' ' + c.gray('· ' + e.text) : '')];
+      const out = ['', c.blue('◆ ') + c.bold('Plan') + c.gray(' · ' + (e.packages || []).length + ' package' + ((e.packages || []).length === 1 ? '' : 's'))];
+      if (e.text) out.push(...markdown(e.text, c, cols - 2, '  '));
       (e.packages || []).forEach((p, i) => {
-        out.push('  ' + c.blue(String(i + 1) + '.') + ' ' + p.goal);
-        if (verbose && p.files?.length) out.push(c.gray('     ' + p.files.join(', ')));
+        out.push('  ' + c.blue(String(i + 1).padStart(2)) + '  ' + p.goal);
+        if (verbose && p.files?.length) out.push(c.gray('      ' + p.files.join(', ')));
       });
       out.push('');
       return out;
     }
-    case 'agent': return ['', indent(e.text || '', '  '), ''];
+    case 'agent': {
+      // The answer, marked like a speaker: a blue dot on its first line.
+      const body = markdown(e.text || '', c, cols - 2, '  ');
+      const first = body.findIndex(l => l.trim());
+      if (first >= 0) body[first] = c.blue('●') + body[first].slice(1);
+      return ['', ...body, ''];
+    }
     case 'command': return verbose ? [c.gray('  $ ' + e.text)] : [];
     case 'tool': return verbose ? [c.gray('  ⎿ ' + label(e.profile) + ' · ' + e.text)] : [];
     case 'result':
     case 'blocked': {
       const ok = e.kind === 'result';
-      const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', indent(e.text || '', '  ')];
-      if (e.firstLook) out.push('', c.bold('Look at first: ') + e.firstLook);
-      if (e.deferred?.length) out.push('', c.bold('Left for later'), ...e.deferred.map(d => '  - ' + d));
+      const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', ...markdown(e.text || '', c, cols - 2, '  ')];
+      if (e.firstLook) out.push('', ...markdown(c.bold('Look at first: ') + e.firstLook, c, cols - 2, '  '));
+      if (e.deferred?.length) out.push('', '  ' + c.bold('Left for later'), ...e.deferred.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
       out.push(...fileLines(e.files, c), '', ...costLines(e.cost, c));
       return out;
     }

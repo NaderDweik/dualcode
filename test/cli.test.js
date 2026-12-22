@@ -60,7 +60,7 @@ test('renderEntry: result with files and cost, plain', () => {
     cost: { durationMs: 75000, tokens: { read: 339000, written: 4000 }, accounts: [{ label: 'Claude', deltas: [{ label: 'Session', delta: 3 }] }] } }, { color: false });
   const text = lines.join('\n');
   assert.match(text, /✔ Done/);
-  assert.match(text, /Changed 2 files\n  M a\.js\n  A b\.js/);
+  assert.match(text, /  Changed 2 files\n    M a\.js\n    A b\.js/);
   assert.match(text, /1m 15s · 339k tokens read, 4k written · Claude \+3% Session/);
   assert.doesNotMatch(text, /\x1b\[/);
   assert.deepStrictEqual(renderEntry({ kind: 'tool', text: 'Read' }, { color: false }), [], 'tool calls only with --verbose');
@@ -156,8 +156,9 @@ test('session: tasks, chat mode, slash commands and leaving', async () => {
   assert.strictEqual(code, 0);
   assert.deepStrictEqual(launches, ['workflow:fix the bug', 'direct:why is it slow?', 'direct:what is this?', 'workflow:add tests', 'undo']);
   assert.match(out.text, /DualCode \d+\.\d+\.\d+/);
-  assert.match(out.text, /Team  Claude Code \(haiku\)/);
+  assert.match(out.text, /● Claude Code  haiku/);
   assert.match(out.text, /\/approve\s+Build the plan that is waiting/);
+  assert.match(out.text, /╭─+╮/);
   assert.match(out.text, /Unknown command \/nope/);
   assert.match(out.text, /Press Ctrl-C again to leave[\s\S]*Press Ctrl-C again to leave[\s\S]*Bye\./, 'an empty line in between disarms the first Ctrl-C');
   assert.strictEqual(inputs.length, 0);
@@ -170,4 +171,32 @@ test('session only in a terminal; --chat alone elsewhere asks for a question', a
   const out2 = sink();
   assert.strictEqual(await main(['--chat'], { stdout: out2, stderr: sink(), stdin: { isTTY: false, [Symbol.asyncIterator]: async function* () {} }, env: {}, noSignals: true }), 2);
   assert.match(out2.text, /Write a question after --chat/);
+});
+
+test('intent: questions and small talk get a quick answer, work goes to the team', () => {
+  const { intent } = require('../src/cli/tui');
+  for (const t of ['hi', 'hey!', 'thanks', 'what does this project do?', 'why is login slow', 'how do I add a route?', 'explain the router', 'is there a test for sum?', 'ok cool'])
+    assert.strictEqual(intent(t), 'chat', t);
+  for (const t of ['fix the failing tests', 'add dark mode to the settings page', 'can you refactor the router?', 'please write tests for sum.js', "let's migrate to vite",
+    'the login button overlaps the footer on phones, make it stack', 'I want you to clean up the old css'])
+    assert.strictEqual(intent(t), 'task', t);
+});
+
+test('markdown: headings, lists, code and wrapping, without colours', () => {
+  const { markdown } = require('../src/cli/tui');
+  const { palette } = require('../src/cli/render');
+  const c = palette(false);
+  const out = markdown('# Title\n\nSome `code` and **bold** text that is long enough to wrap around the edge.\n\n- one\n- two\n\n```js\nconst a = 1;\n```', c, 40);
+  assert.deepStrictEqual(out, ['', '  Title', '', '  Some code and bold text that is long', '  enough to wrap around the edge.', '', '  • one', '  • two', '', '  │ const a = 1;']);
+});
+
+test('panel: phase, progress and who is on each package', () => {
+  const { panel, visible } = require('../src/cli/tui');
+  const { palette } = require('../src/cli/render');
+  const view = { job: { workflow: { phase: 'work', packages: [{ goal: 'Parse the config', status: 'done', verified: true }, { goal: 'Cards layout', status: 'work', running: true, phase: 'work' }, { goal: 'Routing', status: 'work' }] } } };
+  const rows = panel(view, { lead: 'opus', step: new Map([[1, { profile: 'haiku' }]]) }, { c: palette(false), cols: 100, elapsed: 42000, label: id => ({ haiku: 'Claude Haiku', opus: 'Claude Opus' })[id] });
+  assert.match(visible(rows[0]), /Building · 1 of 3 done  0:42$/);
+  assert.match(rows[1], /✓  1  Parse the config .* done$/);
+  assert.match(rows[2], /2  Cards layout .* Haiku · building$/);
+  assert.match(rows[3], /○  3  Routing .* waiting$/);
 });

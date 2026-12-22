@@ -1,0 +1,129 @@
+'use strict';
+// Terminal drawing for the session: intent routing, markdown, the header card, the live team panel and the input box.
+// Pure string functions (no I/O) so they are tested directly; main.js does the writing.
+
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const visible = s => String(s).replace(ANSI, '');
+// Display width: wide (CJK, emoji) characters take two cells.
+function width(s) {
+  let w = 0;
+  for (const ch of visible(s)) {
+    const cp = ch.codePointAt(0);
+    w += cp >= 0x1100 && (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0x1f300 && cp <= 0x1faff)) ? 2 : 1;
+  }
+  return w;
+}
+// Cut a styled string to n cells, keeping the escape codes and resetting at the end.
+function truncate(s, n) {
+  if (width(s) <= n) return s;
+  let out = '', w = 0;
+  for (const part of String(s).split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+    if (/^\x1b\[/.test(part)) { out += part; continue; }
+    for (const ch of part) { const cw = width(ch); if (w + cw > n - 1) return out + '…\x1b[0m'; out += ch; w += cw; }
+  }
+  return out;
+}
+const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
+
+// ——— what to do with an entry: a quick answer or a team task ———
+const TASK_VERBS = 'fix|add|build|create|implement|make|write|refactor|rename|remove|delete|update|change|migrate|upgrade|convert|move|replace|optimi[sz]e|improve|test|debug|setup|set up|install|redesign|design|port|translate|clean|split|merge|rewrite|generate|scaffold|integrate|wire|hook up|extract|bump|deploy|ship|document|lint|format|speed up|resolve|handle|support|enable|disable|polish|restyle|cover';
+const LEAD_IN = '(?:(?:please|pls|ok|okay|now|so|then|also|and|hey)[,\\s]+)*(?:(?:can|could|would|will) you\\s+|i (?:want|need) (?:you )?to\\s+|i(?:\'d| would) like (?:you )?to\\s+|let\'?s\\s+|go ahead and\\s+|help me\\s+|try to\\s+)?';
+const TASK_RE = new RegExp('^' + LEAD_IN + '(?:' + TASK_VERBS + ')\\b', 'i');
+const QUESTION_RE = /^(?:what|why|how|where|when|who|whom|which|whose|is|are|was|were|does|do|did|can|could|should|would|will|explain|describe|tell me|show me|summari[sz]e|list|compare|walk me through|what's|whats|how's|is there|are there)\b/i;
+const SMALL_TALK_RE = /^(?:hi|hey|hello|yo|sup|hola|salam|marhaba|thanks|thank you|thx|ty|ok|okay|cool|nice|great|good (?:morning|evening|night)|bye|lol|wow)\b[\s!.?]*$/i;
+
+// 'chat' for questions and small talk, 'task' for work. Code blocks or long texts are tasks: they come with something to do.
+function intent(text) {
+  const t = String(text).trim();
+  if (!t) return 'chat';
+  if (SMALL_TALK_RE.test(t)) return 'chat';
+  if (TASK_RE.test(t)) return 'task';
+  if (/```/.test(t) || t.length > 600) return 'task';
+  if (QUESTION_RE.test(t) || /\?\s*$/.test(t)) return 'chat';
+  return t.split(/\s+/).length <= 4 ? 'chat' : 'task';
+}
+
+// ——— markdown, the parts that matter in a terminal ———
+function inline(s, c) {
+  return s
+    .replace(/`([^`]+)`/g, (_, code) => c.cyan(code))
+    .replace(/\*\*([^*]+)\*\*/g, (_, b) => c.bold(b))
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, (_, pre, i) => pre + c.italic(i))
+    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, (_, label, url) => label + c.gray(' (' + url + ')'));
+}
+// Wrap to cols cells; continuation lines get the hanging indent.
+function wrap(text, cols, first = '', rest = first) {
+  const out = [];
+  let line = first, lineW = width(first), started = false;
+  for (const word of String(text).split(/ +/)) {
+    const ww = width(word);
+    if (started && lineW + 1 + ww > cols) { out.push(line); line = rest + word; lineW = width(rest) + ww; }
+    else { line += (started ? ' ' : '') + word; lineW += (started ? 1 : 0) + ww; }
+    started = true;
+  }
+  out.push(line);
+  return out;
+}
+function markdown(text, c, cols = 80, indent = '  ') {
+  const out = [], lines = String(text || '').replace(/\r/g, '').split('\n');
+  let fence = false;
+  for (const raw of lines) {
+    if (/^\s*```/.test(raw)) { fence = !fence; if (!fence) out.push(''); continue; }
+    if (fence) { out.push(indent + c.gray('│ ') + c.cyan(raw)); continue; }
+    const h = /^(#{1,6})\s+(.*)$/.exec(raw);
+    if (h) { out.push('', indent + c.bold(h[1].length <= 2 ? c.blue(h[2]) : h[2])); continue; }
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(raw);
+    if (li) {
+      const depth = Math.min(3, Math.floor(li[1].length / 2)), mark = /\d/.test(li[2]) ? li[2] : '•';
+      const head = indent + '  '.repeat(depth) + c.gray(mark) + ' ';
+      out.push(...wrap(inline(li[3], c), cols, head, ' '.repeat(width(head))));
+      continue;
+    }
+    if (/^\s*>\s?/.test(raw)) { out.push(...wrap(inline(raw.replace(/^\s*>\s?/, ''), c), cols, indent + c.gray('▏ '), indent + c.gray('▏ '))); continue; }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(raw)) { out.push(indent + c.gray('─'.repeat(Math.min(40, cols - indent.length)))); continue; }
+    if (!raw.trim()) { if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
+    out.push(...wrap(inline(raw.trim(), c), cols, indent, indent));
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out;
+}
+
+// ——— the header card ———
+// Card, rules and panel share one width: the terminal, up to 100 columns.
+const frameWidth = cols => Math.max(32, Math.min(cols - 1, 100));
+function card(rows, c, cols) {
+  const inner = frameWidth(cols) - 2;
+  const line = s => c.gray('│') + ' ' + pad(truncate(s, inner - 2), inner - 2) + ' ' + c.gray('│');
+  return [c.gray('╭' + '─'.repeat(inner) + '╮'), ...rows.map(line), c.gray('╰' + '─'.repeat(inner) + '╯')];
+}
+
+// ——— the live team panel ———
+const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const short = label => String(label || '').replace(/^Claude /, '');
+
+// state: { lead, step: Map(index → { profile, phase }) } from route entries; view from engine.view(cwd).
+function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id }) {
+  const spin = c.blue(FRAMES[tick % FRAMES.length]);
+  const job = view?.job, w = job?.workflow, t = c.gray(clock(elapsed));
+  const rows = [];
+  if (!w) { rows.push(spin + ' ' + c.bold('Thinking') + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + '  ' + t); return rows.map(r => truncate(r, cols - 1)); }
+  const pk = w.packages || [];
+  const verified = pk.filter(p => p.status === 'done' || p.verified).length;
+  const live = pk.filter(p => p.running);
+  const title = w.phase === 'plan' ? 'Planning' : w.phase === 'final' ? 'Final pass' : w.phase === 'approve' ? 'Plan ready' : live.length && live.every(p => p.phase === 'review') ? 'Reviewing' : 'Building';
+  const who = (w.phase === 'plan' || w.phase === 'final') && state.lead ? c.gray(' · ' + label(state.lead)) : '';
+  rows.push(spin + ' ' + c.bold(title) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + '  ' + t);
+  const goalCols = Math.max(20, Math.min(56, cols - 34));
+  pk.forEach((p, i) => {
+    const done = p.status === 'done' || p.verified, step = state.step.get(i);
+    const icon = done ? c.green('✓') : p.running ? c.blue(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
+    const doing = p.running ? (p.phase === 'review' ? 'reviewing' : 'building') : done ? 'done' : p.failures ? 'retrying' : 'waiting';
+    const by = step?.profile ? short(label(step.profile)) : '';
+    const goal = String(p.goal).replace(/`/g, '');
+    rows.push('  ' + icon + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + pad(truncate(done ? c.gray(goal) : goal, goalCols), goalCols) + '  ' + c.gray([by, doing].filter(Boolean).join(' · ')));
+  });
+  return rows.map(r => truncate(r, cols - 1));
+}
+
+module.exports = { intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };

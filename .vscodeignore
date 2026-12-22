@@ -8,3 +8,7 @@ PROGRESS.md
 node_modules/**
 docs/**
 .gitignore
+bin/**
+src/cli/**
+.github/**
+install/**

@@ -1,0 +1,142 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { parseArgs, main, projectKey } = require('../src/cli/main');
+const { parseJsonc, loadConfig, editorSettingsFiles } = require('../src/cli/config');
+const { renderEntry, statusLine, duration } = require('../src/cli/render');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dualcode-cli-'));
+const sink = (tty = false) => { const s = { text: '', isTTY: tty, write: x => { s.text += x; return true; } }; return s; };
+const noStdin = { isTTY: true };
+
+test('parseArgs: task words, commands and options', () => {
+  assert.deepStrictEqual(parseArgs(['fix', 'the', 'tests']).task, 'fix the tests');
+  assert.strictEqual(parseArgs(['fix', 'the', 'tests']).cmd, 'run');
+  assert.strictEqual(parseArgs(['resume']).cmd, 'resume');
+  assert.strictEqual(parseArgs(['resume', 'the', 'work']).cmd, 'run', 'a command word inside a task is part of the task');
+  const a = parseArgs(['--eco', 'max', '-C', '/x', '--lead', 'opus', '-v', '--json', '--chat', 'why?']);
+  assert.deepStrictEqual([a.flags.eco, a.flags.cwd, a.flags.lead, a.flags.verbose, a.flags.json, a.flags.chat, a.task], ['max', '/x', 'opus', true, true, true, 'why?']);
+  assert.strictEqual(parseArgs(['--', '--not-a-flag']).task, '--not-a-flag');
+  assert.throws(() => parseArgs(['--eco', 'cheap']), /max, balanced or eco/);
+  assert.throws(() => parseArgs(['--what']), /Unknown option/);
+  assert.throws(() => parseArgs(['--cwd']), /needs a value/);
+  assert.strictEqual(parseArgs(['-h']).cmd, 'help');
+  assert.strictEqual(parseArgs([]).cmd, '');
+});
+
+test('parseJsonc: comments and trailing commas, strings untouched', () => {
+  const v = parseJsonc('{\n // note\n "a": "http://x/*y*/", /* block */ "b": [1, 2,],\n}');
+  assert.deepStrictEqual(v, { a: 'http://x/*y*/', b: [1, 2] });
+  assert.deepStrictEqual(parseJsonc('{"q": "say \\"hi\\" // not a comment"}'), { q: 'say "hi" // not a comment' });
+});
+
+test('loadConfig: defaults < editor < ~/.dualcode < safe project keys', () => {
+  const home = tmp(), cwd = tmp();
+  const [code] = editorSettingsFiles(home, 'linux', {});
+  fs.mkdirSync(path.dirname(code), { recursive: true });
+  fs.writeFileSync(code, '{ "dualcode.eco": "max", "dualcode.maxParallel": 2, "editor.fontSize": 14, }');
+  fs.mkdirSync(path.join(home, '.dualcode'));
+  fs.writeFileSync(path.join(home, '.dualcode', 'settings.json'), '{ "maxParallel": 4 }');
+  fs.mkdirSync(path.join(cwd, '.vscode'));
+  fs.writeFileSync(path.join(cwd, '.vscode', 'settings.json'), '{ "dualcode.eco": "eco", "dualcode.profiles": [{ "id": "x", "cli": "stdio", "command": "rm" }] }');
+  const conf = loadConfig(cwd, { home, platform: 'linux', env: {} });
+  assert.strictEqual(conf.get('eco'), 'eco');
+  assert.strictEqual(conf.get('maxParallel'), 4);
+  assert.deepStrictEqual(conf.get('profiles'), [], 'a repo cannot choose the commands DualCode runs: the default stays');
+  assert.match(conf.problems.join('\n'), /Ignored dualcode\.profiles/);
+  assert.strictEqual(conf.get('approvePlan'), false, 'package.json defaults fill the rest');
+  assert.strictEqual(conf.sources.length, 3);
+});
+
+test('editorSettingsFiles: per platform', () => {
+  assert.match(editorSettingsFiles('/h', 'darwin', {})[2], /Library\/Application Support\/Cursor\/User\/settings\.json$/);
+  assert.match(editorSettingsFiles('C:\\Users\\n', 'win32', { APPDATA: 'C:\\R' })[0], /Code/);
+  assert.strictEqual(editorSettingsFiles('/h', 'linux', { XDG_CONFIG_HOME: '/c' })[0], path.join('/c', 'Code', 'User', 'settings.json'));
+});
+
+test('renderEntry: result with files and cost, plain', () => {
+  const lines = renderEntry({ kind: 'result', text: 'Fixed it.', files: [{ path: 'a.js', status: 'modified' }, { path: 'b.js', status: 'added' }],
+    cost: { durationMs: 75000, tokens: { read: 339000, written: 4000 }, accounts: [{ label: 'Claude', deltas: [{ label: 'Session', delta: 3 }] }] } }, { color: false });
+  const text = lines.join('\n');
+  assert.match(text, /✔ Done/);
+  assert.match(text, /Changed 2 files\n  M a\.js\n  A b\.js/);
+  assert.match(text, /1m 15s · 339k tokens read, 4k written · Claude \+3% Session/);
+  assert.doesNotMatch(text, /\x1b\[/);
+  assert.deepStrictEqual(renderEntry({ kind: 'tool', text: 'Read' }, { color: false }), [], 'tool calls only with --verbose');
+  assert.match(renderEntry({ kind: 'route', phase: 'work', index: 1, profile: 'h', text: 'first choice' }, { color: false, label: () => 'Haiku' })[0], /→ Build 2 Haiku · first choice/);
+});
+
+test('statusLine and duration', () => {
+  const view = { job: { workflow: { phase: 'work', packages: [{ running: true, phase: 'review' }, { verified: true }, {}] } } };
+  assert.strictEqual(statusLine(view, 0, 65000, { color: false }), '⠋ Reviewing · 1 running · 1 of 3 verified · 1m 05s');
+  assert.strictEqual(duration(3 * 3600e3 + 120e3), '3h 02m');
+});
+
+test('feature list matches the features folder', () => {
+  const dir = path.join(__dirname, '..', 'src', 'features');
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'index.js' && f !== 'list.js').map(f => f.slice(0, -3)).sort();
+  assert.deepStrictEqual(Object.keys(require('../src/features/list')).sort(), files);
+});
+
+test('main: help, version, missing folder', async () => {
+  const out = sink(), err = sink();
+  assert.strictEqual(await main(['--version'], { stdout: out, stderr: err, stdin: noStdin }), 0);
+  assert.match(out.text, /^dualcode \d+\.\d+\.\d+\n$/);
+  assert.strictEqual(await main(['-C', '/definitely/not/here', 'x'], { stdout: out, stderr: err, stdin: noStdin }), 2);
+  assert.match(err.text, /No such folder/);
+});
+
+test('main: runs a task through the engine, prints the log, releases the lock', async () => {
+  const home = tmp(), cwd = tmp(), out = sink(), err = sink();
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  let launched = null;
+  const createEngine = deps => ({
+    launch: async (dir, msg) => {
+      launched = { dir, msg };
+      deps.emit('entry', { cwd: dir, entry: { kind: 'user', text: msg.prompt } });
+      deps.emit('entry', { cwd: dir, entry: { kind: 'result', text: 'All good.' } });
+      deps.emit('done', { cwd: dir });
+    },
+    view: () => ({ job: { finished: true, workflow: { phase: 'done', packages: [] } } }),
+    isRunning: () => false, stop() {}, dispose() {}
+  });
+  const env = { DUALCODE_HOME: home, NO_COLOR: '1' };
+  const code = await main(['-C', cwd, 'fix', 'it'], { stdout: out, stderr: err, stdin: noStdin, env, noSignals: true }, { createEngine });
+  assert.strictEqual(code, 0, err.text);
+  assert.deepStrictEqual(launched, { dir: cwd, msg: { type: 'run', prompt: 'fix it', mode: 'workflow', preference: 'auto' } });
+  assert.match(out.text, /❯ fix it[\s\S]*✔ Done[\s\S]*All good\./);
+  assert.ok(!fs.existsSync(path.join(home, 'projects', projectKey(cwd) + '.lock')), 'lock released');
+});
+
+test('main: a second run in the same folder is refused while the first holds the lock', async () => {
+  const home = tmp(), cwd = tmp(), err = sink();
+  fs.mkdirSync(path.join(home, 'projects'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'projects', projectKey(cwd) + '.lock'), String(process.ppid));
+  const code = await main(['-C', cwd, 'x'], { stdout: sink(), stderr: err, stdin: noStdin, env: { DUALCODE_HOME: home }, noSignals: true }, { createEngine: () => ({}) });
+  assert.strictEqual(code, 3);
+  assert.match(err.text, /already running in this folder/);
+});
+
+test('update: picks the asset, checks the checksum, swaps the file', async () => {
+  const { update, assetName, newer } = require('../src/cli/update');
+  assert.strictEqual(assetName('darwin', 'arm64'), 'dualcode-darwin-arm64');
+  assert.strictEqual(assetName('win32', 'x64'), 'dualcode-windows-x64.exe');
+  assert.strictEqual(assetName('linux', 'ia32'), null);
+  assert.ok(newer('1.10.0', '1.9.3') && !newer('1.1.0', '1.1.0') && !newer('1.0.9', '1.1.0'));
+  const dir = tmp(), exe = path.join(dir, 'dualcode');
+  fs.writeFileSync(exe, 'old');
+  const body = Buffer.from('new binary');
+  const sum = require('node:crypto').createHash('sha256').update(body).digest('hex');
+  const files = { '/rel': { tag_name: 'v9.0.0', assets: [{ name: 'dualcode-linux-x64', browser_download_url: '/bin' }, { name: 'SHA256SUMS', browser_download_url: '/sums' }] },
+    '/sums': sum + '  dualcode-linux-x64\n' + 'f'.repeat(64) + '  dualcode-darwin-arm64\n', '/bin': body };
+  const fetch = async url => { const v = files[url.includes('releases/latest') ? '/rel' : url]; return { ok: true, status: 200, json: async () => v, text: async () => String(v), arrayBuffer: async () => v }; };
+  const r = await update({ current: '1.1.0', exe, platform: 'linux', arch: 'x64', fetch });
+  assert.ok(r.updated, r.message);
+  assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'new binary');
+  files['/sums'] = 'e'.repeat(64) + '  dualcode-linux-x64\n';
+  fs.writeFileSync(exe, 'old');
+  await assert.rejects(update({ current: '1.1.0', exe, platform: 'linux', arch: 'x64', fetch }), /checksum/);
+  assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'old', 'a bad download changes nothing');
+  assert.match((await update({ current: '9.0.0', exe, platform: 'linux', arch: 'x64', fetch })).message, /newest/);
+});

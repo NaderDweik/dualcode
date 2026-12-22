@@ -1,0 +1,72 @@
+# Builds the `dualcode` terminal binaries and attaches them, with SHA256SUMS, to the GitHub release.
+# Runs when a release is published, or by hand for an existing tag (Actions → CLI binaries → Run workflow).
+name: CLI binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the binaries to (for example v1.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: bun-linux-x64, name: dualcode-linux-x64 }
+          - { os: ubuntu-latest, target: bun-linux-arm64, name: dualcode-linux-arm64 }
+          - { os: ubuntu-latest, target: bun-windows-x64, name: dualcode-windows-x64.exe }
+          - { os: macos-latest, target: bun-darwin-arm64, name: dualcode-darwin-arm64 }
+          - { os: macos-latest, target: bun-darwin-x64, name: dualcode-darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        if: matrix.target == 'bun-linux-x64'
+        run: npm test
+      - name: Compile
+        run: bun build src/cli/binary.js --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.name }}
+      - name: Sign (macOS, ad hoc)
+        if: runner.os == 'macOS'
+        run: codesign --force --sign - dist/${{ matrix.name }}
+      - name: Smoke test
+        if: matrix.target == 'bun-linux-x64' || matrix.target == 'bun-darwin-arm64'
+        run: |
+          ./dist/${{ matrix.name }} --version
+          ./dist/${{ matrix.name }} --help | head -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum dualcode-* > SHA256SUMS && cat SHA256SUMS
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

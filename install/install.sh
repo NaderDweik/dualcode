@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Installs the DualCode terminal command.
+#   curl -fsSL https://naderdweik.com/dualcode/install.sh | bash
+# Downloads the binary for this system from the newest GitHub release, checks its SHA-256 and puts it in
+# ~/.dualcode/bin (or $DUALCODE_INSTALL). Pin a version with DUALCODE_VERSION=1.1.0.
+set -euo pipefail
+
+REPO="NaderDweik/dualcode"
+DIR="${DUALCODE_INSTALL:-$HOME/.dualcode/bin}"
+
+bold=$'\033[1m' blue=$'\033[38;5;75m' red=$'\033[31m' gray=$'\033[90m' reset=$'\033[0m'
+[ -t 1 ] || { bold='' blue='' red='' gray='' reset=''; }
+fail() { printf '%s✖ %s%s\n' "$red" "$1" "$reset" >&2; exit 1; }
+
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  MINGW*|MSYS*|CYGWIN*) fail "On Windows, run in PowerShell: irm https://naderdweik.com/dualcode/install.ps1 | iex" ;;
+  *) fail "Unsupported system: $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=x64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) fail "Unsupported processor: $(uname -m)" ;;
+esac
+# An Intel build under Rosetta still runs best as the native Apple Silicon one.
+if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; fi
+
+name="dualcode-$os-$arch"
+if [ -n "${DUALCODE_BASE_URL:-}" ]; then base="$DUALCODE_BASE_URL" # tests and mirrors
+elif [ -n "${DUALCODE_VERSION:-}" ]; then base="https://github.com/$REPO/releases/download/v${DUALCODE_VERSION#v}"
+else base="https://github.com/$REPO/releases/latest/download"; fi
+
+command -v curl >/dev/null || fail "curl is needed."
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+printf '%sDownloading DualCode for %s-%s…%s\n' "$gray" "$os" "$arch" "$reset"
+curl -fsSL "$base/$name" -o "$tmp/$name" || fail "No DualCode build for $os-$arch was found at $base. The terminal version may not be released yet."
+curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "Could not download SHA256SUMS to check the binary."
+
+want="$(awk -v f="$name" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")"
+if command -v sha256sum >/dev/null; then got="$(sha256sum "$tmp/$name" | awk '{print $1}')"
+else got="$(shasum -a 256 "$tmp/$name" | awk '{print $1}')"; fi
+[ -n "$want" ] && [ "$want" = "$got" ] || fail "The download does not match its checksum. Nothing was installed."
+
+mkdir -p "$DIR"
+mv "$tmp/$name" "$DIR/dualcode"
+chmod +x "$DIR/dualcode"
+# Downloads from curl are not quarantined, but clear the flag in case a browser was used.
+[ "$os" = darwin ] && xattr -d com.apple.quarantine "$DIR/dualcode" 2>/dev/null || true
+
+version="$("$DIR/dualcode" --version 2>/dev/null || echo dualcode)"
+printf '\n%s✔ Installed %s%s to %s\n' "$bold" "$version" "$reset" "$DIR/dualcode"
+
+case ":$PATH:" in
+  *":$DIR:"*) ;;
+  *)
+    shell_name="$(basename "${SHELL:-bash}")"
+    case "$shell_name" in
+      zsh) rc="$HOME/.zshrc" ;;
+      bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
+      fish) rc="$HOME/.config/fish/config.fish" ;;
+      *) rc="$HOME/.profile" ;;
+    esac
+    if [ "$shell_name" = fish ]; then line="fish_add_path $DIR"; else line="export PATH=\"$DIR:\$PATH\""; fi
+    if ! grep -qsF "$line" "$rc"; then
+      mkdir -p "$(dirname "$rc")"
+      printf '\n# DualCode\n%s\n' "$line" >> "$rc"
+      printf '%sAdded %s to your PATH in %s%s\n' "$gray" "$DIR" "$rc" "$reset"
+    fi
+    printf '\nOpen a new terminal, or run:  %s%s%s\n' "$blue" "$line" "$reset"
+    ;;
+esac
+
+printf '\nGet started:\n  %scd your-project%s\n  %sdualcode "fix the failing tests"%s\n\n' "$blue" "$reset" "$blue" "$reset"

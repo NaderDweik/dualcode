@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- **DualCode in the terminal.** `dualcode "task"` runs the same team as the extension from any terminal: the lead plans, workers build in parallel, a reviewer verifies, and the lead does a final pass, with a live status line and the same final report. Also `--chat` for a quick answer, `status`, `resume`, `approve`, `undo`, `close` and `update`. Tasks can come on stdin. Ctrl-C stops after the current step is saved.
+- **One binary, nothing to install first.** Built with `bun build --compile` for macOS (Apple Silicon and Intel), Linux (x64 and arm64) and Windows. Install with `curl -fsSL https://naderdweik.com/dualcode/install.sh | bash` or `irm https://naderdweik.com/dualcode/install.ps1 | iex`. Every download is checked against the release's SHA-256 sums, by the installers and by `dualcode update`.
+- **Same settings everywhere.** The terminal reads your editor's DualCode settings and `~/.dualcode/settings.json`. A project's `.vscode/settings.json` may tune a run but cannot choose which commands run.
+
 ## 1.0.0
 
 DualCode 1.0: the first stable release. Everything below, from 0.8 on, ships in it.

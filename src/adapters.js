@@ -344,7 +344,8 @@ const ollama = {
 // Same limits as Ollama: text in, text out, no file edits.
 const lmstudio = {
   id: 'lmstudio',
-  args(p) { return [require('node:path').join(__dirname, 'lmstudio-cli.js'), '--model', p.model || '', ...(p.env?.LMSTUDIO_URL ? ['--url', p.env.LMSTUDIO_URL] : [])]; },
+  // Inside the terminal binary there is no script on disk: the binary runs the bridge itself (`dualcode __lmstudio`).
+  args(p) { return [process.env.DUALCODE_SELF ? '__lmstudio' : require('node:path').join(__dirname, 'lmstudio-cli.js'), '--model', p.model || '', ...(p.env?.LMSTUDIO_URL ? ['--url', p.env.LMSTUDIO_URL] : [])]; },
   stdinPrompt: true,
   plain: true,
   edits: false,

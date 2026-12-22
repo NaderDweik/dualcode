@@ -1,0 +1,274 @@
+'use strict';
+// `dualcode`: the same team as the editor extension, in a terminal. One task per folder; state lives in ~/.dualcode.
+
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
+const pkg = require('../../package.json');
+const { loadConfig } = require('./config');
+const { renderEntry, statusLine, palette } = require('./render');
+
+const HELP = `DualCode ${pkg.version}: your coding CLIs as one team. A lead plans, others build in parallel, another model reviews.
+
+Usage
+  dualcode "<task>"          Plan, build and review a task in this folder
+  dualcode --chat "<question>"  One quick answer, no plan or review
+  dualcode resume            Continue the open task from its last checkpoint
+  dualcode approve           Build the plan that is waiting for approval
+  dualcode status            Your CLIs, accounts and usage
+  dualcode undo              Restore the files the last task changed
+  dualcode close             Close the open task
+  dualcode update            Install the newest version
+
+Options
+  -C, --cwd <dir>     Run in another folder
+  --eco <mode>        max, balanced or eco (how much to spend)
+  --lead <id>         Prefer this profile for the lead (see dualcode status)
+  --approve-plan      Show the plan and ask before building
+  -v, --verbose       Also print tool calls and commands
+  --json              Print log entries as JSON lines
+  --no-color          Plain text
+  -h, --help          This help
+  -V, --version       Version
+
+The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
+The task can also come on stdin: git diff | dualcode "review this"`;
+
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version']);
+
+function parseArgs(argv) {
+  const flags = { verbose: false, json: false, color: undefined, chat: false, approvePlan: false, cwd: '', eco: '', lead: '' };
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const value = () => { const v = argv[++i]; if (v === undefined) throw new Error(a + ' needs a value.'); return v; };
+    if (a === '--') { rest.push(...argv.slice(i + 1)); break; }
+    else if (a === '-h' || a === '--help') return { cmd: 'help', flags, task: '' };
+    else if (a === '-V' || a === '--version') return { cmd: 'version', flags, task: '' };
+    else if (a === '-v' || a === '--verbose') flags.verbose = true;
+    else if (a === '--json') flags.json = true;
+    else if (a === '--no-color') flags.color = false;
+    else if (a === '--chat') flags.chat = true;
+    else if (a === '--approve-plan') flags.approvePlan = true;
+    else if (a === '-C' || a === '--cwd') flags.cwd = value();
+    else if (a === '--eco') { flags.eco = value(); if (!['max', 'balanced', 'eco'].includes(flags.eco)) throw new Error('--eco is max, balanced or eco.'); }
+    else if (a === '--lead') flags.lead = value();
+    else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
+    else rest.push(a);
+  }
+  if (rest.length && COMMANDS.has(rest[0]) && rest.length === 1) return { cmd: rest[0], flags, task: '' };
+  return { cmd: rest.length ? 'run' : '', flags, task: rest.join(' ').trim() };
+}
+
+const home = (env = process.env) => env.DUALCODE_HOME || path.join(os.homedir(), '.dualcode');
+const projectKey = cwd => crypto.createHash('sha1').update(path.resolve(cwd)).digest('hex').slice(0, 16);
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// One run per folder: a second terminal in the same folder would overwrite the first one's checkpoints.
+function takeLock(file) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let i = 0; i < 2; i++) {
+    try { fs.writeFileSync(file, String(process.pid), { flag: 'wx' }); return true; }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const holder = Number(fs.readFileSync(file, 'utf8')) || 0;
+      if (holder && holder !== process.pid && alive(holder)) return false;
+      fs.rmSync(file, { force: true });
+    }
+  }
+  return false;
+}
+
+async function readStdin(stdin) {
+  if (stdin.isTTY) return '';
+  let text = '';
+  for await (const chunk of stdin) { text += chunk; if (text.length > 200000) break; }
+  return text.trim();
+}
+
+// io: { stdout, stderr, stdin, env, exit } and deps: { run, probe, createEngine } can be swapped in tests.
+async function main(argv, io = {}, deps = {}) {
+  const stdout = io.stdout || process.stdout, stderr = io.stderr || process.stderr, stdin = io.stdin || process.stdin, env = io.env || process.env;
+  if (argv[0] === '__lmstudio') { await require('../lmstudio-cli').main(argv.slice(1)); return 0; }
+  let args;
+  try { args = parseArgs(argv); } catch (e) { stderr.write(e.message + '\n'); return 2; }
+  const { flags } = args;
+  if (args.cmd === 'help') { stdout.write(HELP + '\n'); return 0; }
+  if (args.cmd === 'version') { stdout.write('dualcode ' + pkg.version + '\n'); return 0; }
+
+  const color = flags.color ?? (!!stdout.isTTY && !env.NO_COLOR && !flags.json);
+  const c = palette(color);
+  if (args.cmd === 'update') {
+    if (!env.DUALCODE_SELF) { stdout.write('This copy runs from source. Update it with git pull, or install the binary:\n  curl -fsSL https://naderdweik.com/dualcode/install.sh | bash\n'); return 0; }
+    try {
+      const r = await (deps.update || require('./update').update)({ current: pkg.version, say: m => stderr.write(c.gray(m) + '\n') });
+      stdout.write((r.updated ? c.green('✔ ') : '') + r.message + '\n');
+      return 0;
+    } catch (e) { stderr.write(c.red('✖ ' + (e.message || e)) + '\n'); return 1; }
+  }
+  const cwd = path.resolve(flags.cwd || process.cwd());
+  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) { stderr.write('No such folder: ' + cwd + '\n'); return 2; }
+
+  let task = args.task;
+  const piped = args.cmd === 'run' || args.cmd === '' ? await readStdin(stdin) : '';
+  if (piped) task = task ? task + '\n\n' + piped : piped;
+  if (!args.cmd && !task) { stdout.write(HELP + '\n'); return 0; }
+  const cmd = args.cmd || 'run';
+
+  // ——— settings and stores ———
+  const { buildSettings } = require('../settings');
+  const conf = loadConfig(cwd, { env, dualcodeHome: home(env) });
+  const settingsNow = () => {
+    const s = buildSettings(conf.get, { trusted: true });
+    s.problems = [...conf.problems, ...s.problems];
+    if (flags.eco) s.eco = flags.eco;
+    if (flags.approvePlan) s.approvePlan = true;
+    if (env.DUALCODE_SELF) s.profiles = s.profiles.map(p => (p.cli === 'lmstudio' && p.command === 'node' ? { ...p, command: process.execPath } : p));
+    return s;
+  };
+  const cfg = settingsNow();
+  const dir = home(env), key = projectKey(cwd);
+  const { createFileStore } = require('../filestore');
+  const store = createFileStore(path.join(dir, 'projects', key + '.json'));
+  const global = createFileStore(path.join(dir, 'global.json'));
+  const lockFile = path.join(dir, 'projects', key + '.lock');
+  const mutating = cmd === 'run' || cmd === 'resume' || cmd === 'approve' || cmd === 'undo' || cmd === 'close';
+  if (mutating && !takeLock(lockFile)) { stderr.write('DualCode is already running in this folder in another terminal.\n'); return 3; }
+  const release = () => { if (mutating) try { if (Number(fs.readFileSync(lockFile, 'utf8')) === process.pid) fs.rmSync(lockFile, { force: true }); } catch {} };
+
+  // ——— output ———
+  const labels = new Map(cfg.profiles.map(p => [p.id, p.label]));
+  const label = id => labels.get(id) || id;
+  const live = !!stderr.isTTY && !flags.json;
+  let statusShown = false;
+  const clearStatus = () => { if (statusShown) { stderr.write('\r\x1b[2K'); statusShown = false; } };
+  const print = lines => { if (!lines.length) return; clearStatus(); stdout.write(lines.join('\n') + '\n'); };
+  const seenErrors = [];
+  const onEntry = entry => {
+    if (entry.kind === 'error') seenErrors.push(entry.text);
+    if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
+    print(renderEntry(entry, { color, verbose: flags.verbose, label }));
+  };
+
+  // ——— engine ———
+  let doneWaiters = [];
+  const { createEngine } = deps.createEngine ? { createEngine: deps.createEngine } : require('../engine');
+  const { createHooks } = require('../hooks');
+  const hooks = createHooks();
+  for (const [id, f] of Object.entries(require('../features/list'))) for (const [point, fn] of Object.entries(f.hooks || {})) hooks.on(point, fn);
+  const cont = require('../continuity');
+  const engine = createEngine({
+    hooks, store, global,
+    run: deps.run || require('../runner').runCli,
+    probe: deps.probe || require('../usage').probeAccount,
+    git: cont.changedFiles, snapshot: (dir2, o) => cont.snapshotTree(dir2, 8000, 2000, o?.extra),
+    undoFiles: cont.undoFiles, progress: cont.writeProgress, rules: cont.readProjectRules,
+    config: settingsNow,
+    emit: (type, data) => {
+      if (type === 'entry' && data.cwd === cwd) onEntry(data.entry);
+      else if (type === 'done' && data.cwd === cwd) { const w = doneWaiters; doneWaiters = []; w.forEach(f => f()); }
+    }
+  });
+  const nextDone = () => new Promise(r => doneWaiters.push(r));
+
+  let stopping = false;
+  const onSigint = () => {
+    if (stopping) { clearStatus(); stderr.write('\n'); release(); (io.exit || process.exit)(130); return; }
+    stopping = true;
+    clearStatus();
+    stderr.write(c.yellow('Stopping after the current step is saved. Press Ctrl-C again to quit now.') + '\n');
+    engine.stop();
+  };
+  if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigint); }
+
+  let tick = 0, began = Date.now();
+  const timer = live ? setInterval(() => {
+    if (!engine.isRunning()) { clearStatus(); return; }
+    stderr.write('\r\x1b[2K' + statusLine(engine.view(cwd), tick++, Date.now() - began, { color }));
+    statusShown = true;
+  }, 120) : null;
+
+  const finish = code => {
+    if (timer) clearInterval(timer);
+    clearStatus();
+    engine.dispose();
+    release();
+    if (!io.noSignals) { process.off('SIGINT', onSigint); process.off('SIGTERM', onSigint); }
+    return code;
+  };
+
+  try {
+    for (const p of cfg.problems) print([c.yellow('! ' + p)]);
+    if (cmd === 'status') return finish(await status(engine, cwd, conf, { print, c }));
+    if (cmd === 'undo') { await engine.undo(cwd); return finish(0); }
+    if (cmd === 'close') { await engine.close(cwd); return finish(0); }
+    if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return finish(2); }
+
+    if (cmd === 'run') {
+      const preference = flags.lead && cfg.profiles.some(p => p.id === flags.lead) ? flags.lead : 'auto';
+      if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
+      await engine.launch(cwd, { type: 'run', prompt: task, mode: flags.chat ? 'direct' : 'workflow', preference });
+    } else if (cmd === 'resume') await engine.launch(cwd, { type: 'resume' });
+    else if (cmd === 'approve') await engine.approve(cwd);
+
+    // Waiting for capacity: the engine resumes by itself at the reset; stay open until it does.
+    for (;;) {
+      const v = engine.view(cwd);
+      if (stopping || !v.job || v.job.finished || !v.job.wake || v.job.wake <= Date.now()) break;
+      const at = new Date(v.job.wake);
+      print([c.gray('· Every plan is full. Waiting until ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' to resume. Ctrl-C to stop; dualcode resume continues later.')]);
+      began = Date.now();
+      await nextDone();
+    }
+
+    // The plan is waiting for a yes.
+    let v = engine.view(cwd);
+    while (!stopping && v.job?.awaitingApproval) {
+      if (!stdin.isTTY || !stdout.isTTY || flags.json) { print([c.bold('The plan is waiting.') + ' Run ' + c.blue('dualcode approve') + ' to build it.']); return finish(0); }
+      const answer = await ask(io, c.bold('Build this plan? ') + c.gray('[Enter] build · type changes for the lead · n to stop: '));
+      if (answer === null || /^n(o)?$/i.test(answer)) { print([c.gray('· The plan is saved. Run dualcode approve to build it.')]); return finish(0); }
+      began = Date.now();
+      if (answer.trim()) await engine.revise(cwd, answer.trim()); else await engine.approve(cwd);
+      v = engine.view(cwd);
+    }
+
+    if (stopping) return finish(130);
+    v = engine.view(cwd);
+    if (v.job?.workflow?.phase === 'blocked') return finish(1);
+    if (v.job && !v.job.finished && seenErrors.length) return finish(1);
+    return finish(0);
+  } catch (e) {
+    print([c.red('✖ ' + (e.message || e))]);
+    return finish(1);
+  }
+}
+
+async function ask(io, question) {
+  const rl = require('node:readline/promises').createInterface({ input: io.stdin || process.stdin, output: io.stderr || process.stderr });
+  try { return await rl.question(question); } catch { return null; } finally { rl.close(); }
+}
+
+async function status(engine, cwd, conf, { print, c }) {
+  print([c.gray('Checking your CLIs and plans…')]);
+  await engine.refreshUsage(true);
+  const v = engine.view(cwd);
+  const { CLI_INFO } = require('../profiles');
+  const out = [];
+  const groups = new Map();
+  for (const p of v.profiles) { if (!groups.has(p.account)) groups.set(p.account, []); groups.get(p.account).push(p); }
+  for (const [account, list] of groups) {
+    const a = v.accounts[account] || {}, first = list[0];
+    const n = /[-_](\d+)\/?$/.exec(String(account).split(':').slice(1).join(':'))?.[1];
+    const name = (CLI_INFO[first.cli]?.label || first.cli) + (n ? ' ' + n : '');
+    const on = list.some(p => p.enabled);
+    const mark = !on ? c.gray('○') : a.connected ? c.green('●') : a.installed === false ? c.gray('○') : c.yellow('●');
+    const windows = (a.windows || []).filter(w => Number.isFinite(w.usedPercent)).map(w => w.label + ' ' + Math.round(w.usedPercent) + '%').join(' · ');
+    out.push('', mark + ' ' + c.bold(name) + c.gray(' · ' + [a.detail || (a.connected ? 'Signed in' : 'Not checked'), windows].filter(Boolean).join(' · ')));
+    for (const p of list) out.push('    ' + (p.enabled ? '' : c.gray('(off) ')) + p.id + c.gray((p.model && p.model !== p.id ? ' · ' + p.model : '') + (p.roles?.length ? ' · ' + p.roles.join(', ') : '')));
+  }
+  out.push('', c.bold('Settings from'), ...(conf.sources.length ? conf.sources.map(s => '  ' + s) : ['  Defaults (no DualCode settings found)']));
+  const open = v.job && !v.job.finished;
+  if (open) out.push('', c.bold('Open task') + ' ' + c.gray(v.job.status || ''), '  ' + v.job.goal.slice(0, 200), '  ' + c.gray('dualcode resume continues it; dualcode close closes it.'));
+  print(out);
+  return 0;
+}
+
+module.exports = { main, parseArgs, HELP, projectKey };

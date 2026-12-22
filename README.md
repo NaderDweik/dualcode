@@ -41,6 +41,29 @@ It runs inside **VS Code**, **Cursor**, **Windsurf** and **VSCodium**. Each CLI 
 
 That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex and Antigravity. Change any of it on the Team tab.
 
+## In your terminal too
+
+The same team runs from any terminal, with no editor open: one command, one binary, nothing else to install.
+
+```sh
+curl -fsSL https://naderdweik.com/dualcode/install.sh | bash          # macOS and Linux
+irm https://naderdweik.com/dualcode/install.ps1 | iex                  # Windows PowerShell
+```
+
+```sh
+cd your-project
+dualcode "fix the failing tests"            # plan, build in parallel, review, final pass
+dualcode --chat "why is login slow?"        # one quick answer
+git diff | dualcode "review this change"    # the task can come on stdin
+dualcode status                             # your CLIs, accounts and usage
+dualcode resume                             # continue after a stop or a full plan
+dualcode update                             # newest version, checksum verified
+```
+
+It reads the team from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and from `~/.dualcode/settings.json`, so a team set up in the editor works unchanged. Ctrl-C stops after the current step is saved; `dualcode resume` picks it up. When every plan is full, it waits for the reset and continues by itself.
+
+A project's own `.vscode/settings.json` can tune a run (eco level, rules, parallelism) but cannot change which commands DualCode starts: profiles, MCP servers and allowed tools come from your user settings only.
+
 ## What you get
 
 ### A team that checks its own work
@@ -187,10 +210,13 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 313 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel
+npm test          # 324 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
+node bin/dualcode.js --help   # the terminal command, from source
 ```
+
+The terminal binaries are built by `.github/workflows/cli-release.yml` with `bun build --compile` when a release is published, and attached to it with a `SHA256SUMS` file. The installers are in `install/`.
 
 `test/fake-cli.js` stands in for the CLIs, so tests need no accounts. `scripts/preview.js` renders the panel with mock data in headless Chromium; `scripts/showcase.js` builds the images above from those renders.
 

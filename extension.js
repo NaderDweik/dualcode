@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { profiles, roleChains, roleEfforts, findCli, envFor, CLI_INFO, defaultList, expandHome } = require('./src/profiles');
+const { findCli, envFor, CLI_INFO, defaultList, expandHome } = require('./src/profiles');
 const { probeAccount } = require('./src/usage');
 const { runCli } = require('./src/runner');
 const { createEngine } = require('./src/engine');
@@ -20,8 +20,8 @@ let view = null, engine = null, ctx = null, pollTimer = null, statusItem = null,
 const runText = (bin, args, { timeout, env }) => new Promise((resolve, reject) => cp.execFile(bin, args, { timeout, env, maxBuffer: 32 << 20, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out)))));
 const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
 const { mergeProfiles, validateList, cleanRoles, hasRoles, cleanCustom, addAccount, removeSubscription } = require('./src/teamedit');
-const { cleanCustomRoles } = require('./src/roles');
 const { cleanPlaybook } = require('./src/playbook');
+const { buildSettings } = require('./src/settings');
 const post = (type, data = {}) => view?.webview.postMessage({ type, ...data });
 const PHASES = { plan: 'Plan', work: 'Build', review: 'Review', final: 'Final' };
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -29,41 +29,7 @@ const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.le
 
 function settings() {
   const c = vscode.workspace.getConfiguration('dualcode');
-  const problems = [];
-  const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && t.trim());
-  const customRoles = cleanCustomRoles(c.get('customRoles'), problems);
-  const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
-  return {
-    profiles: list, problems,
-    mcpServers: c.get('mcpServers'), mcpForRoles: c.get('mcpForRoles'),
-    customRoles, playbook: cleanPlaybook(c.get('playbook'), problems),
-    chains: roleChains(list, c.get('roles') || {}, customRoles),
-    efforts: roleEfforts(c.get('roles') || {}, customRoles),
-    eco: c.get('eco') || 'balanced',
-    guard: c.get('guard') !== false,
-    reviewBeforeApply: !!c.get('reviewBeforeApply'),
-    chatRole: c.get('chatRole') || 'supervisor',
-    reserveAbove: c.get('reserveLeadCapacityAbove') ?? 80,
-    strictRoles: !!c.get('strictRoles'),
-    maxParallel: Math.max(1, Math.min(4, c.get('maxParallel') ?? 3)),
-    isolateParallel: c.get('isolateParallel') !== false,
-    approvePlan: !!c.get('approvePlan'),
-    autoResume: c.get('autoResume') !== false,
-    eco: c.get('eco') || 'balanced',
-    runChecks: vscode.workspace.isTrusted && c.get('runChecks') !== false,
-    mcpForRoles: c.get('mcpForRoles'),
-    rolloverTokens: c.get('rolloverTokens') || 0,
-    eco: ['max', 'balanced', 'eco'].includes(c.get('eco')) ? c.get('eco') : 'balanced',
-    extraRules: c.get('rules') || '',
-    useProjectRules: c.get('useProjectRules') !== false,
-    progressFile: c.get('progressFile') ?? '.dualcode/PROGRESS.md',
-    idleMs: (c.get('idleTimeoutMinutes') ?? 20) * 60000,
-    packetBudget: 9000,
-    handoffBudget: 6000,
-    limitCooldownMs: 15 * 60000,
-    maxAttempts: 3,
-    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 1) * 60000
-  };
+  return buildSettings(k => c.get(k), { trusted: vscode.workspace.isTrusted });
 }
 
 function scoped(memento) {

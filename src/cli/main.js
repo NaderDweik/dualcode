@@ -149,7 +149,7 @@ async function main(argv, io = {}, deps = {}) {
   const labels = new Map(cfg.profiles.map(p => [p.id, p.label]));
   const label = id => labels.get(id) || id;
   const live = !!stderr.isTTY && !flags.json;
-  const cols = () => Math.max(40, (stdout.columns || stderr.columns || 100));
+  const cols = () => Math.max(20, (stdout.columns || stderr.columns || 100));
   // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
   let panelRows = 0;
   const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelRows > 1 ? '\x1b[' + (panelRows - 1) + 'A' : '') + '\x1b[J'); panelRows = 0; } };
@@ -403,15 +403,21 @@ function banner({ cfg, cwd, engine, c, cols }) {
   let where = cwd;
   try { where = fs.realpathSync(cwd); } catch {}
   if (where === homeDir || where.startsWith(homeDir + path.sep)) where = '~' + where.slice(homeDir.length);
-  const rows = [];
-  if (cols >= 60) { const l = logo(c); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
+  // Four layouts: the block wordmark from 42 columns, a one-line title below that; text wraps or shortens to fit.
+  const inner = tui.frameWidth(cols) - 4, rows = [];
+  if (inner >= 44) { const l = logo(c); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
+  else if (inner >= 35) { const l = logo(c); rows.push(...l, c.gray('v' + pkg.version), ''); }
   else rows.push(c.accent('✻ ') + c.bold('DualCode') + c.gray(' v' + pkg.version), '');
-  rows.push(c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team'), c.gray('cwd: ' + where), '');
-  for (const [name, models] of accounts) rows.push(c.green('● ') + name + '  ' + c.gray([...new Set(models)].join(' · ')));
+  rows.push(inner >= 52 ? c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team') : c.bold('Welcome to DualCode'));
+  rows.push(c.gray(tui.tail((inner >= 30 ? 'cwd: ' : '') + where, inner)), '');
+  for (const [name, models] of accounts) rows.push(c.green('● ') + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(models)].join(' · ')) : ''));
   if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /doctor.'));
   const out = ['', ...tui.card(rows, c, cols)];
-  out.push('', tui.truncate(c.gray('  Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it'), cols - 1),
-    tui.truncate(c.gray('  ') + c.accent('/') + c.gray(' commands · ') + c.accent('@') + c.gray(' files · ') + c.accent('!') + c.gray(' shell · ') + c.accent('#') + c.gray(' rules · ') + c.accent('shift+tab') + c.gray(' modes · ') + c.accent('/help'), cols - 1));
+  const W = tui.frameWidth(cols);
+  const tip = W >= 50 ? tui.wrap('Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it', W - 2, '  ', '  ').map(l => c.gray(l)) : [];
+  const keys = [[c.accent('/'), 'commands'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
+    .map(([k, d]) => k + (d ? c.gray(' ' + d) : ''));
+  out.push('', ...tip, ...tui.flow(keys, W, c.gray(' · ')));
   const v = engine.view(cwd);
   if (v.job && !v.job.finished && !engine.isRunning?.()) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
   out.push('');
@@ -419,25 +425,28 @@ function banner({ cfg, cwd, engine, c, cols }) {
 }
 
 const MODES = ['auto', 'team', 'plan', 'chat'];
-const MODE_LINE = {
-  auto: c => c.gray('◆ auto · questions answered, tasks go to the team') + c.gray('  (shift+tab)'),
-  team: c => c.accent('⏵⏵ team mode') + c.gray(' · every message is planned, built and reviewed  (shift+tab)'),
-  plan: c => c.yellow('⏸ plan mode') + c.gray(' · the plan waits for your yes before building  (shift+tab)'),
-  chat: c => c.cyan('? chat mode') + c.gray(' · answers only, no changes to files  (shift+tab)')
+// Each mode's line for the status bar, longest first; the bar uses the longest that fits.
+const MODE_TEXT = {
+  auto: ['◆ auto', 'questions answered, tasks go to the team', 'gray'],
+  team: ['⏵⏵ team mode', 'every message is planned, built and reviewed', 'accent'],
+  plan: ['⏸ plan mode', 'the plan waits for your yes before building', 'yellow'],
+  chat: ['? chat mode', 'answers only, no changes to files', 'cyan']
 };
+const modeLines = (m, c) => { const [name, what, col] = MODE_TEXT[m]; const n = c[col](name); return [n + c.gray(' · ' + what + ' · shift+tab to switch'), n + c.gray(' · ' + what), n + c.gray(' · shift+tab'), n]; };
+const MODE_LINE = Object.fromEntries(Object.keys(MODE_TEXT).map(m => [m, c => modeLines(m, c)[1]]));
 const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
 async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
   let armed = false, leaving = false, turn = 0;
-  const history = [], recent = [], cols = () => Math.max(40, stdout.columns || 100);
+  const history = [], recent = [], cols = () => Math.max(20, stdout.columns || 100);
   const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols() })) : print(banner({ cfg, cwd, engine, c, cols: cols() })));
   showBanner();
   engine.refreshUsage?.(false)?.catch?.(() => {});
 
-  // Usage on the right of the status bar: the busiest window of each signed-in account.
-  const usageLine = () => {
+  // Usage on the right of the status bar: the busiest window of each signed-in account, long and short forms.
+  const usageLines = () => {
     const { CLI_INFO } = require('../profiles');
     const v = engine.view(cwd), seen = new Set(), parts = [];
     for (const p of v.profiles || []) {
@@ -447,9 +456,10 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
       if (!ws.length) continue;
       const pct = Math.round(Math.max(...ws.map(w => w.usedPercent)));
       const col = pct >= 90 ? c.red : pct >= 70 ? c.yellow : c.gray;
-      parts.push(c.gray(accountName(p, CLI_INFO).replace(/^Claude Code/, 'Claude') + ' ') + col(pct + '%'));
+      const name = accountName(p, CLI_INFO).replace(/^Claude Code/, 'Claude');
+      parts.push([c.gray(name + ' ') + col(pct + '%'), col(pct + '%')]);
     }
-    return parts.join(c.gray(' · '));
+    return parts.length ? [parts.map(p => p[0]).join(c.gray(' · ')), parts.map(p => p[1]).join(c.gray(' · '))] : [''];
   };
 
   // Esc or Ctrl-C while something runs: stop it at the next saved step.
@@ -486,7 +496,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
   };
 
   const ctx = {
-    engine, cwd, c, print, state, totals, accountName, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
+    engine, cwd, c, print, state, totals, accountName, cols, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
     exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts) : whileRunning(() => exec(what, text)).then(r => { print(['']); return r; })),
     run: name => commands.find(name).run(ctx, ''),
     setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },
@@ -503,7 +513,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: MODE_LINE[state.mode](c), right: usageLine()
+        status: modeLines(state.mode, c), right: usageLines()
       }),
       onMode: () => { state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length]; },
       onClear: () => { print.reset ? print.reset() : stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); },
@@ -532,7 +542,7 @@ async function session({ repaint, exec, quick, engine, cwd, cfg, conf, flags, io
     const text = got.line.trim();
     if (!text) continue;
     turn++;
-    if (text === '?') { print(commands.help(c).slice(commands.help(c).findIndex(l => /Shortcuts/.test(l)) - 1)); continue; }
+    if (text === '?') { const h = commands.help(c, cols()); print(h.slice(h.findIndex(l => /Shortcuts/.test(l)) - 1)); continue; }
     if (text.startsWith('!')) {
       const cmd = text.slice(1).trim();
       echo(cmd, '!');

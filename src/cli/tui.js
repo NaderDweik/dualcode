@@ -92,7 +92,20 @@ function markdown(text, c, cols = 80, indent = '  ') {
 
 // ——— the header card ———
 // Card, rules and panel share one width: the terminal, up to 100 columns.
-const frameWidth = cols => Math.max(32, Math.min(cols - 1, 100));
+// Boxes, rules and text span the whole window, whatever its size (one column is left free so nothing wraps).
+const frameWidth = cols => Math.max(12, cols - 1);
+// Keeps the end of a path when it does not fit: …/Desktop/project
+const tail = (s, n) => (width(s) <= n ? s : '…' + [...s].slice(-(n - 1)).join(''));
+// Joins items with ' · ' and wraps them onto as many lines as the width needs.
+function flow(items, cols, sep = ' · ', lead = '  ') {
+  const out = []; let line = '';
+  for (const it of items) {
+    if (!line) { line = lead + it; continue; }
+    if (width(line + sep + it) > cols) { out.push(line); line = lead + it; } else line += sep + it;
+  }
+  if (line) out.push(line);
+  return out;
+}
 function card(rows, c, cols) {
   const inner = frameWidth(cols) - 2;
   const line = s => c.gray('│') + ' ' + pad(truncate(s, inner - 2), inner - 2) + ' ' + c.gray('│');
@@ -126,7 +139,7 @@ function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id =>
   const who = (w.phase === 'plan' || w.phase === 'final') && state.lead ? c.gray(' · ' + label(state.lead)) : '';
   rows.push(spin + ' ' + shimmer(title + '…', tick, c) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
   if (pk.length) rows.push('  ' + progress(verified, pk.length, c, Math.min(40, cols - 6)));
-  const goalCols = Math.max(20, Math.min(56, cols - 34));
+  const goalCols = Math.max(8, Math.min(120, cols - 34));
   pk.forEach((p, i) => {
     const done = p.status === 'done' || p.verified, step = state.step.get(i);
     const icon = done ? c.green('✓') : p.running ? c.accent(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
@@ -145,4 +158,4 @@ function progress(done, total, c, w = 30) {
   return c.accent('━'.repeat(full)) + c.gray('━'.repeat(w - full));
 }
 
-module.exports = { compact, progress, shimmer, star, intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };
+module.exports = { tail, flow, compact, progress, shimmer, star, intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };

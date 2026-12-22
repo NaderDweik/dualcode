@@ -32,7 +32,7 @@ function accountsView(ctx) {
 }
 
 const COMMANDS = [
-  { name: 'help', desc: 'Commands and shortcuts', run: ctx => ctx.print(help(ctx.c)) },
+  { name: 'help', desc: 'Commands and shortcuts', run: ctx => ctx.print(help(ctx.c, ctx.cols?.() || 100)) },
   { name: 'usage', desc: 'Plan usage for every account', run: async ctx => {
     ctx.print([ctx.c.gray('  Checking your plans…')]);
     await ctx.engine.refreshUsage(true);
@@ -42,7 +42,13 @@ const COMMANDS = [
       out.push('  ' + (s.connected ? ctx.c.green('●') : ctx.c.yellow('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
       if (!ws.length) out.push(ctx.c.gray('    No usage numbers from this CLI.'));
-      for (const w of ws) out.push('    ' + tui.pad(w.label, 26) + bar(w.usedPercent, ctx.c) + ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt)));
+      // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
+      const cols = ctx.cols?.() || 100, barW = Math.max(8, Math.min(30, cols - 40));
+      for (const w of ws) {
+        const tail = ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt));
+        if (cols >= 26 + barW + 30) out.push('    ' + tui.pad(w.label, 26) + bar(w.usedPercent, ctx.c, barW) + tail);
+        else out.push('    ' + tui.truncate(w.label, cols - 6), '    ' + bar(w.usedPercent, ctx.c, Math.max(8, Math.min(30, cols - 26))) + tail);
+      }
     }
     ctx.print([...out, '']);
   } },
@@ -152,11 +158,14 @@ const SHORTCUTS = [
   ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
-function help(c) {
+// Two columns when they fit; in a narrow window each description goes under its name.
+function help(c, cols = 100) {
+  const keyW = cols >= 90 ? 26 : 18, twoCol = cols >= keyW + 34;
+  const row = (k, d) => (twoCol ? tui.wrap(d, cols - 5 - keyW, '    ' + c.blue(tui.pad(k, keyW)), ' '.repeat(4 + keyW)) : ['    ' + c.blue(k), ...tui.wrap(d, cols - 8, '      ', '      ').map(l => c.gray(l))]);
   const out = ['', '  ' + c.bold('Commands')];
-  for (const k of COMMANDS.filter(x => !x.hidden)) out.push('    ' + c.blue(tui.pad('/' + k.name + (k.args ? ' ' + k.args : ''), 26)) + k.desc);
+  for (const k of COMMANDS.filter(x => !x.hidden)) out.push(...row('/' + k.name + (k.args ? ' ' + k.args : ''), k.desc));
   out.push('', '  ' + c.bold('Shortcuts'));
-  for (const [k, d] of SHORTCUTS) out.push('    ' + c.blue(tui.pad(k, 26)) + d);
+  for (const [k, d] of SHORTCUTS) out.push(...row(k, d));
   out.push('');
   return out;
 }

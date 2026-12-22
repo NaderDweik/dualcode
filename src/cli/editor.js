@@ -174,7 +174,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
   lines.push(color('╰' + '─'.repeat(W - 2) + '╯'));
   if (m.list.length) {
     const top = Math.max(0, Math.min(m.sel - 3, m.list.length - 8));
-    const nameW = Math.min(28, Math.max(...m.list.map(x => tui.width(x.label))) + 2);
+    const nameW = Math.min(W < 50 ? 14 : 28, Math.max(...m.list.map(x => tui.width(x.label))) + 2);
     for (const [i, item] of m.list.slice(top, top + 8).entries()) {
       const on = top + i === m.sel;
       const label = tui.pad(item.label, nameW);
@@ -183,10 +183,14 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, tab to complete'));
   } else if (hint) lines.push(tui.truncate('  ' + hint, W));
   else {
-    // Narrow window: the usage goes first, then the mode line is cut to fit.
-    const r = W - 2 - tui.width(right) < 26 ? '' : right;
-    const st = tui.truncate(status, W - 3 - (r ? tui.width(r) + 1 : 0));
-    lines.push('  ' + st + ' '.repeat(Math.max(1, W - 2 - tui.width(st) - tui.width(r))) + r);
+    // status and right come as alternatives, longest first: the widest pair that fits is used.
+    // Usage matters more than the mode's description: try every mode line with the long usage, then the short.
+    const S = [].concat(status), R = [].concat(right).filter(Boolean);
+    const fits = (st, r) => tui.width(st) + tui.width(r) + (r ? 2 : 0) <= W - 2;
+    let pick = null;
+    for (const r of [...R, '']) { const st = S.find(x => fits(x, r)); if (st !== undefined && (r || !R.length || S.indexOf(st) < S.length)) { pick = [st, r]; break; } }
+    if (!pick) pick = [tui.truncate(S[S.length - 1], W - 2), ''];
+    lines.push('  ' + pick[0] + ' '.repeat(Math.max(1, W - 2 - tui.width(pick[0]) - tui.width(pick[1]))) + pick[1]);
   }
   return { lines, caretRow: 1 + caret.row, caretCol: 2 + tui.width(prompt) + caret.col };
 }
@@ -199,7 +203,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     const { m, press } = createModel({ history, suggest });
     let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '';
     const parse = { paste: null };
-    const cols = () => Math.max(40, stdout.columns || 100);
+    const cols = () => Math.max(20, stdout.columns || 100);
     // Moves from the caret back to the composer's first row and clears everything below.
     const wipe = () => { if (drawn.rows) stdout.write((drawn.caretRow ? '\x1b[' + drawn.caretRow + 'A' : '') + '\r\x1b[J'); };
     function draw(force = true) {

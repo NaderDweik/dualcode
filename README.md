@@ -232,7 +232,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 340 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 341 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

@@ -1,14 +1,14 @@
 'use strict';
 // The run settings, built from a getter for 'dualcode.*' keys. Shared by the editor (VS Code configuration) and the
 // terminal command (editor settings.json files plus ~/.dualcode/settings.json), so both build the same team.
-const { profiles, roleChains, roleEfforts } = require('./profiles');
+const { profiles, roleChains, roleEfforts, validRule } = require('./profiles');
 const { cleanCustomRoles } = require('./roles');
 const { cleanPlaybook } = require('./playbook');
 
 function buildSettings(get, { trusted = true } = {}) {
   const c = { get };
   const problems = [];
-  const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && t.trim());
+  const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && validRule(t));
   const customRoles = cleanCustomRoles(c.get('customRoles'), problems);
   const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
   return {

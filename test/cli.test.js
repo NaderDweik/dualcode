@@ -486,3 +486,21 @@ test('panel: a picked package opens to show what its agent is doing, and the pan
   const small = tui.panel(view, state, { c, cols: 90, sel: 2, open: 2, maxRows: 10 });
   assert.ok(small.length <= 10 && small.some(r => /│ ok 3/.test(r)), 'too tall: far packages go first, the open one stays');
 });
+
+test('permissions: quoted scripts, redirects, groups and loops give real command rules; broken rules never reach Claude Code', () => {
+  const perms = require('../src/cli/permissions');
+  const { validRule } = require('../src/profiles');
+  const { buildSettings } = require('../src/settings');
+  const rules = command => perms.rulesFor({ tool: 'Bash', command });
+  assert.deepStrictEqual(rules('node -e "const a=1; for(let q=0;q<=5;q++){f(i+1)}; if(bad<4)console.log(\'x\')"'), ['Bash(node:*)'], 'a script in quotes is one command');
+  assert.deepStrictEqual(rules('ls -la && (systemd-run --version | head -n 1 > out.txt); git -C /x status'), ['Bash(ls:*)', 'Bash(systemd-run:*)', 'Bash(head:*)', 'Bash(git:*)']);
+  assert.deepStrictEqual(rules('cd web && NODE_ENV=test npx vitest run 2>&1 | tail -5'), ['Bash(cd:*)', 'Bash(npx vitest:*)', 'Bash(tail:*)']);
+  assert.deepStrictEqual(rules('for f in *.glb; do node scripts/x.mjs $f; done'), ['Bash(node:*)']);
+  assert.deepStrictEqual(rules('x=$(git rev-parse HEAD) && echo "a;b" '), ['Bash(git rev-parse:*)', 'Bash(echo:*)']);
+  // Rules saved by 1.1.5's splitter: any one of these made Claude Code refuse to start.
+  const broken = ['Bash(const:*)', 'Bash(if(bad<4)console.log("mismatch",s):*)', "Bash(':*)", 'Bash(q<=5:*)', 'Bash(dataset.cover\\:*)', 'Bash([]).length)}\':*)', 'Bash(done:*)'];
+  for (const r of broken) assert.strictEqual(validRule(r), false, r);
+  for (const r of ['Bash', 'Read', 'WebFetch(domain:example.com)', 'Bash(git status:*)', 'Bash(node_modules/.bin/tsc:*)', 'Bash(npm run build)', 'mcp__github__create_issue']) assert.strictEqual(validRule(r), true, r);
+  const cfg = buildSettings(k => ({ profiles: [{ id: 'sonnet', cli: 'claude', model: 'sonnet' }], claudeAllowedTools: ['Bash(git status:*)', ...broken] })[k]);
+  assert.deepStrictEqual(cfg.profiles[0].allowedTools, ['Bash(git status:*)']);
+});

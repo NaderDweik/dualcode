@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.7
+
+- Fixed: allowing a refused command could save pieces of a script as rules. 1.1.5 split a command at `;`, `|` and `&&` even inside quotes, so `node -e "const a = 1; for (…)"` became rules like `Bash(const:*)`. One such rule makes Claude Code refuse to start ("…was read as a value of --allowedTools"), so every Claude step and chat failed. Commands are now split the way the shell splits them: quotes, `( )` groups, `$( )`, `2>&1` and loops are understood, and only real command names become rules.
+- Broken rules already saved are ignored, so a bad entry can never stop Claude Code again. `/permissions` shows only the rules in use.
+
 ## 1.1.6
 
 - **Type while the team works**, as in Claude Code. The input box stays under the live panel. A message goes to the team as a note that its next step reads, so you can correct course without stopping. Pick an agent first and the note goes to that agent only. Commands (`/usage`, `!ls` and the rest) wait in a queue and run when the task is done.

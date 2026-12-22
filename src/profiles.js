@@ -50,6 +50,21 @@ const DEFAULT_PROFILES = [
   { id: 'ollama', label: 'Local model', cli: 'ollama', model: '', roles: ['reviewer'], optional: true }
 ];
 
+// A permission rule Claude Code can read: a tool name, or Tool(spec) with no quotes, brackets or shell operators in the
+// spec. For Bash the spec starts with a command name, not a shell or script keyword. Anything else is left out, as one
+// broken rule makes Claude Code refuse to start ("…was read as a value of --allowedTools").
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'in', 'function', 'select', 'time',
+  'const', 'let', 'var', 'return', 'import', 'export', 'catch', 'try', 'new', 'await', 'async', 'class', 'def', 'print', 'from']);
+function validRule(rule) {
+  const r = String(rule || '').trim();
+  if (/^(?:[A-Z][A-Za-z0-9_]*|mcp__[\w-]+(?:__[\w-]+)?)$/.test(r)) return true;
+  const m = /^([A-Z][A-Za-z0-9_]*)\(([^()'"`{};|&$<>\\]+)\)$/.exec(r);
+  if (!m) return false;
+  if (m[1] !== 'Bash') return true;
+  const b = /^([A-Za-z0-9_.\/][\w.\/+@-]*)((?: [\w.\/@:=+,-]+)*?)(:\*)?$/.exec(m[2]);
+  return !!b && !KEYWORDS.has(b[1]) && !/^\.+$/.test(b[1]);
+}
+
 function expandHome(p) {
   if (typeof p !== 'string' || !p.trim()) return '';
   const v = p.trim();
@@ -92,7 +107,7 @@ function normalize(item, problems) {
     roles,
     configDir,
     env,
-    allowedTools: Array.isArray(item.allowedTools) ? item.allowedTools.filter(t => typeof t === 'string' && t.trim()) : [],
+    allowedTools: Array.isArray(item.allowedTools) ? item.allowedTools.filter(t => typeof t === 'string' && validRule(t)) : [],
     enabled: item.enabled !== false,
     contextWindow: Number.isFinite(item.contextWindow) && item.contextWindow > 8000 ? item.contextWindow : 0
   };
@@ -245,4 +260,4 @@ async function resolveCli(command, cli, env = process.env, opts) {
   return first;
 }
 
-module.exports = { forgetCli, cleanEffort, defaultList, availableProfiles, checkCli, resolveCli, findAllCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };
+module.exports = { validRule, forgetCli, cleanEffort, defaultList, availableProfiles, checkCli, resolveCli, findAllCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };

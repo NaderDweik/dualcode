@@ -100,3 +100,11 @@ test('a Codex profile with the lead role is accepted and routed', () => {
   assert.equal(ranked[0].profile.id, 'codex');
   assert.match(ranked[0].reason, /first choice for lead/);
 });
+
+test('agy models: effort suffixes fold into one model each', () => {
+  const { parseAgy } = require('../src/models');
+  const text = 'Fetching available models...\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-xhigh\tGemini Helium (XHigh)\ngemini-helium-medium\tGemini Helium (Medium)\ngemini-helium-low\tGemini Helium (Low)\ngemini-4-hydrogen-high\tGemini Hydrogen (High)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)\n';
+  assert.deepEqual(parseAgy(text), [
+    { id: 'gemini-helium', label: 'Gemini Helium', note: '', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', note: '', efforts: ['low', 'high'], defaultEffort: '' }]);
+});

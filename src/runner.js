@@ -3,7 +3,7 @@
 const cp = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { findCli, envFor, resolveCli } = require('./profiles');
-const { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT } = require('./adapters');
+const { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT, RETIRED_TEXT } = require('./adapters');
 
 const MAX_ANSWER = 96000;
 
@@ -116,7 +116,8 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     const answer = clean(out.final || out.answer).trim();
     return {
       ok, aborted, stalled, missing, incompatible, limit,
-      authError: !ok && !limit && AUTH_TEXT.test(errText),
+      retired: !ok && !limit && RETIRED_TEXT.test(errText),
+      authError: !ok && !limit && (AUTH_TEXT.test(errText) || RETIRED_TEXT.test(errText)),
       touched: out.touched || (adapter.plain && adapter.edits !== false && !readOnly),
       answer, sessionId: out.sessionId, model: out.model,
       error: stalled ? 'No output for ' + Math.round(idleMs / 60000) + ' minutes; stopped the process.' : errText.slice(-1200),

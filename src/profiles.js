@@ -10,7 +10,7 @@ const os = require('node:os');
 const cp = require('node:child_process');
 
 const ROLES = ['lead', 'supervisor', 'worker', 'reviewer'];
-const CLIS = ['claude', 'codex', 'gemini', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'ollama', 'lmstudio', 'stdio'];
+const CLIS = ['claude', 'codex', 'gemini', 'antigravity', 'cursor', 'opencode', 'copilot', 'qwen', 'aider', 'ollama', 'lmstudio', 'stdio'];
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const EFFORT = /^[a-z][a-z0-9_-]{0,19}$/i;
 const cleanEffort = v => (typeof v === 'string' && EFFORT.test(v.trim()) ? v.trim().toLowerCase() : '');
@@ -19,6 +19,8 @@ const CLI_INFO = {
   claude: { label: 'Claude Code', configEnv: 'CLAUDE_CONFIG_DIR', install: 'npm install -g @anthropic-ai/claude-code' },
   codex: { label: 'Codex', configEnv: 'CODEX_HOME', install: 'npm install -g @openai/codex' },
   gemini: { label: 'Gemini CLI', configEnv: 'GEMINI_CLI_HOME', install: 'npm install -g @google/gemini-cli' },
+  // Google's successor to Gemini CLI for personal accounts. Sign-in lives in the OS keyring, so one account per computer.
+  antigravity: { label: 'Antigravity CLI', bin: 'agy', configEnv: null, install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' },
   // No documented config-dir variable for cursor, opencode, qwen and aider, so a profile's configDir has no effect on them.
   cursor: { label: 'Cursor Agent', bin: 'cursor-agent', configEnv: null, install: 'curl https://cursor.com/install -fsS | bash' },
   opencode: { label: 'OpenCode', configEnv: null, install: 'npm install -g opencode-ai' },
@@ -36,7 +38,9 @@ const DEFAULT_PROFILES = [
   { id: 'sonnet', label: 'Claude Sonnet', cli: 'claude', model: 'sonnet', roles: ['supervisor', 'reviewer'] },
   { id: 'haiku', label: 'Claude Haiku', cli: 'claude', model: 'haiku', roles: ['worker'] },
   { id: 'codex', label: 'Codex', cli: 'codex', model: '', roles: ['worker', 'reviewer', 'supervisor'] },
-  { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', roles: ['worker', 'reviewer'] },
+  { id: 'antigravity', label: 'Antigravity', cli: 'antigravity', model: '', roles: ['worker', 'reviewer'] },
+  // Gemini CLI now serves only Code Assist Standard/Enterprise and paid API keys, so it shows up only when installed.
+  { id: 'gemini', label: 'Gemini', cli: 'gemini', model: '', roles: ['worker', 'reviewer'], optional: true },
   // Optional: dropped without a trace unless the binary is found (see availableProfiles).
   { id: 'cursor', label: 'Cursor Agent', cli: 'cursor', model: '', roles: ['worker', 'reviewer'], optional: true },
   { id: 'opencode', label: 'OpenCode', cli: 'opencode', model: '', roles: ['worker', 'reviewer'], optional: true },
@@ -195,7 +199,8 @@ const SIGNATURES = {
   ollama: { args: ['--version'], test: t => /ollama/i.test(t) },
   claude: { args: ['--version'], test: t => /Claude Code/i.test(t) },
   codex: { args: ['--version'], test: t => /codex[- ]cli/i.test(t) },
-  gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') }
+  gemini: { args: ['--help'], test: t => t.includes('--output-format') && t.includes('--approval-mode') },
+  antigravity: { args: ['--help'], test: t => /\bagy\b|antigravity/i.test(t) && t.includes('--output-format') && t.includes('--conversation') }
 };
 const checkCache = new Map();
 const CHECK_TIMEOUT_MS = 15000; // Some CLIs take several seconds to print --help, more while others start in parallel.

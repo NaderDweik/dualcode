@@ -1,8 +1,8 @@
 {
   "name": "dualcode",
   "displayName": "DualCode",
-  "description": "Run Claude Code, Codex, Gemini CLI and any coding CLI as one team: role-based routing across your subscriptions, real plan usage, and work that survives limits.",
-  "version": "0.8.0",
+  "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
+  "version": "1.0.0",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {
@@ -34,6 +34,8 @@
     "openai",
     "gemini",
     "gemini cli",
+    "antigravity",
+    "agy",
     "ai",
     "agents",
     "multi-agent",
@@ -207,7 +209,7 @@
         },
         "dualcode.profiles": {
           "type": "array",
-          "markdownDescription": "Models DualCode can use. Each profile is one CLI + model + subscription. Profiles with the same `cli` and `configDir` share one plan. To add a second subscription of the same CLI, give its profiles their own `configDir` (sign in once from the Usage tab). Leave empty for the defaults: Opus (lead), Sonnet (supervisor, reviewer), Haiku (worker), Codex and Gemini.",
+          "markdownDescription": "Models DualCode can use. Each profile is one CLI + model + subscription. Profiles with the same `cli` and `configDir` share one plan. To add a second subscription of the same CLI, give its profiles their own `configDir` (sign in once from the Usage tab). Leave empty for the defaults: Opus (lead), Sonnet (supervisor, reviewer), Haiku (worker), Codex and Antigravity.",
           "default": [],
           "items": {
             "type": "object",
@@ -231,6 +233,7 @@
                   "claude",
                   "codex",
                   "gemini",
+                  "antigravity",
                   "cursor",
                   "opencode",
                   "copilot",
@@ -244,7 +247,7 @@
               },
               "model": {
                 "type": "string",
-                "description": "Model passed to the CLI, e.g. opus, sonnet, gpt-5-codex, gemini-2.5-pro."
+                "description": "Model passed to the CLI, e.g. opus, sonnet, gpt-5-codex, gemini-helium."
               },
               "effort": {
                 "type": "string",
@@ -269,7 +272,7 @@
               },
               "configDir": {
                 "type": "string",
-                "description": "CLI config folder for a second subscription (sets CLAUDE_CONFIG_DIR, CODEX_HOME or GEMINI_CLI_HOME)."
+                "description": "CLI config folder for a second subscription (sets CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME or COPILOT_HOME)."
               },
               "command": {
                 "type": "string",

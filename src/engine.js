@@ -314,6 +314,12 @@ function createEngine(deps) {
         exclude.add(p.account);
         log(home, { kind: 'notice', profile: p.id, text: p.label + ' hit its plan limit' + (until ? ' until ' + new Date(until).toISOString() : '') + (auto ? '. Handing the step to the next account.' : '.') });
         if (!auto) { const e = Error(p.label + ' hit its plan limit.'); e.capacity = true; throw e; }
+      } else if (result.retired) {
+        const why = 'Google stopped serving ' + (p.cli === 'gemini' ? 'Gemini CLI' : p.label) + ' for personal accounts. Add Antigravity CLI instead: Usage tab → Add a subscription or provider → Other provider.';
+        await setAccount(p.account, { connected: false, detail: 'No longer served', usageDetail: why });
+        exclude.add(p.account);
+        log(home, { kind: 'notice', profile: p.id, text: why + (auto ? ' Trying the next profile.' : '') });
+        if (!auto) throw Error(why);
       } else if (result.missing || result.authError) {
         await setAccount(p.account, result.incompatible ? { installed: true, compatible: false, connected: false, detail: 'Not compatible' } : result.missing ? { installed: false, connected: false, detail: 'Not installed' } : { connected: false, detail: 'Sign in required' });
         exclude.add(p.account);

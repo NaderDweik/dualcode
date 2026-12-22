@@ -1,3 +1,11 @@
+# DualCode 1.0.0 (2026-12-22, released)
+
+- Add a subscription (+ in header, Usage card), Other provider (any CLI or custom command), Remove on extra accounts.
+- Antigravity CLI (`agy`) adapter, checked against live agy 1.4.2; replaces Gemini in the default team. Gemini CLI's "no longer supported for individuals" answer is recognized and points to Antigravity.
+- Live end-to-end runs (failing test → fixed, tests pass): Claude 28 s, Codex 36 s, Antigravity 41 s, mixed (Claude lead, agy worker, Codex reviewer) 42 s. Gemini CLI refused by Google for personal accounts (expected). Cursor Agent, OpenCode, Copilot, Qwen, Aider, Ollama, LM Studio not installed here: not run live.
+- New README, docs/showcase images (scripts/showcase.js), re-recorded demo GIF.
+- Left for the user: publish to Open VSX (needs their token), upload VSIX to the VS Code Marketplace.
+
 # DualCode 0.8 — all 48 PM features (GOAT run, started 2026-12-22)
 
 Goal: build every feature from the PM list (Eco #1-20, control #21-25, plans #26-31, context #32-35, integrations #36-41, delight #42-46, safety #47-48) with Claude (Opus lead, Sonnet builders/supervisors, Haiku workers) and Codex (gpt-6.3-astra high via `codex exec` in its own worktree) as builders. Never push/publish.

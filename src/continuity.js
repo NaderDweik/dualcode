@@ -11,7 +11,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const CONTEXT_WINDOW = { claude: 200000, codex: 272000, gemini: 1000000, stdio: 0 };
+const CONTEXT_WINDOW = { claude: 200000, codex: 272000, gemini: 1000000, antigravity: 1000000, stdio: 0 };
 
 function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 

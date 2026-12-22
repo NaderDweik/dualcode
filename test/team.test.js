@@ -50,10 +50,10 @@ test('materialized defaults leave out missing optional CLIs and never write the 
   const { hasRoles } = require('../src/teamedit');
   const none = () => '';
   const list = defaultList(none);
-  assert.deepEqual(list.map(p => p.id), ['opus', 'sonnet', 'haiku', 'codex', 'gemini']);
+  assert.deepEqual(list.map(p => p.id), ['opus', 'sonnet', 'haiku', 'codex', 'antigravity']);
   assert.ok(list.every(p => !('optional' in p)));
   const merged = mergeProfiles([], list.filter(p => p.id !== 'haiku'), none);
-  assert.deepEqual(merged.map(p => p.id), ['opus', 'sonnet', 'codex', 'gemini']);
+  assert.deepEqual(merged.map(p => p.id), ['opus', 'sonnet', 'codex', 'antigravity']);
   const found = mergeProfiles([], [{ id: 'cursor' }], id => (id === 'cursor-agent' ? '/bin/cursor-agent' : ''));
   assert.deepEqual(found, [{ id: 'cursor', label: 'Cursor Agent', cli: 'cursor', model: '', roles: ['worker', 'reviewer'] }]);
   assert.deepEqual(mergeProfiles([], [{ id: 'aider' }], none), [{ id: 'aider' }], 'a missing optional has no base to copy');

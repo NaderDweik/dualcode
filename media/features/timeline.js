@@ -1,7 +1,7 @@
 // Timeline: one dot per finished step (plan, each build / review, final), tinted by the model that ran it. Click = what changed + restore.
 (function () {
   const esc = v => DC.api.esc(v);
-  const TONE = { claude: 'var(--warn)', codex: 'var(--ok)', gemini: 'var(--accent)' };
+  const TONE = { claude: 'var(--warn)', codex: 'var(--ok)', gemini: 'var(--accent)', antigravity: 'var(--accent)' };
   let openId = '';
   const tl = s => s?.ext?.timeline;
   const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');

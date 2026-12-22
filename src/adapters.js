@@ -8,7 +8,11 @@ const MUTATING_CLAUDE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEd
 const MUTATING_CURSOR_TOOLS = new Set(['write', 'edit', 'delete', 'applyPatch', 'shell']);
 const MUTATING_OPENCODE_TOOLS = new Set(['bash', 'edit', 'write', 'patch', 'multiedit']);
 const MUTATING_GEMINI_TOOLS = new Set(['write_file', 'replace', 'edit', 'run_shell_command']);
+const MUTATING_AGY_TOOLS = new Set(['write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file', 'delete_file', 'run_command']);
+const AGY_EFFORT = /-(?:low|medium|high|xhigh|max)$/;
 const LIMIT_TEXT = /usage limit|rate[_ -]?limit|limit reached|hit your .{0,20}limit|quota (?:exceeded|exhausted)|resource[_ ]exhausted|too many requests|ratelimiterror|\b429\b/i;
+// Google stopped serving Gemini CLI for personal accounts on 18 June 2026 and points users to Antigravity CLI.
+const RETIRED_TEXT = /no longer supported for Gemini Code Assist for individuals|migrate to (?:the )?Antigravity/i;
 const AUTH_TEXT = /not (?:logged|signed) in|please (?:log|sign) in|invalid api key|authentication (?:failed|required)|\/login|unauthori[sz]ed|incorrect api key|authenticationerror|not authenticated|api key (?:not found|required|missing)|\b401\b/i;
 
 function tokens(n) { return Number.isFinite(n) && n > 0 ? n : 0; }
@@ -150,6 +154,53 @@ const gemini = {
       r.context(tokens(s.input_tokens));
       if (e.status === 'success') r.complete();
       else r.error(e.error?.message || 'Gemini CLI reported an error.');
+    }
+  }
+};
+
+// Antigravity CLI (agy): Google's successor to Gemini CLI for personal accounts (Gemini CLI stopped serving them on 18 June 2026).
+// Docs: https://antigravity.google/docs/cli/headless/ . Flags and event shapes below were checked against a live run of agy 1.4.2.
+// The prompt goes on stdin (with -p the next argument would be taken as the prompt). --mode plan reads only; accept-edits may edit
+// files, while commands are soft-denied in a headless run (DualCode runs the project's checks itself). --conversation <id> resumes.
+// A model slug carries its effort (gemini-helium-high); a bare model plus an effort is joined into one.
+// Events: init {conversation_id, init.model}, step_update {step_index, state ACTIVE|DONE, step_type user_input|agent_response|tool|
+// error_message, text_delta, tool_name, tool_info.parameters/output/error, usage}, result {status SUCCESS|ERROR|…, response, error, usage}.
+const agyState = new WeakMap();
+const antigravity = {
+  id: 'antigravity',
+  args(p, { session, readOnly }) {
+    const model = p.model ? (p.effort && !AGY_EFFORT.test(p.model) ? p.model + '-' + p.effort : p.model) : '';
+    return ['--output-format', 'stream-json', '--mode', readOnly ? 'plan' : 'accept-edits',
+      ...(model ? ['--model', model] : p.effort ? ['--effort', p.effort] : []), ...(session ? ['--conversation', session] : [])];
+  },
+  stdinPrompt: true,
+  handle(e, r) {
+    if (e.event === 'init') { if (e.conversation_id) r.session(e.conversation_id); if (e.init?.model) r.model(e.init.model); return; }
+    const s = e.event === 'step_update' && e.step_update;
+    if (s) {
+      if (s.step_type === 'agent_response' && typeof s.text_delta === 'string') r.delta(s.text_delta);
+      if (s.usage) r.context(tokens(s.usage.input_tokens) + tokens(s.usage.cache_read_tokens));
+      if (s.step_type === 'tool' && s.tool_name) {
+        let seen = agyState.get(r); if (!seen) agyState.set(r, seen = new Set());
+        const id = String(s.step_index), prm = s.tool_info?.parameters || {}, first = !seen.has(id);
+        seen.add(id);
+        if (first) {
+          if (s.tool_name === 'run_command') r.command(id, prm.CommandLine || prm.command || '');
+          else r.tool(s.tool_name, prm.Path || prm.TargetFile || prm.AbsolutePath || prm.path || '');
+        }
+        if (s.state === 'DONE') {
+          const err = s.tool_info?.error;
+          if (s.tool_name === 'run_command') r.commandEnd(id, String(s.tool_info?.output || err?.message || ''), null, !!err);
+          if (MUTATING_AGY_TOOLS.has(s.tool_name) && !err) r.touch();
+        }
+      }
+      return;
+    }
+    if (e.event === 'result' && e.result) {
+      const u = e.result.usage || {};
+      r.usage({ input: tokens(u.input_tokens), output: tokens(u.output_tokens), cacheRead: tokens(u.cache_read_tokens), cacheWrite: 0 });
+      if (e.result.status === 'SUCCESS') r.complete();
+      else r.error(e.result.error || 'Antigravity CLI ended with status ' + (e.result.status || 'unknown') + '.');
     }
   }
 };
@@ -300,6 +351,6 @@ const stdio = {
   handle() {}
 };
 
-const ADAPTERS = { claude, codex, gemini, cursor, opencode, copilot, qwen, aider, ollama, lmstudio, stdio };
+const ADAPTERS = { claude, codex, gemini, antigravity, cursor, opencode, copilot, qwen, aider, ollama, lmstudio, stdio };
 
-module.exports = { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT };
+module.exports = { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT, RETIRED_TEXT };

@@ -139,6 +139,43 @@ test('optional default profiles vanish when the binary is missing; configured on
   const found = new Set(['cursor-agent']);
   const find = cmd => found.has(cmd) ? '/bin/' + cmd : '';
   const names = profiles([], [], find).map(p => p.id);
-  assert.deepEqual(names, ['opus', 'sonnet', 'haiku', 'codex', 'gemini', 'cursor'], 'core profiles stay even when missing; only optional ones drop');
+  assert.deepEqual(names, ['opus', 'sonnet', 'haiku', 'codex', 'antigravity', 'cursor'], 'core profiles stay even when missing; only optional ones drop');
   assert.deepEqual(profiles([{ id: 'aider', cli: 'aider', optional: true, roles: ['worker'] }], [], find).map(p => p.id), ['aider'], 'an explicit profile still shows as not installed');
+});
+
+test('antigravity (agy): a recorded live run edits a file, streams text, reports usage and completes', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const events = fs.readFileSync(path.join(__dirname, 'fixtures', 'agy-stream.ndjson'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const o = feed('antigravity', events);
+  assert.equal(o.session, '703d0a4c-1eca-4f6d-abf9-23a45208cf81');
+  assert.equal(o.model, 'gemini-helium-low');
+  assert.equal(o.delta, 'DONE\n');
+  assert.equal(o.touched, true);
+  assert.deepEqual(o.tools, [['write_file', '/work/a.txt']]);
+  assert.deepEqual(o.usage, { input: 9427, output: 184, cacheRead: 4752, cacheWrite: 0 });
+  assert.equal(o.complete, true);
+  assert.deepEqual(o.errors, []);
+});
+
+test('antigravity (agy): args, commands, and a 503 from the server', () => {
+  const p = profiles([{ id: 'ag', cli: 'antigravity', model: 'gemini-helium', effort: 'high' }])[0];
+  assert.equal(p.command, 'agy');
+  assert.deepEqual(ADAPTERS.antigravity.args(p, { readOnly: true, session: 'c1' }), ['--output-format', 'stream-json', '--mode', 'plan', '--model', 'gemini-helium-high', '--conversation', 'c1']);
+  const full = profiles([{ id: 'ag', cli: 'antigravity', model: 'gemini-helium-low', effort: 'high' }])[0];
+  assert.deepEqual(ADAPTERS.antigravity.args(full, {}), ['--output-format', 'stream-json', '--mode', 'accept-edits', '--model', 'gemini-helium-low']);
+  const bare = profiles([{ id: 'ag', cli: 'antigravity', effort: 'xhigh' }])[0];
+  assert.deepEqual(ADAPTERS.antigravity.args(bare, {}).slice(-2), ['--effort', 'xhigh']);
+  const o = feed('antigravity', [
+    { event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'npm test' } } } },
+    { event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'npm test' }, output: 'ok\r\n' } } },
+    { event: 'result', result: { status: 'ERROR', error: 'Our servers are experiencing high traffic right now (UNAVAILABLE (code 503): No capacity available)', usage: {} } }]);
+  assert.deepEqual(o.commands['2'], { command: 'npm test', out: 'ok\r\n', code: null, failed: false });
+  assert.match(o.errors[0], /503/);
+  assert.equal(o.complete, false);
+});
+
+test('retired Gemini CLI: Google\'s "no longer supported" answer is recognized', () => {
+  const { RETIRED_TEXT } = require('../src/adapters');
+  assert.ok(RETIRED_TEXT.test('An unexpected critical error occurred: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity CLI.'));
+  assert.ok(!RETIRED_TEXT.test('quota exceeded'));
 });

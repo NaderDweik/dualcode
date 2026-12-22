@@ -3,7 +3,7 @@
   'use strict';
   const A = () => DC.api, $ = id => document.getElementById(id);
   const TONES = ['claude', 'codex', 'gemini'];
-  const toneOf = id => { const cli = A().state?.profiles.find(p => p.id === id)?.cli; return TONES.includes(cli) ? cli : 'other'; };
+  const toneOf = id => { const cli = A().state?.profiles.find(p => p.id === id)?.cli; return cli === 'antigravity' ? 'gemini' : TONES.includes(cli) ? cli : 'other'; };
   const nameOf = id => A().label(id) || '';
   const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const ext = s => s?.ext?.delight || { lead: null, pk: {} };
@@ -43,7 +43,7 @@
     });
     const lt = lead ? toneOf(lead) : 'other';
     const top = node(lx, 22, lt, leadRun ? 'run lead' : 'lead', '<text class="nm" y="4" text-anchor="middle">L</text>', '', 'Lead' + (lead ? ', ' + nameOf(lead) : ''), null).replace('</g>', '<text class="lbl" x="22" y="4">' + A().esc(cut(lead ? nameOf(lead) : 'Lead', 18)) + '</text></g>');
-    const legend = [...used].map(t => '<span class="t-' + t + '"><i></i>' + { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', other: 'Other' }[t] + '</span>').join('');
+    const legend = [...used].map(t => '<span class="t-' + t + '"><i></i>' + { claude: 'Claude', codex: 'Codex', gemini: 'Google', other: 'Other' }[t] + '</span>').join('');
     return '<div class="dl-map-wrap"><svg class="dl-map" viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="Team map: the lead and ' + n + ' package' + (n === 1 ? '' : 's') + '">' + edges.join('') + top + nodes.join('') + '</svg>' + (legend ? '<div class="dl-leg" aria-hidden="true">' + legend + '</div>' : '') + '</div>';
   }
   DC.on('taskActions', (job, state) => (job.workflow?.packages?.length ? '<button class="btn" type="button" data-dc="dl-map" aria-pressed="' + mapOn + '" title="Show the team as a map">Map</button>' : ''));

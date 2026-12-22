@@ -56,6 +56,13 @@ const state = {
     codex: { turns: 2, failed: 1, input: 9000, output: 3100, cacheRead: 41000, cacheWrite: 0, lastRun: now - 300000 } },
   problems: [], clis: [{ id: 'claude', label: 'Claude Code', installed: true, multi: true }, { id: 'codex', label: 'Codex', installed: true, multi: true }, { id: 'gemini', label: 'Gemini CLI', installed: true, multi: true }, { id: 'cursor', label: 'Cursor Agent', installed: true }, { id: 'opencode', label: 'OpenCode', installed: false }, { id: 'copilot', label: 'Copilot CLI', installed: false, multi: true }, { id: 'qwen', label: 'Qwen Code', installed: false }, { id: 'aider', label: 'Aider', installed: false }, { id: 'ollama', label: 'Ollama', installed: true, local: true }, { id: 'lmstudio', label: 'LM Studio', installed: true, local: true }]
 };
+// SHOWCASE=1: Antigravity (Google's current CLI) in Gemini's seat, every account healthy, for marketing images (scripts/showcase.js).
+if (process.env.SHOWCASE) {
+  const ag = JSON.parse(JSON.stringify({ profiles: state.profiles, chains: state.chains }).replace(/"gemini"/g, '"antigravity"').replace(/"Gemini"/g, '"Antigravity"'));
+  Object.assign(state, ag);
+  delete state.accounts.gemini;
+  state.accounts.antigravity = { connected: true, installed: true, compatible: true, plan: 'AI Pro', detail: 'Subscription', observedAt: at(-2 * 60000), windows: [] };
+}
 state.ext = { ...state.ext, eco: { dial: 'balanced', savings: { base: 41000, baseTasks: 4 }, runs: [{ at: now - 2 * H - 1000, dial: 'eco', per: 26000 }] } };
 const PRESETS = [{ id: 'fast', name: 'Fast and cheap', note: 'Lightest models first, low effort.' }, { id: 'best', name: 'Best quality', note: 'Strongest models first, high effort.' },
   { id: 'codex-leads', name: 'Codex leads', note: 'Codex plans and decides; the rest keep their roles.' }, { id: 'claude-only', name: 'Claude only', note: 'Every role uses Claude models.' }, { id: 'u-release', name: 'Release crew', note: '', user: true }];
@@ -295,7 +302,7 @@ const runState = { ...state, running: false, job: null, ext: { ...state.ext, tok
     }).filter(([n]) => !process.env.SCENES || process.env.SCENES.split(',').includes(n))))) {
       if (process.env.ONLY && !process.env.ONLY.split(',').some(n => name.startsWith(n))) continue;
       if (theme === 'light' && !['stage', 'stage-wide', 'stage-more', 'run-open', 'run-open-wide', 'working-wide', 'team-wide', 'usage-wide', 'review', 'timeline', 'session', 'usage', 'overhead', 'report', 'approve', 'team', 'roles', 'roles-pool', 'roles-popover', 'roles-new', 'roles-delete', 'roles-more', 'playbook', 'playbook-edit', 'session-checks', 'session-checks-log', 'team-form', 'team-picker', 'team-edit-menu', 'team-edit', 'history', 'history-detail', 'steer', 'plan-edit', 'kit-mention', 'kit-team-menu', 'kit-memory', 'kit-recipe', 'delight-map', 'delight-report', 'delight-replay', 'delight-done'].includes(name)) continue;
-      const page = await browser.newPage({ viewport: { width: setup.width || 340, height: 860 }, deviceScaleFactor: 2 });
+      const page = await browser.newPage({ viewport: { width: setup.width || Number(process.env.PREVIEW_W) || 340, height: Number(process.env.PREVIEW_H) || 860 }, deviceScaleFactor: 2 });
       await page.addInitScript(ui => { window.__ui = ui; }, { tab: setup.tab, mode: setup.mode || 'workflow', preference: 'auto', ...(setup.ui || {}) });
       await page.goto('file://' + file);
       await page.evaluate(({ s, e, h }) => { window.postMessage({ type: 'log', entries: e }, '*'); window.postMessage({ type: 'state', state: s }, '*'); if (h) window.postMessage({ type: 'history', items: h }, '*'); }, { s: setup.state, e: setup.entries, h: setup.history });

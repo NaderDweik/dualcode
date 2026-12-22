@@ -34,7 +34,7 @@ test('profiles: defaults, validation, accounts and role chains', () => {
   assert.deepEqual(chains.worker, ['codex', 'opus']);
   assert.deepEqual(chains.lead, ['opus', 'opus-work']);
   assert.deepEqual(chains.reviewer, ['opus', 'opus-work'], 'reviewer falls back to supervisors, then lead');
-  assert.equal(profiles(undefined).length, 5);
+  assert.equal(profiles(undefined, [], () => '').length, 5, 'Opus, Sonnet, Haiku, Codex, Antigravity; optional CLIs only when installed');
   assert.equal(family({ cli: 'claude', model: 'sonnet' }), 'sonnet');
 });
 

@@ -214,12 +214,12 @@ test('setRoles and saveProfiles write settings, materializing defaults', async (
   settings.profiles = [];
   writes.length = 0;
   const defaults = require('../src/profiles').DEFAULT_PROFILES;
-  await onMessage({ type: 'saveProfiles', profiles: defaults.filter(p => !p.optional).map(p => ({ id: p.id, label: p.id === 'haiku' ? 'Fast' : p.label, enabled: p.id !== 'gemini' })) });
+  await onMessage({ type: 'saveProfiles', profiles: defaults.filter(p => !p.optional).map(p => ({ id: p.id, label: p.id === 'haiku' ? 'Fast' : p.label, enabled: p.id !== 'antigravity' })) });
   const saved = writes.find(w => w[0] === 'profiles')[1];
   assert.equal(saved.length, defaults.filter(p => !p.optional).length);
   assert.equal(saved.find(p => p.id === 'haiku').label, 'Fast');
   assert.equal(saved.find(p => p.id === 'haiku').model, 'haiku', 'untouched fields kept');
-  assert.equal(saved.find(p => p.id === 'gemini').enabled, false);
+  assert.equal(saved.find(p => p.id === 'antigravity').enabled, false);
   // A new model with its own config folder, joining the worker chain.
   writes.length = 0;
   await onMessage({ type: 'saveProfiles', roles: { worker: ['claude2'] }, profiles: [...saved, { id: 'claude2', label: 'Claude 2', cli: 'claude', model: 'opus', configDir: '~/.c2', roles: ['worker'], enabled: true }] });

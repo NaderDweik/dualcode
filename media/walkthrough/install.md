@@ -4,4 +4,4 @@ DualCode runs the coding CLIs you already have. Install at least one, then open 
 
 - `npm install -g @anthropic-ai/claude-code` installs Claude Code, which runs Claude models on your Claude plan.
 - `npm install -g @openai/codex` installs Codex, which runs OpenAI models on your ChatGPT plan.
-- `npm install -g @google/gemini-cli` installs Gemini CLI, which runs Gemini models on your Google account.
+- `curl -fsSL https://antigravity.google/cli/install.sh | bash` installs Antigravity CLI (`agy`), which runs Gemini models on your Google account. It replaced Gemini CLI for personal accounts in June 2026.

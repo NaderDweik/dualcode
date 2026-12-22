@@ -3,7 +3,8 @@
 const cp = require('child_process'), fs = require('fs'), path = require('path');
 const { fileTokens } = require('../workflow');
 const TONES = ['claude', 'codex', 'gemini', 'other'];
-const toneOf = cli => (TONES.includes(cli) ? cli : 'other');
+// Google's two CLIs (Gemini, Antigravity) share one color.
+const toneOf = cli => (cli === 'antigravity' ? 'gemini' : TONES.includes(cli) ? cli : 'other');
 const ctxs = { c: null };
 const runs = new Map();   // cwd → { lead, pk: { index: { work, review, run } } } for the team map
 const edits = new Map();  // cwd → [{ file, ranges: [[a, b]], profile, label, tone, index, goal, at }] (1-based, inclusive)

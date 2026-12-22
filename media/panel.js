@@ -114,7 +114,7 @@
   const label = id => profileById(id)?.label || id || '';
   function accountName(id) {
     const [cli, dir] = id.split(':');
-    const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', opencode: 'OpenCode', copilot: 'Copilot', qwen: 'Qwen', aider: 'Aider', ollama: 'Ollama', lmstudio: 'LM Studio' }[cli];
+    const base = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', cursor: 'Cursor', opencode: 'OpenCode', copilot: 'Copilot', qwen: 'Qwen', aider: 'Aider', ollama: 'Ollama', lmstudio: 'LM Studio' }[cli];
     if (!base) return label(id);
     if (!dir) return base;
     const name = dir.split(/[\\/]/).filter(Boolean).pop().replace(/^\./, ''), n = name.match(new RegExp('^' + cli + '-(\\d+)$'));
@@ -198,7 +198,7 @@
 
   // ——— ensemble: one seat per account; the ring is the room left in its binding window ———
   const RING = 2 * Math.PI * 9.5;
-  const MONO = { claude: 'C', codex: 'X', gemini: 'G', cursor: 'Cu', opencode: 'Op', copilot: 'Cp', qwen: 'Q', aider: 'A', ollama: 'Ol', lmstudio: 'LM' };
+  const MONO = { claude: 'C', codex: 'X', gemini: 'G', antigravity: 'Ag', cursor: 'Cu', opencode: 'Op', copilot: 'Cp', qwen: 'Q', aider: 'A', ollama: 'Ol', lmstudio: 'LM' };
   const hm = ms => {
     const m = Math.max(1, Math.round(ms / 60000));
     if (m < 60) return m + ' m';
@@ -437,7 +437,7 @@
         '<div class="w"><div class="w-top"><span>' + esc(w.label) + '</span><span class="pct num">' + pct(w.usedPercent) + ' used</span></div>' +
         meter(w.usedPercent, w.expired) +
         '<div class="w-sub"><span>' + esc(w.expired ? 'Window has reset · refresh to confirm' : resetText(w.resetsAt)) + '</span></div></div>').join('') + '</div>'
-        : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' ? 'Gemini CLI does not report plan limits. DualCode routes around it using errors it reports.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
+        : '<div class="note">' + esc(acct?.usageDetail || (acct?.connected === false ? 'Sign in to see plan usage.' : first?.cli === 'gemini' || first?.cli === 'antigravity' ? (first.cli === 'gemini' ? 'Gemini CLI' : 'Antigravity CLI') + ' does not report plan limits here. DualCode routes around it using the errors it returns.' : acct ? 'No plan limits reported yet.' : 'Reading plan usage…')) + '</div>';
       const foot = '<div class="acct-foot"><span>' + (acct?.observedAt ? 'Updated ' + esc(ago(acct.observedAt)) : acct?.checkedAt ? 'Checked ' + esc(ago(acct.checkedAt)) : '') + '</span><span class="acct-acts">' +
         ((id.includes(':') || !ADD_CLIS.includes(first?.cli)) && accountsInOrder().length > 1 ? '<button class="link rm-acct" data-rmacct="' + esc(id) + '">Remove</button>' : '') +
         (needsInstall(acct) && first?.cli !== 'stdio' ? '<button class="btn" data-install="' + esc(first.id) + '">' + (acct.installed === false ? 'Install' : 'Install official') + '</button>'
@@ -466,9 +466,9 @@
 
   // ——— team editing ———
   const T = window.DualTeam;
-  const MODEL_HINT = { claude: 'opus', codex: 'gpt-5-codex', gemini: 'gemini-2.5-pro' };
+  const MODEL_HINT = { claude: 'opus', codex: 'gpt-5-codex', gemini: 'gemini-2.5-pro', antigravity: 'gemini-helium' };
   // Model catalogs per CLI and config folder: undefined = not asked, 'loading', null = none (free text), or { models, fallback }.
-  const cats = {}, HAS_CATALOG = ['claude', 'codex'];
+  const cats = {}, HAS_CATALOG = ['claude', 'codex', 'antigravity'];
   const catKey = (cli, dir) => cli + '|' + (dir || '');
   const catOf = (cli, dir) => cats[catKey(cli, dir)];
   function needCat(cli, dir) { const k = catKey(cli, dir); if (cats[k] !== undefined) return; cats[k] = 'loading'; vscode.postMessage({ type: 'models', cli, configDir: dir || '' }); }

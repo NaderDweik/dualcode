@@ -28,6 +28,23 @@ function parseCodex(text) {
     });
 }
 
+// `agy models` → one entry per model, its effort suffixes folded into efforts (gemini-helium-high → gemini-helium + high).
+const AGY_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function parseAgy(text) {
+  const out = [];
+  for (const line of String(text).split('\n')) {
+    const m = line.match(/^\s*([a-z0-9][a-z0-9._-]*)\s{1,}\t?\s*(.+?)\s*$/i) || line.match(/^([a-z0-9][a-z0-9._-]*)\t(.+)$/i);
+    if (!m || /^fetching/i.test(line)) continue;
+    const [, slug, name] = m, lv = slug.match(/^(.*)-(low|medium|high|xhigh|max)$/);
+    const id = lv ? lv[1] : slug, label = name.replace(/\s*\((?:low|medium|high|xhigh|max)\)\s*$/i, '');
+    let row = out.find(x => x.id === id);
+    if (!row) out.push(row = { id, label, note: '', efforts: [], defaultEffort: '' });
+    if (lv && !row.efforts.includes(lv[2])) row.efforts.push(lv[2]);
+  }
+  for (const r of out) { r.efforts.sort((a, b) => AGY_LEVELS.indexOf(a) - AGY_LEVELS.indexOf(b)); r.defaultEffort = r.efforts.includes('medium') ? 'medium' : ''; }
+  return out;
+}
+
 // Codex's own default: only the top-level `model` and `model_reasoning_effort` lines of config.toml (never auth files).
 function codexDefault(configDir, env = process.env) {
   const dir = configDir || env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -61,8 +78,9 @@ const KEY = cli => 'dualcode.models.' + cli;
 async function catalog(cli, { run, configDir = '', store, bin = cli, env, onUpdate } = {}) {
   let models;
   if (cli === 'claude') models = CLAUDE;
-  else if ((cli === 'codex' || cli === 'ollama') && run) {
-    const fetchIt = async () => (cli === 'ollama' ? parseOllama(await run(bin, ['list'], { timeout: 8000, env })) : parseCodex(await run(bin, ['debug', 'models'], { timeout: 15000, env })));
+  else if ((cli === 'codex' || cli === 'ollama' || cli === 'antigravity') && run) {
+    const fetchIt = async () => (cli === 'ollama' ? parseOllama(await run(bin, ['list'], { timeout: 8000, env }))
+      : cli === 'antigravity' ? parseAgy(await run(bin, ['models'], { timeout: 20000, env })) : parseCodex(await run(bin, ['debug', 'models'], { timeout: 15000, env })));
     const save = list => { memory.set(cli, list); try { store?.update(KEY(cli), { at: Date.now(), models: list }); } catch {} };
     models = memory.get(cli);
     if (!models) {
@@ -83,9 +101,10 @@ async function catalog(cli, { run, configDir = '', store, bin = cli, env, onUpda
 // Efforts a model accepts, synchronously from what is already known; null when there is no catalog (leave effort alone).
 function efforts(cli, model) {
   if (cli === 'claude') return CLAUDE_EFFORTS;
-  if (cli !== 'codex') return null;
-  const m = (memory.get('codex') || []).find(x => x.id === model);
+  if (cli !== 'codex' && cli !== 'antigravity') return null;
+  const m = (memory.get(cli) || []).find(x => x.id === model);
+  if (cli === 'antigravity') return m?.efforts?.length ? m.efforts : null;
   return m?.efforts?.length ? m.efforts : ['low', 'medium', 'high'];
 }
 
-module.exports = { efforts, catalog, parseCodex, parseOllama, codexDefault, CLAUDE, _reset: () => memory.clear() };
+module.exports = { efforts, catalog, parseCodex, parseAgy, parseOllama, codexDefault, CLAUDE, _reset: () => memory.clear() };

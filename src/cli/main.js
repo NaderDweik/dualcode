@@ -656,7 +656,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: modeLines(state.mode, c), right: (() => {
+        status: settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
           return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));
         })()

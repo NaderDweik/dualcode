@@ -626,6 +626,11 @@
           "minimum": 1,
           "description": "How often plan usage is re-read while the panel is open."
         },
+        "dualcode.fullAccess": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Builders skip every permission check and sandbox, like `--dangerously-skip-permissions`: Claude Code runs with `bypassPermissions`, Codex with `--dangerously-bypass-approvals-and-sandbox`, Gemini and Qwen with `yolo`, Antigravity with `--dangerously-skip-permissions`. Plans and reviews stay read-only. Use it on projects you trust."
+        },
         "dualcode.claudeAllowedTools": {
           "type": "array",
           "items": {

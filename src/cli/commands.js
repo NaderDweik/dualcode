@@ -49,6 +49,7 @@ const SETTINGS = [
   { key: 'maxParallel', label: 'Packages at once', values: ['1', '2', '3', '4'], note: 'How many builders work side by side' },
   { key: 'isolateParallel', label: 'Separate copies', values: BOOL, note: 'Parallel builders work in their own git worktree' },
   { key: 'strictRoles', label: 'Strict roles', values: BOOL, note: 'A model only takes the roles you gave it' },
+  { key: 'fullAccess', label: 'Full access', values: BOOL, note: 'Builders skip every permission check and sandbox, like --dangerously-skip-permissions' },
   { key: 'chatRole', label: 'Who answers', values: ['lead', 'supervisor', 'worker', 'reviewer'], note: 'The role that answers questions in auto mode' },
   { key: 'autoResume', label: 'Resume after limits', values: BOOL, note: 'Continue by itself when a usage limit resets' },
   { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },

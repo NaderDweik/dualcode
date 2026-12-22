@@ -10,9 +10,11 @@ function buildSettings(get, { trusted = true } = {}) {
   const problems = [];
   const allowed = (c.get('claudeAllowedTools') || []).filter(t => typeof t === 'string' && validRule(t));
   const customRoles = cleanCustomRoles(c.get('customRoles'), problems);
-  const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p));
+  // Full access: every builder runs without permission checks (each CLI's own skip-permissions switch).
+  const fullAccess = c.get('fullAccess') === true;
+  const list = profiles(c.get('profiles'), problems).map(p => (p.cli === 'claude' && !p.allowedTools.length ? { ...p, allowedTools: allowed } : p)).map(p => (fullAccess ? { ...p, fullAccess: true } : p));
   return {
-    profiles: list, problems,
+    profiles: list, problems, fullAccess,
     mcpServers: c.get('mcpServers'), mcpForRoles: c.get('mcpForRoles'),
     customRoles, playbook: cleanPlaybook(c.get('playbook'), problems),
     chains: roleChains(list, c.get('roles') || {}, customRoles),

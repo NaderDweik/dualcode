@@ -2,6 +2,7 @@
 
 ## 1.1.7
 
+- **Full access**, like `--dangerously-skip-permissions`: builders never stop to ask. Turn it on in `/permissions`, `/config`, the "needed approval" question, or with `"fullAccess": true` in `~/.dualcode/settings.json` (`dualcode.fullAccess` in the editor). Each CLI gets its own switch: Claude Code `bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox` (no sandbox, so it can start dev servers and reach the network), Gemini and Qwen `yolo`, Antigravity `--dangerously-skip-permissions`. Plans and reviews stay read-only. A red "⚠ full access" in the status line shows it is on.
 - Fixed: allowing a refused command could save pieces of a script as rules. 1.1.5 split a command at `;`, `|` and `&&` even inside quotes, so `node -e "const a = 1; for (…)"` became rules like `Bash(const:*)`. One such rule makes Claude Code refuse to start ("…was read as a value of --allowedTools"), so every Claude step and chat failed. Commands are now split the way the shell splits them: quotes, `( )` groups, `$( )`, `2>&1` and loops are understood, and only real command names become rules.
 - Broken rules already saved are ignored, so a bad entry can never stop Claude Code again. `/permissions` shows only the rules in use.
 

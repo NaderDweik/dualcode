@@ -504,3 +504,21 @@ test('permissions: quoted scripts, redirects, groups and loops give real command
   const cfg = buildSettings(k => ({ profiles: [{ id: 'sonnet', cli: 'claude', model: 'sonnet' }], claudeAllowedTools: ['Bash(git status:*)', ...broken] })[k]);
   assert.deepStrictEqual(cfg.profiles[0].allowedTools, ['Bash(git status:*)']);
 });
+
+test('full access: every CLI gets its own skip-permissions switch for build steps; plans and reviews stay read-only', () => {
+  const { ADAPTERS } = require('../src/adapters');
+  const { buildSettings } = require('../src/settings');
+  const cfg = buildSettings(k => ({ fullAccess: true, claudeAllowedTools: ['Bash(ls:*)'], profiles: ['claude', 'codex', 'gemini', 'qwen', 'antigravity'].map(cli => ({ id: cli, cli })) })[k]);
+  const p = id => cfg.profiles.find(x => x.id === id);
+  const build = id => ADAPTERS[id].args(p(id), { readOnly: false, prompt: 'x' }), plan = id => ADAPTERS[id].args(p(id), { readOnly: true, prompt: 'x' });
+  assert.ok(cfg.fullAccess && build('claude').join(' ').includes('--permission-mode bypassPermissions') && !build('claude').includes('--allowedTools'));
+  assert.ok(plan('claude').join(' ').includes('--permission-mode plan'));
+  assert.ok(build('codex').includes('--dangerously-bypass-approvals-and-sandbox') && !build('codex').includes('--sandbox'));
+  assert.ok(plan('codex').join(' ').includes('--sandbox read-only') && !plan('codex').includes('--dangerously-bypass-approvals-and-sandbox'));
+  const resumed = ADAPTERS.codex.args(p('codex'), { readOnly: false, session: 's1' });
+  assert.ok(resumed.indexOf('--dangerously-bypass-approvals-and-sandbox') < resumed.indexOf('resume'), 'exec flags go before resume');
+  assert.ok(build('gemini').join(' ').includes('--approval-mode yolo') && build('qwen').join(' ').includes('--approval-mode yolo'));
+  assert.ok(build('antigravity').includes('--dangerously-skip-permissions') && !plan('antigravity').includes('--dangerously-skip-permissions'));
+  const off = buildSettings(k => ({ profiles: [{ id: 'c', cli: 'claude' }] })[k]);
+  assert.ok(!off.fullAccess && ADAPTERS.claude.args(off.profiles[0], {}).join(' ').includes('--permission-mode acceptEdits'));
+});

@@ -44,11 +44,12 @@ const claude = {
   id: 'claude',
   args(p, { session, readOnly }) {
     return ['-p', '--output-format', 'stream-json', '--verbose',
-      '--permission-mode', readOnly ? 'plan' : 'acceptEdits', '--permission-prompts', 'none', ...mcpArgs(p, 'claude'),
+      // Full access (dualcode.fullAccess) is Claude Code's --dangerously-skip-permissions; plan and review steps stay read-only.
+      '--permission-mode', readOnly ? 'plan' : p.fullAccess ? 'bypassPermissions' : 'acceptEdits', '--permission-prompts', 'none', ...mcpArgs(p, 'claude'),
       ...(p.model ? ['--model', p.model] : []), ...(p.effort ? ['--effort', p.effort] : []),
       ...(p.disableMcp ? ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'] : []),
       // Commands Claude may run without a prompt during build steps (for example "Bash(npm test:*)").
-      ...(!readOnly && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
+      ...(!readOnly && !p.fullAccess && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
       ...(p.disallowedTools?.length ? ['--disallowedTools', ...p.disallowedTools] : []),
       ...(session ? ['--resume', session] : [])];
   },
@@ -106,7 +107,9 @@ const codex = {
     // --sandbox belongs to `exec`; `exec resume` has no flag of its own, so it goes before the subcommand.
     // Headless runs have no one to approve an escalation; "never" keeps every command inside the sandbox
     // instead of Codex rejecting approval requests mid-turn (verified with codex-cli 0.179).
-    return ['exec', '--sandbox', readOnly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"', ...effort,
+    // Full access: no sandbox, so builders can also start servers and reach the network.
+    const access = !readOnly && p.fullAccess ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', readOnly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"'];
+    return ['exec', ...access, ...effort,
       ...(p.toolOutputLimit ? ['-c', 'tool_output_token_limit=' + p.toolOutputLimit] : []),
       ...(p.disableMcp ? ['-c', 'mcp_servers={}'] : []), ...(session ? ['resume'] : []),
       '--skip-git-repo-check', '--json', ...model, ...(session ? [session] : []), '-'];
@@ -142,7 +145,7 @@ const gemini = {
   id: 'gemini',
   args(p, { readOnly }) {
     // Gemini resumes by list index, not id, so DualCode always starts fresh and passes its own handoff.
-    return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : 'auto_edit', '--skip-trust',
+    return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : p.fullAccess ? 'yolo' : 'auto_edit', '--skip-trust',
       ...(p.model ? ['-m', p.model] : []), '-p', 'Complete the task described above.'];
   },
   stdinPrompt: true,
@@ -179,7 +182,7 @@ const antigravity = {
   id: 'antigravity',
   args(p, { session, readOnly }) {
     const model = p.model ? (p.effort && !AGY_EFFORT.test(p.model) ? p.model + '-' + p.effort : p.model) : '';
-    return ['--output-format', 'stream-json', '--mode', readOnly ? 'plan' : 'accept-edits', '--settings', AGY_SETTINGS,
+    return ['--output-format', 'stream-json', '--mode', readOnly ? 'plan' : 'accept-edits', '--settings', AGY_SETTINGS, ...(!readOnly && p.fullAccess ? ['--dangerously-skip-permissions'] : []),
       ...(model ? ['--model', model] : p.effort ? ['--effort', p.effort] : []), ...(session ? ['--conversation', session] : [])];
   },
   stdinPrompt: true,
@@ -310,7 +313,7 @@ const copilot = {
 const qwen = {
   id: 'qwen',
   args(p, { session, readOnly }) {
-    return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : 'auto-edit',
+    return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : p.fullAccess ? 'yolo' : 'auto-edit',
       ...(p.model ? ['-m', p.model] : []), ...(session ? ['--resume', session] : []), '-p', 'Complete the task described above.'];
   },
   stdinPrompt: true,

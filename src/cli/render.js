@@ -6,7 +6,9 @@ function palette(color) {
   const wrap = (open, close) => (color ? s => ESC + open + 'm' + s + ESC + close + 'm' : s => String(s));
   return {
     bold: wrap('1', '22'), dim: wrap('2', '22'), italic: wrap('3', '23'), red: wrap('31', '39'), green: wrap('32', '39'), yellow: wrap('33', '39'),
-    blue: wrap('38;5;75', '39'), gray: wrap('90', '39'), cyan: wrap('36', '39')
+    blue: wrap('38;5;75', '39'), gray: wrap('90', '39'), cyan: wrap('36', '39'), magenta: wrap('38;5;177', '39'),
+    // DualCode's own colour (periwinkle), its bright highlight, and the soft band behind your messages.
+    accent: wrap('38;5;111', '39'), bright: wrap('1;38;5;231', '22;39'), band: wrap('48;5;236', '49')
   };
 }
 

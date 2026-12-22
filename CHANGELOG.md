@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.2
+
+- **A new session screen.** A gradient wordmark, a bordered input box that stays put, a status bar with the mode and each account's usage, your messages on a soft band, and a breathing star with a light sweeping across "Building…" and a progress bar while the team works.
+- **Claude Code's commands and keys.** Type `/` for a menu with descriptions: `/usage` (bars and reset times per account), `/cost`, `/model`, `/status`, `/doctor`, `/config`, `/agents`, `/init`, `/memory`, `/review`, `/context`, `/todos`, `/export`, `/clear`, `/rewind`, `/login`, `/bug` and the rest. `@` completes file names, `!` runs a shell command, `#` saves a project rule, Shift+Tab switches between auto, team, plan and chat, Esc interrupts a run, Esc Esc clears the input, `\` Enter and Alt+Enter add a line, Up and Down go through history.
+- **"hi" costs about 1k tokens, not 30k.** Small talk goes to the cheapest Claude model with no tools, MCP servers or skills loaded, and the reply streams in as it is written (about 2 s).
+- **Several sessions in one folder.** The folder is locked only while a task runs, and a closed terminal always frees it.
+- Fixed: `--approve-plan` in a terminal crashed at the "Build this plan?" question.
+
 ## 1.1.1
 
 - **A real terminal UI.** A header card with your team, a live team panel while it works (every package, who builds it, who reviews it, a clock), answers and reports rendered from markdown, and a summary of who did what above each report.

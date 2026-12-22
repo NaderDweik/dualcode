@@ -123,11 +123,15 @@ async function main(argv, io = {}, deps = {}) {
   // ——— settings and stores ———
   const { buildSettings } = require('../settings');
   const conf = loadConfig(cwd, { env, dualcodeHome: home(env) });
+  // Choices made inside a session (/model, /eco, plan mode) for the next run only.
+  const overrides = {};
+  const totals = { messages: 0, quick: 0, chats: 0, tasks: 0, ms: 0, fresh: 0, cached: 0, written: 0 };
   const settingsNow = () => {
     const s = buildSettings(conf.get, { trusted: true });
     s.problems = [...conf.problems, ...s.problems];
     if (flags.eco) s.eco = flags.eco;
-    if (flags.approvePlan) s.approvePlan = true;
+    if (flags.approvePlan || overrides.approvePlan) s.approvePlan = true;
+    if (overrides.eco) s.eco = overrides.eco;
     if (env.DUALCODE_SELF) s.profiles = s.profiles.map(p => (p.cli === 'lmstudio' && p.command === 'node' ? { ...p, command: process.execPath } : p));
     return s;
   };
@@ -155,6 +159,8 @@ async function main(argv, io = {}, deps = {}) {
   const seenErrors = [];
   const onEntry = entry => {
     if (entry.kind === 'error') seenErrors.push(entry.text);
+    const tk = entry.cost?.tokens;
+    if (tk) { totals.fresh += tk.read || 0; totals.cached += tk.cached || 0; totals.written += tk.written || 0; }
     if (entry.kind === 'route') {
       if (entry.phase === 'plan' || entry.phase === 'final' || entry.phase === 'direct') team.lead = entry.profile;
       else if (Number.isInteger(entry.index)) {
@@ -162,6 +168,7 @@ async function main(argv, io = {}, deps = {}) {
         team.step.set(entry.index, { ...st, profile: entry.profile, [entry.phase === 'review' ? 'reviewer' : 'builder']: entry.profile });
       }
     }
+    if (entry.quick) return; // already on screen: quick replies stream in as they are written
     if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
     print(renderEntry(entry, { color, verbose: flags.verbose, label, cols: cols(), live }));
@@ -175,7 +182,7 @@ async function main(argv, io = {}, deps = {}) {
     return ['', ...pk.map((p, i) => {
       const st = team.step.get(i) || {}, ok = p.status === 'done' || p.verified;
       const by = [short(st.builder), st.reviewer ? short(st.reviewer) : ''].filter(Boolean).join(c.gray(' → '));
-      return '  ' + (ok ? c.green('✓') : c.yellow('•')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + tui.pad(tui.truncate(p.goal, goalCols), goalCols) + '  ' + c.gray(by);
+      return '  ' + (ok ? c.green('✓') : c.yellow('•')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + tui.pad(tui.truncate(String(p.goal).replace(/`/g, ''), goalCols), goalCols) + '  ' + c.gray(by);
     })];
   };
 
@@ -217,7 +224,7 @@ async function main(argv, io = {}, deps = {}) {
   let tick = 0, began = Date.now();
   const timer = live ? setInterval(() => {
     if (!engine.isRunning()) { clearStatus(); return; }
-    const rows = tui.panel(engine.view(cwd), team, { tick: tick++, elapsed: Date.now() - began, c, cols: cols(), label });
+    const rows = ['', ...tui.panel(engine.view(cwd), team, { tick: tick++, elapsed: Date.now() - began, c, cols: cols(), label })];
     clearStatus();
     stderr.write(rows.join('\n'));
     panelRows = rows.length;
@@ -244,7 +251,9 @@ async function main(argv, io = {}, deps = {}) {
       if (what === 'close') { await engine.close(cwd); return 0; }
       if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return 2; }
       if (what === 'run' || what === 'chat') {
-        const preference = flags.lead && cfg.profiles.some(p => p.id === flags.lead) ? flags.lead : 'auto';
+        totals.messages++;
+        const want = overrides.lead || flags.lead;
+        const preference = want && cfg.profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
         await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
@@ -282,10 +291,54 @@ async function main(argv, io = {}, deps = {}) {
     } finally { clearStatus(); if (locks) release(); }
   }
 
+  // Small talk: one lean call to the cheapest Claude model, streamed as it is written. null when none can take it.
+  const quickLib = deps.quick || require('./quick');
+  async function quick(text, recent = [], signal) {
+    const v = engine.view(cwd);
+    const profile = quickLib.pickProfile(cfg.profiles, v.accounts || {});
+    if (!profile) return null;
+    let frame = 0, started = false, col = 0;
+    const W = tui.frameWidth(cols()) - 2;
+    const spin = live ? setInterval(() => { if (!started) { stderr.write('\r\x1b[2K' + tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)); } }, 80) : null;
+    const write = chunk => {
+      if (!started) { started = true; if (live) stderr.write('\r\x1b[2K'); stdout.write('\n' + c.accent('●') + ' '); col = 2; }
+      for (const word of chunk.split(/(\s+)/)) {
+        if (!word) continue;
+        if (/\n/.test(word)) { stdout.write('\n  '); col = 2; continue; }
+        if (/^\s+$/.test(word)) { if (col > 2) { stdout.write(' '); col++; } continue; }
+        if (col + tui.width(word) > W) { stdout.write('\n  '); col = 2; }
+        stdout.write(word); col += tui.width(word);
+      }
+    };
+    let r = null;
+    try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, onText: write }); }
+    finally { if (spin) { clearInterval(spin); if (!started) stderr.write('\r\x1b[2K'); } }
+    if (!r) return null;
+    if (!started) write(r.text);
+    stdout.write('\n');
+    totals.messages++; totals.fresh += r.tokens.read; totals.cached += r.tokens.cached; totals.written += r.tokens.written;
+    const all = r.tokens.read + r.tokens.cached;
+    print(['', c.gray('  ' + (r.ms / 1000).toFixed(1) + 's · ' + tui.compact(all) + ' tokens · ' + label(r.profile).replace(/^Claude /, ''))]);
+    engine.addLog?.(cwd, { kind: 'user', text, quick: true });
+    engine.addLog?.(cwd, { kind: 'agent', profile: r.profile, text: r.text, quick: true });
+    return r;
+  }
+
+  // In a session, Esc or Ctrl-C stops the run; a second Ctrl-C while stopping quits.
+  const interrupt = hard => {
+    if (stopping && hard) { onSigint(); return; }
+    if (stopping) return;
+    stopping = true;
+    clearStatus();
+    print([c.yellow('  ⎋ Interrupted.') + c.gray(' Stopping after the current step is saved; /resume continues it.')]);
+    engine.stop();
+  };
+
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
-    if (cmd === 'session') return finish(await session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }));
-    return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'chat' ? 'chat' : 'run') : cmd, task));
+    if (cmd === 'session') return finish(await session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
+    if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
+    return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
     print([c.red('✖ ' + (e.message || e))]);
     return finish(1);
@@ -293,26 +346,39 @@ async function main(argv, io = {}, deps = {}) {
 }
 
 // ——— the interactive session ———
-const SESSION_HELP = [
-  ['<message>', 'Questions get a quick answer; tasks are planned, built and reviewed'],
-  ['/chat [question]', 'A quick answer, or answer everything until /auto'],
-  ['/team [task]', 'Run with the team, or send everything to the team until /auto'],
-  ['/auto', 'Decide per message (the default)'],
-  ['/status', 'Your CLIs, accounts and usage'],
-  ['/resume', 'Continue the open task'],
-  ['/approve', 'Build the plan that is waiting'],
-  ['/undo', 'Restore the files the last task changed'],
-  ['/close', 'Close the open task'],
-  ['/clear', 'Clear the screen'],
-  ['/exit', 'Leave (or Ctrl-D, or Ctrl-C twice)']
-];
-
 function accountName(p, CLI_INFO) {
   const n = /[-_](\d+)\/?$/.exec(String(p.account).split(':').slice(1).join(':'))?.[1];
   return (CLI_INFO[p.cli]?.label || p.cli) + (n ? ' ' + n : '');
 }
 
-function banner({ cfg, cwd, engine, c, mode, cols }) {
+// One question on the terminal, for the plan approval. Resolves null when stdin closes.
+function ask(io, question) {
+  if (io.ask) return io.ask(question);
+  const readline = require('node:readline');
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: io.stdin || process.stdin, output: io.stdout || process.stdout, terminal: true });
+    let done = false;
+    rl.question(question, a => { done = true; rl.close(); resolve(a); });
+    rl.on('close', () => { if (!done) resolve(null); });
+  });
+}
+
+// The wordmark: three rows of block glyphs, tinted left to right.
+const LOGO = [
+  ['▛▀▖', '▌ ▌', '▞▀▖', '▌  ', '', '▞▀▖', '▞▀▖', '▛▀▖', '▛▀▘'],
+  ['▌ ▌', '▌ ▌', '▛▀▌', '▌  ', '', '▌  ', '▌ ▌', '▌ ▌', '▛▀ '],
+  ['▙▄▘', '▝▄▘', '▌ ▌', '▙▄▖', '', '▝▄▘', '▝▄▘', '▙▄▘', '▙▄▖']
+];
+const LOGO_TINTS = [75, 75, 111, 111, 147, 141, 177, 176, 211, 210];
+function logo(c) {
+  return LOGO.map(row => {
+    const line = row.join(' ');
+    if (c.accent('x') === 'x') return line;
+    return [...line].map((ch, i) => (ch === ' ' ? ch : '\x1b[38;5;' + LOGO_TINTS[Math.min(LOGO_TINTS.length - 1, Math.floor((i / line.length) * LOGO_TINTS.length))] + 'm' + ch)).join('') + '\x1b[39m';
+  });
+}
+
+function banner({ cfg, cwd, engine, c, cols }) {
   const { CLI_INFO } = require('../profiles');
   const accounts = new Map();
   for (const p of cfg.profiles.filter(x => x.enabled)) {
@@ -325,84 +391,148 @@ function banner({ cfg, cwd, engine, c, mode, cols }) {
   let where = cwd;
   try { where = fs.realpathSync(cwd); } catch {}
   if (where === homeDir || where.startsWith(homeDir + path.sep)) where = '~' + where.slice(homeDir.length);
-  const rows = [c.blue('✦ ') + c.bold('DualCode') + c.gray(' ' + pkg.version), c.gray(where), ''];
+  const rows = [];
+  if (cols >= 60) { const l = logo(c); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
+  else rows.push(c.accent('✻ ') + c.bold('DualCode') + c.gray(' v' + pkg.version), '');
+  rows.push(c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team'), c.gray('cwd: ' + where), '');
   for (const [name, models] of accounts) rows.push(c.green('● ') + name + '  ' + c.gray([...new Set(models)].join(' · ')));
-  if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /status.'));
+  if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /doctor.'));
   const out = ['', ...tui.card(rows, c, cols)];
-  const hint = mode === 'chat' ? 'Chat mode: every message gets a quick answer. /team for tasks.'
-    : mode === 'team' ? 'Team mode: every message is planned, built and reviewed. /auto to mix.'
-    : 'Ask anything, or describe a task and the team builds it.';
-  out.push('  ' + hint + c.gray('  /help'));
+  out.push('', c.gray('  Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it'),
+    c.gray('  ') + c.accent('/') + c.gray(' commands · ') + c.accent('@') + c.gray(' files · ') + c.accent('!') + c.gray(' shell · ') + c.accent('#') + c.gray(' rules · ') + c.accent('shift+tab') + c.gray(' modes · ') + c.accent('/help'));
   const v = engine.view(cwd);
   if (v.job && !v.job.finished) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
   out.push('');
   return out;
 }
 
-// Reads one entry under a thin rule. Lines that arrive together (a paste) are joined into one entry instead of
-// running as separate tasks. On Enter the rule and prompt are replaced by the entry as a quiet line.
-function readEntry({ stdin, stdout, c }, prompt, history) {
-  const readline = require('node:readline');
-  const cols = Math.max(40, stdout.columns || 100);
-  stdout.write(c.gray('─'.repeat(tui.frameWidth(cols))) + '\n');
-  return new Promise(resolve => {
-    const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true, history: history.slice(), historySize: 200 });
-    let done = false, buf = [], timer = null;
-    const lead = tui.width(prompt);
-    const end = v => {
-      if (done) return;
-      done = true; clearTimeout(timer);
-      if (Array.isArray(rl.history)) history.splice(0, history.length, ...rl.history);
-      rl.close();
-      // Rows the box took: the top border, then the typed lines as they wrapped.
-      const typed = v.line !== undefined ? v.line.split('\n') : [rl.line || ''];
-      const rows = 1 + typed.reduce((n, l, i) => n + Math.max(1, Math.ceil(((i ? 0 : lead) + tui.width(l)) / cols)), 0);
-      stdout.write('\x1b[' + (v.line !== undefined ? rows : rows - 1) + 'A\r\x1b[J');
-      if (v.line !== undefined && v.line.trim()) stdout.write(c.gray('❯ ') + c.bold(tui.truncate(v.line.split('\n')[0], cols - 4)) + (typed.length > 1 ? c.gray('  (+' + (typed.length - 1) + ' lines)') : '') + '\n');
-      resolve(v);
-    };
-    rl.on('line', l => { buf.push(l); clearTimeout(timer); timer = setTimeout(() => end({ line: buf.join('\n') }), 35); });
-    rl.on('SIGINT', () => end({ interrupt: true, had: !!rl.line || buf.length > 0 }));
-    rl.on('close', () => end(buf.length ? { line: buf.join('\n') } : { eof: true }));
-    rl.setPrompt(prompt);
-    rl.prompt();
-  });
-}
+const MODES = ['auto', 'team', 'plan', 'chat'];
+const MODE_LINE = {
+  auto: c => c.gray('◆ auto · questions answered, tasks go to the team') + c.gray('  (shift+tab)'),
+  team: c => c.accent('⏵⏵ team mode') + c.gray(' · every message is planned, built and reviewed  (shift+tab)'),
+  plan: c => c.yellow('⏸ plan mode') + c.gray(' · the plan waits for your yes before building  (shift+tab)'),
+  chat: c => c.cyan('? chat mode') + c.gray(' · answers only, no changes to files  (shift+tab)')
+};
+const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ exec, engine, cwd, cfg, flags, io, c, print, stdin, stdout }) {
-  // auto: questions get a quick answer, tasks go to the team. chat and team force one of them.
-  let mode = flags.chat ? 'chat' : flags.team ? 'team' : 'auto', armed = false;
-  const history = [], cols = () => Math.max(40, stdout.columns || 100);
-  print(banner({ cfg, cwd, engine, c, mode, cols: cols() }));
+async function session({ exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
+  const editor = require('./editor'), commands = require('./commands');
+  const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
+  let armed = false, leaving = false, turn = 0;
+  const history = [], recent = [], cols = () => Math.max(40, stdout.columns || 100);
+  const showBanner = () => print(banner({ cfg, cwd, engine, c, cols: cols() }));
+  showBanner();
+  engine.refreshUsage?.(false)?.catch?.(() => {});
+
+  // Usage on the right of the status bar: the busiest window of each signed-in account.
+  const usageLine = () => {
+    const { CLI_INFO } = require('../profiles');
+    const v = engine.view(cwd), seen = new Set(), parts = [];
+    for (const p of v.profiles || []) {
+      if (!p.enabled || seen.has(p.account)) continue;
+      seen.add(p.account);
+      const ws = (v.accounts?.[p.account]?.windows || []).filter(w => Number.isFinite(w.usedPercent));
+      if (!ws.length) continue;
+      const pct = Math.round(Math.max(...ws.map(w => w.usedPercent)));
+      const col = pct >= 90 ? c.red : pct >= 70 ? c.yellow : c.gray;
+      parts.push(c.gray(accountName(p, CLI_INFO).replace(/^Claude Code/, 'Claude') + ' ') + col(pct + '%'));
+    }
+    return parts.join(c.gray(' · '));
+  };
+
+  // Esc or Ctrl-C while something runs: stop it at the next saved step.
+  const whileRunning = async fn => {
+    const raw = !!stdin.isTTY && typeof stdin.setRawMode === 'function';
+    const ctl = new AbortController();
+    const onKey = d => { const k = String(d); if (k === '\x1b' || k === '\x03') { ctl.abort(); interrupt(k === '\x03'); } };
+    if (raw) { stdin.setRawMode(true); stdin.on('data', onKey); stdin.resume(); }
+    try { return await fn(ctl.signal); } finally { if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); } }
+  };
+  const lastAnswer = () => { const log = engine.log?.(cwd) || []; for (let i = log.length - 1; i >= 0; i--) if (log[i].kind === 'agent' || log[i].kind === 'result') return log[i].text; return ''; };
+  const run = async (what, text, opts = {}) => {
+    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead });
+    const t0 = Date.now();
+    const code = await whileRunning(() => exec(what, text));
+    totals.ms += Date.now() - t0;
+    if (what === 'chat') totals.chats++; else if (what === 'run') totals.tasks++;
+    if (text && (what === 'chat' || what === 'run')) { recent.push({ role: 'user', text }); const a = lastAnswer(); if (a) recent.push({ role: 'assistant', text: a.slice(0, 400) }); }
+    print(['']);
+    return code;
+  };
+  const say = async text => {
+    const route = state.mode === 'chat' ? 'chat' : state.mode === 'team' || state.mode === 'plan' ? 'run' : tui.intent(text);
+    if (route === 'small' && quick) {
+      const t0 = Date.now();
+      const r = await whileRunning(signal => quick(text, recent, signal));
+      totals.ms += Date.now() - t0;
+      if (r) { totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
+    }
+    await run(route === 'task' || route === 'run' ? 'run' : 'chat', text);
+  };
+
+  const ctx = {
+    engine, cwd, c, print, state, totals, accountName, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
+    exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts) : whileRunning(() => exec(what, text)).then(r => { print(['']); return r; })),
+    run: name => commands.find(name).run(ctx, ''),
+    setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },
+    leave: () => { leaving = true; },
+    clearScreen: () => { stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
+  };
+
+  const readOne = io.readEntry
+    ? () => io.readEntry({ stdin, stdout, c }, c.accent('❯ '), history)
+    : () => editor.prompt({
+      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000,
+      decorate: m => ({
+        prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
+        accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
+        placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
+        hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
+        status: MODE_LINE[state.mode](c), right: usageLine()
+      }),
+      onMode: () => { state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length]; },
+      onClear: () => { stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
+    }).then(r => (r.submit !== undefined ? { line: r.submit } : r.interrupt ? { interrupt: true, had: false } : r));
+
+  // Your message, set on a soft band like a chat bubble.
+  const echo = (text, mark = '❯') => {
+    const W = tui.frameWidth(cols()), lines = text.split('\n');
+    const shown = lines.slice(0, 6).map((l, i) => c.band(' ' + tui.pad((i ? '  ' : c.gray(mark) + ' ') + tui.truncate(l, W - 5), W - 2) + ' '));
+    if (lines.length > 6) shown.push(c.band(' ' + tui.pad(c.gray('  … ' + (lines.length - 6) + ' more lines'), W - 2) + ' '));
+    print(shown);
+  };
+
   for (;;) {
-    const tag = mode === 'auto' ? '' : c.gray(mode + ' ');
-    const got = await (io.readEntry || readEntry)({ stdin, stdout, c }, tag + c.blue('❯ '), history);
-    if (got.eof) { print([c.gray('Bye.')]); return 0; }
+    if (leaving) { print([c.gray('  Bye.')]); return 0; }
+    const got = await readOne();
+    if (got.eof) { print([c.gray('  Bye.')]); return 0; }
     if (got.interrupt) {
       if (got.had) { armed = false; continue; }
-      if (armed) { print([c.gray('Bye.')]); return 0; }
+      if (armed) { print([c.gray('  Bye.')]); return 0; }
       armed = true; print([c.gray('  Press Ctrl-C again to leave, or type /exit.')]); continue;
     }
     armed = false;
     const text = got.line.trim();
     if (!text) continue;
-    if (!text.startsWith('/')) {
-      const as = mode === 'chat' ? 'chat' : mode === 'team' ? 'run' : tui.intent(text) === 'chat' ? 'chat' : 'run';
-      await exec(as, text);
-      print(['']);
+    turn++;
+    if (text === '?') { print(commands.help(c).slice(commands.help(c).findIndex(l => /Shortcuts/.test(l)) - 1)); continue; }
+    if (text.startsWith('!')) {
+      const cmd = text.slice(1).trim();
+      echo(cmd, '!');
+      if (cmd) { const r = require('node:child_process').spawnSync(process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : 'sh'), [process.platform === 'win32' ? '/c' : '-c', cmd], { cwd, stdio: 'inherit' }); if (r.status) print([c.gray('  exit ' + r.status)]); }
+      print(['']); continue;
+    }
+    if (text.startsWith('#')) {
+      const rule = text.replace(/^#+\s*/, '');
+      if (rule) { const file = commands.remember(cwd, rule); echo(rule, '#'); print([c.green('  ✓ ') + c.gray('Saved to ' + path.relative(cwd, file) + '. Every agent reads it on the next task.'), '']); }
       continue;
     }
-    const word = text.split(/\s+/)[0], rest = text.slice(word.length).trim();
-    switch (word.toLowerCase()) {
-      case '/exit': case '/quit': case '/q': print([c.gray('Bye.')]); return 0;
-      case '/help': case '/?': print(['', ...SESSION_HELP.map(([k, d]) => '  ' + c.blue(k.padEnd(18)) + d), '']); break;
-      case '/chat': if (rest) { await exec('chat', rest); print(['']); } else { mode = 'chat'; print([c.gray('  Chat mode: every message gets a quick answer. /auto to mix, /team for tasks.')]); } break;
-      case '/team': case '/task': if (rest) { await exec('run', rest); print(['']); } else { mode = 'team'; print([c.gray('  Team mode: every message is planned, built and reviewed. /auto to mix.')]); } break;
-      case '/auto': mode = 'auto'; print([c.gray('  Auto: questions get a quick answer, tasks go to the team.')]); break;
-      case '/status': case '/resume': case '/approve': case '/undo': case '/close': await exec(word.slice(1).toLowerCase()); print(['']); break;
-      case '/clear': stdout.write('\x1b[2J\x1b[3J\x1b[H'); print(banner({ cfg, cwd, engine, c, mode, cols: cols() })); break;
-      default: print([c.yellow('  Unknown command ' + word + '. /help lists them.')]);
-    }
+    if (!text.startsWith('/')) { echo(text); await say(text); continue; }
+    const word = text.split(/\s+/)[0].slice(1), rest = text.slice(word.length + 1).trim();
+    const cmd = commands.find(word) || ({ q: 'exit', '?': 'help', task: 'team' }[word] && commands.find({ q: 'exit', '?': 'help', task: 'team' }[word]));
+    if (!cmd) { print([c.yellow('  Unknown command /' + word + '. /help lists them.')]); continue; }
+    echo(text);
+    try { await cmd.run(ctx, rest); } catch (e) { print([c.red('  ✖ ' + (e.message || e))]); }
   }
 }
 
@@ -430,4 +560,4 @@ async function status(engine, cwd, conf, { print, c }) {
   return 0;
 }
 
-module.exports = { main, parseArgs, HELP, projectKey, readEntry };
+module.exports = { main, parseArgs, HELP, projectKey, banner, logo };

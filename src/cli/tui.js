@@ -30,13 +30,15 @@ const TASK_VERBS = 'fix|add|build|create|implement|make|write|refactor|rename|re
 const LEAD_IN = '(?:(?:please|pls|ok|okay|now|so|then|also|and|hey)[,\\s]+)*(?:(?:can|could|would|will) you\\s+|i (?:want|need) (?:you )?to\\s+|i(?:\'d| would) like (?:you )?to\\s+|let\'?s\\s+|go ahead and\\s+|help me\\s+|try to\\s+)?';
 const TASK_RE = new RegExp('^' + LEAD_IN + '(?:' + TASK_VERBS + ')\\b', 'i');
 const QUESTION_RE = /^(?:what|why|how|where|when|who|whom|which|whose|is|are|was|were|does|do|did|can|could|should|would|will|explain|describe|tell me|show me|summari[sz]e|list|compare|walk me through|what's|whats|how's|is there|are there)\b/i;
-const SMALL_TALK_RE = /^(?:hi|hey|hello|yo|sup|hola|salam|marhaba|thanks|thank you|thx|ty|ok|okay|cool|nice|great|good (?:morning|evening|night)|bye|lol|wow)\b[\s!.?]*$/i;
+const GREET = '(?:h+i+|he+y+|hello+|hell+o+|yo+|sup|hola|salam|marhaba|ahlan|thanks?|thank you|thx|ty|ok+|okay|k|cool|nice|great|awesome|perfect|good (?:morning|afternoon|evening|night)|bye|lol|haha+|wow|gm|gn)';
+const SMALL_TALK_RE = new RegExp('^(?:' + GREET + '|how are (?:you|u)|how\'?s it going|what\'?s up|whats up|who are (?:you|u)|what are (?:you|u))' +
+  '(?:[\\s,]+(?:there|again|man|bro|dude|buddy|dualcode|claude|mate|so much|a lot|guys|all|everyone|you|u))*[\\s!.?😀-🙏👋👍🔥❤️]*$', 'iu');
 
-// 'chat' for questions and small talk, 'task' for work. Code blocks or long texts are tasks: they come with something to do.
+// 'small' for small talk (answered without the coding agent), 'chat' for questions, 'task' for work. Code blocks or long texts are tasks: they come with something to do.
 function intent(text) {
   const t = String(text).trim();
   if (!t) return 'chat';
-  if (SMALL_TALK_RE.test(t)) return 'chat';
+  if (SMALL_TALK_RE.test(t)) return 'small';
   if (TASK_RE.test(t)) return 'task';
   if (/```/.test(t) || t.length > 600) return 'task';
   if (QUESTION_RE.test(t) || /\?\s*$/.test(t)) return 'chat';
@@ -99,25 +101,35 @@ function card(rows, c, cols) {
 
 // ——— the live team panel ———
 const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+// The working star breathes (· ✢ ✳ ✶ ✻ ✽ and back), and a light sweeps across the title.
+const STAR = ['·', '✢', '✳', '✶', '✻', '✽', '✽', '✻', '✶', '✳', '✢', '·'];
+const star = (tick, c) => c.accent(STAR[Math.floor(tick / 1.5) % STAR.length]);
+function shimmer(text, tick, c) {
+  if (c.accent('x') === 'x') return text;
+  const chars = [...text], at = (tick % (chars.length + 10)) - 3;
+  return chars.map((ch, i) => (Math.abs(i - at) <= 1 ? c.bright(ch) : c.accent(ch))).join('');
+}
 const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const short = label => String(label || '').replace(/^Claude /, '');
 
 // state: { lead, step: Map(index → { profile, phase }) } from route entries; view from engine.view(cwd).
 function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id }) {
-  const spin = c.blue(FRAMES[tick % FRAMES.length]);
-  const job = view?.job, w = job?.workflow, t = c.gray(clock(elapsed));
+  const spin = star(tick, c);
+  const job = view?.job, w = job?.workflow;
+  const t = c.gray(' (' + clock(elapsed) + (state.tokens ? ' · ↓ ' + compact(state.tokens) + ' tokens' : '') + ' · esc to interrupt)');
   const rows = [];
-  if (!w) { rows.push(spin + ' ' + c.bold('Thinking') + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + '  ' + t); return rows.map(r => truncate(r, cols - 1)); }
+  if (!w) { rows.push(spin + ' ' + shimmer('Thinking…', tick, c) + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + t); return rows.map(r => truncate(r, cols - 1)); }
   const pk = w.packages || [];
   const verified = pk.filter(p => p.status === 'done' || p.verified).length;
   const live = pk.filter(p => p.running);
   const title = w.phase === 'plan' ? 'Planning' : w.phase === 'final' ? 'Final pass' : w.phase === 'approve' ? 'Plan ready' : live.length && live.every(p => p.phase === 'review') ? 'Reviewing' : 'Building';
   const who = (w.phase === 'plan' || w.phase === 'final') && state.lead ? c.gray(' · ' + label(state.lead)) : '';
-  rows.push(spin + ' ' + c.bold(title) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + '  ' + t);
+  rows.push(spin + ' ' + shimmer(title + '…', tick, c) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
+  if (pk.length) rows.push('  ' + progress(verified, pk.length, c, Math.min(40, cols - 6)));
   const goalCols = Math.max(20, Math.min(56, cols - 34));
   pk.forEach((p, i) => {
     const done = p.status === 'done' || p.verified, step = state.step.get(i);
-    const icon = done ? c.green('✓') : p.running ? c.blue(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
+    const icon = done ? c.green('✓') : p.running ? c.accent(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
     const doing = p.running ? (p.phase === 'review' ? 'reviewing' : 'building') : done ? 'done' : p.failures ? 'retrying' : 'waiting';
     const by = step?.profile ? short(label(step.profile)) : '';
     const goal = String(p.goal).replace(/`/g, '');
@@ -126,4 +138,11 @@ function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id =>
   return rows.map(r => truncate(r, cols - 1));
 }
 
-module.exports = { intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };
+const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n || 0));
+// A thin bar that fills as packages are verified.
+function progress(done, total, c, w = 30) {
+  const full = total ? Math.round((done / total) * w) : 0;
+  return c.accent('━'.repeat(full)) + c.gray('━'.repeat(w - full));
+}
+
+module.exports = { compact, progress, shimmer, star, intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };

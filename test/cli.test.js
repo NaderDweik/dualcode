@@ -164,9 +164,12 @@ test('session: tasks, chat mode, slash commands and leaving', async () => {
   const code = await main([], { stdout: out, stderr: sink(), stdin: { isTTY: true }, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true, readEntry }, { createEngine });
   assert.strictEqual(code, 0);
   assert.deepStrictEqual(launches, ['workflow:fix the bug', 'direct:why is it slow?', 'direct:what is this?', 'workflow:add tests', 'undo']);
-  assert.match(out.text, /DualCode \d+\.\d+\.\d+/);
+  assert.match(out.text, /Welcome to DualCode/);
+  assert.match(out.text, /v\d+\.\d+\.\d+/);
   assert.match(out.text, /● Claude Code  haiku/);
   assert.match(out.text, /\/approve\s+Build the plan that is waiting/);
+  assert.match(out.text, /\/usage\s+Plan usage for every account/);
+  assert.match(out.text, /shift\+tab\s+switch mode/);
   assert.match(out.text, /╭─+╮/);
   assert.match(out.text, /Unknown command \/nope/);
   assert.match(out.text, /Press Ctrl-C again to leave[\s\S]*Press Ctrl-C again to leave[\s\S]*Bye\./, 'an empty line in between disarms the first Ctrl-C');
@@ -184,7 +187,9 @@ test('session only in a terminal; --chat alone elsewhere asks for a question', a
 
 test('intent: questions and small talk get a quick answer, work goes to the team', () => {
   const { intent } = require('../src/cli/tui');
-  for (const t of ['hi', 'hey!', 'thanks', 'what does this project do?', 'why is login slow', 'how do I add a route?', 'explain the router', 'is there a test for sum?', 'ok cool'])
+  for (const t of ['hi', 'hiii', 'hey!', 'hey there', 'thanks', 'thank you so much', 'ok', 'how are you?', 'good morning 👋'])
+    assert.strictEqual(intent(t), 'small', t);
+  for (const t of ['what does this project do?', 'why is login slow', 'how do I add a route?', 'explain the router', 'is there a test for sum?', 'ok cool what now'])
     assert.strictEqual(intent(t), 'chat', t);
   for (const t of ['fix the failing tests', 'add dark mode to the settings page', 'can you refactor the router?', 'please write tests for sum.js', "let's migrate to vite",
     'the login button overlaps the footer on phones, make it stack', 'I want you to clean up the old css'])
@@ -204,8 +209,51 @@ test('panel: phase, progress and who is on each package', () => {
   const { palette } = require('../src/cli/render');
   const view = { job: { workflow: { phase: 'work', packages: [{ goal: 'Parse the config', status: 'done', verified: true }, { goal: 'Cards layout', status: 'work', running: true, phase: 'work' }, { goal: 'Routing', status: 'work' }] } } };
   const rows = panel(view, { lead: 'opus', step: new Map([[1, { profile: 'haiku' }]]) }, { c: palette(false), cols: 100, elapsed: 42000, label: id => ({ haiku: 'Claude Haiku', opus: 'Claude Opus' })[id] });
-  assert.match(visible(rows[0]), /Building · 1 of 3 done  0:42$/);
-  assert.match(rows[1], /✓  1  Parse the config .* done$/);
-  assert.match(rows[2], /2  Cards layout .* Haiku · building$/);
-  assert.match(rows[3], /○  3  Routing .* waiting$/);
+  assert.match(visible(rows[0]), /Building… · 1 of 3 done \(0:42 · esc to interrupt\)$/);
+  assert.match(rows[1], /^  ━{13}━{27}$/);
+  assert.match(rows[2], /✓  1  Parse the config .* done$/);
+  assert.match(rows[3], /2  Cards layout .* Haiku · building$/);
+  assert.match(rows[4], /○  3  Routing .* waiting$/);
+});
+
+test('editor: typing, history, paste, completion and keys', () => {
+  const { createModel, keys } = require('../src/cli/editor');
+  const commands = require('../src/cli/commands');
+  const press = (ed, data) => { let last = null; for (const k of keys(data)) last = ed.press(k, 1000) || last; return last; };
+  const ed = createModel({ history: ['old one'], suggest: commands.suggest(process.cwd()) });
+  press(ed, '/us');
+  assert.strictEqual(ed.m.list[0].label, '/usage');
+  assert.deepStrictEqual(press(ed, '\r'), { submit: '/usage' }, 'Enter on a command completes it and sends');
+  press(ed, 'hello\\');
+  assert.strictEqual(press(ed, '\r'), null, 'a trailing backslash makes a new line');
+  press(ed, 'world');
+  assert.strictEqual(ed.m.text, 'hello\nworld');
+  assert.deepStrictEqual(press(ed, '\r'), { submit: 'hello\nworld' });
+  press(ed, '\x1b[A');
+  assert.strictEqual(ed.m.text, 'hello\nworld', 'up recalls the last entry');
+  press(ed, '\x1b[A');
+  assert.strictEqual(ed.m.caret, 5, 'inside a multi-line entry, up moves to the line above first');
+  press(ed, '\x1b[A');
+  assert.strictEqual(ed.m.text, '/usage');
+  press(ed, '\x1b[A');
+  assert.strictEqual(ed.m.text, 'old one');
+  press(ed, '\x15');
+  assert.strictEqual(ed.m.text, '', 'ctrl+u clears the line');
+  press(ed, '\x1b[200~line one\r\nline two\x1b[201~');
+  assert.strictEqual(ed.m.text, 'line one\nline two', 'a paste stays one entry');
+  assert.strictEqual(press(ed, '\x03'), null, 'ctrl+c with text clears it');
+  assert.strictEqual(ed.m.text, '');
+  assert.deepStrictEqual(press(ed, '\x03'), { interrupt: true });
+  assert.deepStrictEqual(press(ed, '\x1b[Z'), { mode: true });
+  assert.deepStrictEqual(press(ed, '\x04'), { eof: true });
+});
+
+test('commands: Claude Code names are there, # saves a rule', () => {
+  const commands = require('../src/cli/commands');
+  for (const n of ['help', 'usage', 'cost', 'status', 'model', 'clear', 'compact', 'init', 'memory', 'review', 'config', 'doctor', 'agents', 'export', 'context', 'resume', 'rewind', 'login', 'bug', 'release-notes', 'todos', 'exit'])
+    assert.ok(commands.find(n), n);
+  const dir = tmp();
+  commands.remember(dir, 'Use pnpm, not npm');
+  commands.remember(dir, 'Tests live in test/');
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.dualcode', 'RULES.md'), 'utf8'), '# Project rules for DualCode\n- Use pnpm, not npm\n- Tests live in test/\n');
 });

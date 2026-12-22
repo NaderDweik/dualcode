@@ -52,7 +52,7 @@ irm https://naderdweik.com/dualcode/install.ps1 | iex                  # Windows
 
 ```sh
 cd your-project
-dualcode                                    # open a session: type tasks, /chat for questions, /help
+dualcode                                    # open a session: ask, give tasks, / for commands
 dualcode "fix the failing tests"            # or run one task: plan, build in parallel, review, final pass
 dualcode --chat "why is login slow?"        # one quick answer
 git diff | dualcode "review this change"    # the task can come on stdin
@@ -60,6 +60,20 @@ dualcode status                             # your CLIs, accounts and usage
 dualcode resume                             # continue after a stop or a full plan
 dualcode update                             # newest version, checksum verified
 ```
+
+In a session, the same keys as Claude Code work:
+
+| | |
+|---|---|
+| `/` | command menu: `/usage`, `/cost`, `/model`, `/status`, `/doctor`, `/init`, `/memory`, `/review`, `/clear`, `/export`, `/resume`, `/undo` and more (`/help` lists them all) |
+| `@` | mention a file, with completion |
+| `!` | run a shell command in the project |
+| `#` | save a rule to `.dualcode/RULES.md`; every agent reads it |
+| Shift+Tab | switch mode: auto, team, plan (approve before building), chat |
+| Esc | interrupt a running task (`/resume` continues it) |
+| `\` Enter, Alt+Enter | new line; pastes stay one message |
+
+Small talk like "hi" is answered by the cheapest Claude model with no tools loaded (about 1k tokens). Questions get one model's answer; tasks go to the team.
 
 It reads the team from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and from `~/.dualcode/settings.json`, so a team set up in the editor works unchanged. Ctrl-C stops after the current step is saved; `dualcode resume` picks it up. When every plan is full, it waits for the reset and continues by itself.
 
@@ -211,7 +225,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 329 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 331 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

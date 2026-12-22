@@ -45,6 +45,8 @@ That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Ha
 
 The same team runs from any terminal, with no editor open: one command, one binary, nothing else to install.
 
+![DualCode in a terminal: the welcome card with every connected account, and /model listing the live models of Claude Code and Codex](docs/terminal.png)
+
 ```sh
 curl -fsSL https://naderdweik.com/dualcode/install.sh | bash          # macOS and Linux
 irm https://naderdweik.com/dualcode/install.ps1 | iex                  # Windows PowerShell
@@ -65,8 +67,9 @@ In a session, the same keys as Claude Code work:
 
 | | |
 |---|---|
+| `/connect` | add Claude Code, Codex, Antigravity, Gemini, Qwen Code, Copilot, Cursor, OpenCode, Aider or Ollama: installs it if needed, signs in with the CLI's own login, picks its model. A second account of the same CLI runs side by side |
 | `/model` | pick the chat model from every connected provider's live list (arrows or mouse, ←→ for effort) |
-| `/` | command menu: `/usage`, `/cost`, `/model`, `/status`, `/doctor`, `/init`, `/memory`, `/review`, `/clear`, `/export`, `/resume`, `/undo` and more (`/help` lists them all) |
+| `/` | command menu: `/usage`, `/agents`, `/config`, `/doctor`, `/login`, `/memory`, `/review`, `/init`, `/undo`, `/export` and more. Each opens a menu you drive with ↑↓ and Enter or the mouse (`/help` lists them all) |
 | `@` | mention a file, with completion |
 | `!` | run a shell command in the project |
 | `#` | save a rule to `.dualcode/RULES.md`; every agent reads it |
@@ -226,7 +229,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 333 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 336 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

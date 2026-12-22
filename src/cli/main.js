@@ -123,7 +123,7 @@ async function main(argv, io = {}, deps = {}) {
 
   // ——— settings and stores ———
   const { buildSettings } = require('../settings');
-  const conf = loadConfig(cwd, { env, dualcodeHome: home(env) });
+  let conf = loadConfig(cwd, { env, dualcodeHome: home(env) });
   // Choices made inside a session (/model, /eco, plan mode) for the next run only.
   const overrides = {};
   const totals = { messages: 0, quick: 0, chats: 0, tasks: 0, ms: 0, fresh: 0, cached: 0, written: 0 };
@@ -353,7 +353,13 @@ async function main(argv, io = {}, deps = {}) {
 
   try {
     for (const p of cfg.problems) print([c.yellow('! ' + p)]);
-    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
+    // /connect, /agents and /config write ~/.dualcode/settings.json, then read every settings file again.
+    const settingsIO = {
+      save: patch => require('./config').saveOwn(home(env), patch),
+      reload: () => { conf = loadConfig(cwd, { env, dualcodeHome: home(env) }); return settingsNow(); },
+      conf: () => conf
+    };
+    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
     if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
@@ -424,11 +430,12 @@ function banner({ cfg, cwd, engine, c, cols, store, pick }) {
     rows.push(c.green('● ') + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
   }
   rows.push('', c.gray('chat model: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(inner >= 60 ? '  · /model to change' : ''));
-  if (!accounts.size) rows.push(c.yellow('No coding CLI set up yet. Run /doctor.'));
+  if (!accounts.size) rows.push(c.yellow('No coding CLI connected yet.'), c.accent('/connect') + c.gray(inner >= 50 ? ' adds Claude Code, Codex, Qwen, Antigravity…' : ' adds one'));
+  else rows.push(c.accent('/connect') + c.gray(inner >= 66 ? ' to add Claude Code, Codex, Qwen, Antigravity… with your own plan' : inner >= 36 ? ' to add a provider' : ''));
   const out = ['', ...tui.card(rows, c, cols)];
   const W = tui.frameWidth(cols);
   const tip = W >= 50 ? tui.wrap('Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it', W - 2, '  ', '  ').map(l => c.gray(l)) : [];
-  const keys = [[c.accent('/'), 'commands'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
+  const keys = [[c.accent('/'), 'commands'], [c.accent('/connect'), 'providers'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
     .map(([k, d]) => k + (d ? c.gray(' ' + d) : ''));
   out.push('', ...tip, ...tui.flow(keys, W, c.gray(' · ')));
   const v = engine.view(cwd);
@@ -447,9 +454,9 @@ const MODE_TEXT = {
 };
 const modeLines = (m, c) => { const [name, what, col] = MODE_TEXT[m]; const n = c[col](name); return [n + c.gray(' · ' + what + ' · shift+tab to switch'), n + c.gray(' · ' + what), n + c.gray(' · shift+tab'), n]; };
 const MODE_LINE = Object.fromEntries(Object.keys(MODE_TEXT).map(m => [m, c => modeLines(m, c)[1]]));
-const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
+const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "/connect" to add a provider', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ global, repaint, exec, quick, engine, cwd, cfg, conf, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
+async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
   let armed = false, leaving = false, turn = 0;
@@ -512,7 +519,9 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, conf, f
   };
 
   const ctx = {
-    engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, conf,
+    engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
+    save: patch => settingsIO.save(patch),
+    reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
     exec: (what, text, opts) => (what === 'run' || what === 'chat' ? run(what, text, opts) : whileRunning(() => exec(what, text)).then(r => { print(['']); return r; })),
     run: name => commands.find(name).run(ctx, ''),
     setMode: m => { state.mode = m; print([c.gray('  ') + MODE_LINE[m](c)]); },

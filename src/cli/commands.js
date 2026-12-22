@@ -31,13 +31,64 @@ function accountsView(ctx) {
   return [...groups].map(([id, list]) => ({ id, name: ctx.accountName(list[0], CLI_INFO), profiles: list, state: v.accounts[id] || {} }));
 }
 
+// Menus: ↑↓ or the mouse to choose, ⏎ to act, esc to leave. Without a terminal (tests, pipes) commands print instead.
+const interactive = ctx => !!ctx.pick || (!!ctx.stdin?.isTTY && typeof ctx.stdin.setRawMode === 'function');
+const ask = (ctx, opts) => (ctx.pick || require('./picker').pick)({ stdin: ctx.stdin, stdout: ctx.stdout, c: ctx.c, ...opts });
+// A yes/no menu. Without a terminal the answer is yes, as typing the command already asked for it.
+async function sure(ctx, title, yes, note, tone) {
+  if (!interactive(ctx)) return true;
+  const got = await ask(ctx, { title, verbs: { enter: 'choose' }, rows: [{ label: yes, note, value: true, tone }, { label: 'Cancel', value: false }] });
+  return !!got?.row.value;
+}
+const BOOL = ['off', 'on'];
+// /config: each setting with its values; ←→ or a click on ‹ › changes it and saves at once.
+const SETTINGS = [
+  { key: 'eco', label: 'Spending', values: ['eco', 'balanced', 'max'], note: 'eco saves usage · max uses the strongest models everywhere' },
+  { key: 'approvePlan', label: 'Ask before building', values: BOOL, note: 'Show the plan and wait for your yes' },
+  { key: 'reviewBeforeApply', label: 'Review before apply', values: BOOL, note: 'You accept each change before it lands' },
+  { key: 'maxParallel', label: 'Packages at once', values: ['1', '2', '3', '4'], note: 'How many builders work side by side' },
+  { key: 'isolateParallel', label: 'Separate copies', values: BOOL, note: 'Parallel builders work in their own git worktree' },
+  { key: 'strictRoles', label: 'Strict roles', values: BOOL, note: 'A model only takes the roles you gave it' },
+  { key: 'chatRole', label: 'Who answers', values: ['lead', 'supervisor', 'worker', 'reviewer'], note: 'The role that answers questions in auto mode' },
+  { key: 'autoResume', label: 'Resume after limits', values: BOOL, note: 'Continue by itself when a usage limit resets' },
+  { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },
+  { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' }
+];
+const MODES = [
+  ['auto', 'Questions get an answer, tasks go to the team'], ['team', 'Every message is planned, built and reviewed'],
+  ['plan', 'The plan waits for your yes before building'], ['chat', 'Answers only, no changes to files']
+];
+const ECO = [['eco', 'Cheaper models wherever the checks still pass'], ['balanced', 'A strong lead, cheaper builders (the default)'], ['max', 'The strongest model for every step']];
+
 const COMMANDS = [
-  { name: 'help', desc: 'Commands and shortcuts', run: ctx => ctx.print(help(ctx.c, ctx.cols?.() || 100)) },
-  { name: 'usage', desc: 'Plan usage for every account', run: async ctx => {
+  { name: 'help', group: 'DualCode', desc: 'Every command, ready to run', run: async ctx => {
+    if (!interactive(ctx)) return ctx.print(help(ctx.c, ctx.cols?.() || 100));
+    const rows = sorted().filter(k => k.name !== 'help').map(k => ({ group: k.group, label: '/' + k.name, note: k.desc, value: k.name }));
+    const got = await ask(ctx, { title: 'Commands', rows, verbs: { enter: 'run' }, hint: 'Type ? at the prompt for the keyboard shortcuts.' });
+    if (got) return find(got.row.value).run(ctx, '');
+  } },
+  { name: 'connect', args: '[provider]', group: 'Providers', desc: 'Add Claude Code, Codex, Qwen, Antigravity… with your own subscription', run: (ctx, arg) => require('./connect').connect(ctx, arg) },
+  { name: 'model', args: '[name]', group: 'Providers', desc: 'Pick the model for chat, from every connected provider', run: async (ctx, arg) => {
+    const c = ctx.c;
+    ctx.print([c.gray('  Reading the models each provider offers…')]);
+    const rows = await modelRows(ctx);
+    if (arg) {
+      const q = arg.toLowerCase();
+      const r = q === 'auto' ? rows[0] : rows.find(x => x.value && (x.value.model.toLowerCase() === q || x.label.toLowerCase() === q)) || rows.find(x => x.value && (x.value.model + ' ' + x.label).toLowerCase().includes(q));
+      if (!r) { ctx.print([c.yellow('  No model matches ' + arg + '. /model shows them all.')]); return; }
+      return choose(ctx, r, r.effort);
+    }
+    if (!interactive(ctx)) { ctx.print(rows.map(r => '  ' + (r.group ? r.group + ' · ' : '') + r.label)); return; }
+    const got = await ask(ctx, { title: 'Model for chat', rows,
+      hint: 'Questions and small talk use this model. Team tasks keep their roles (/agents). Missing a provider? /connect adds it.' });
+    if (!got) { ctx.print([c.gray('  Kept ' + currentLabel(ctx) + '.')]); return; }
+    return choose(ctx, got.row, got.effort);
+  } },
+  { name: 'usage', group: 'Providers', desc: 'Plan usage for every account', run: async ctx => {
     ctx.print([ctx.c.gray('  Checking your plans…')]);
     await ctx.engine.refreshUsage(true);
-    const out = [''];
-    for (const a of accountsView(ctx)) {
+    const out = [''], list = accountsView(ctx);
+    for (const a of list) {
       const s = a.state;
       out.push('  ' + (s.connected ? ctx.c.green('●') : ctx.c.yellow('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
@@ -50,110 +101,195 @@ const COMMANDS = [
         else out.push('    ' + tui.truncate(w.label, cols - 6), '    ' + bar(w.usedPercent, ctx.c, Math.max(8, Math.min(30, cols - 26))) + tail);
       }
     }
+    if (!list.length) out.push(ctx.c.yellow('  Nothing connected yet. /connect adds a provider.'));
+    else if (list.some(a => a.state.connected === false)) out.push('', ctx.c.gray('  /connect signs an account in again.'));
     ctx.print([...out, '']);
   } },
-  { name: 'cost', desc: 'Time and tokens this session', run: ctx => {
-    const t = ctx.totals, c = ctx.c;
-    ctx.print(['', '  ' + c.bold('This session'), '    Messages      ' + t.messages + c.gray(' (' + t.quick + ' quick, ' + t.chats + ' answers, ' + t.tasks + ' team tasks)'),
-      '    Time working  ' + (tui.clock(t.ms) || '0:00'), '    Tokens        ' + compact(t.fresh) + ' new · ' + compact(t.cached) + ' cached · ' + compact(t.written) + ' written',
-      c.gray('    Plan usage per account: /usage'), '']);
-  } },
-  { name: 'status', desc: 'Version, folder, settings and accounts', run: ctx => ctx.exec('status') },
-  { name: 'model', args: '[name]', desc: 'Pick the model for chat, from every connected provider', run: async (ctx, arg) => {
-    const c = ctx.c;
-    ctx.print([c.gray('  Reading the models each provider offers…')]);
-    const rows = await modelRows(ctx);
-    if (arg) {
-      const q = arg.toLowerCase();
-      const r = q === 'auto' ? rows[0] : rows.find(x => x.value && (x.value.model.toLowerCase() === q || x.label.toLowerCase() === q)) || rows.find(x => x.value && (x.value.model + ' ' + x.label).toLowerCase().includes(q));
-      if (!r) { ctx.print([c.yellow('  No model matches ' + arg + '. /model shows them all.')]); return; }
-      return choose(ctx, r, r.effort);
+  { name: 'agents', group: 'Providers', desc: 'Who plays each role: lead, builders, reviewers', run: async ctx => {
+    const c = ctx.c, { CLI_INFO } = require('../profiles'), { entries, store } = require('../roles');
+    const ids = chain => chain.map(x => (typeof x === 'string' ? x : x.profile));
+    for (let start;;) {
+      const v = ctx.engine.view(ctx.cwd), lab = id => v.profiles.find(p => p.id === id)?.label || id;
+      if (!interactive(ctx)) {
+        ctx.print(['', ...Object.entries(v.chains).map(([role, chain]) => '  ' + tui.pad(c.bold(role.replace(/^custom:/, '')), 16) + ids(chain).map(lab).join(c.gray(' → '))), '']);
+        return;
+      }
+      const roles = Object.entries(v.chains);
+      const rows = roles.map(([role, chain]) => ({ group: role.startsWith('custom:') ? 'Your roles' : 'Roles', label: role.replace(/^custom:/, ''), note: ids(chain).map(lab).join(' → ') || 'nobody', value: role }));
+      const got = await ask(ctx, { title: 'Who does what', rows, verbs: { enter: 'change' }, start,
+        hint: 'The first model in a role does the work; the next take over when it is busy or out of usage. ⏎ picks who goes first.' });
+      if (!got) return;
+      const role = got.row.value, chain = ids(v.chains[role] || []);
+      start = rows.indexOf(got.row);
+      if (role.startsWith('custom:')) { ctx.print([c.gray('  Your own roles are edited in the editor (DualCode → Team).')]); continue; }
+      const people = ctx.cfg.profiles.filter(p => p.enabled && p.id !== 'chat-model').map(p => ({ group: ctx.accountName(p, CLI_INFO), label: p.label,
+        note: require('./connect').modelOf(p) + (chain.includes(p.id) ? ' · in this role, #' + (chain.indexOf(p.id) + 1) : ''), value: p.id, current: chain[0] === p.id }));
+      const who = await ask(ctx, { title: 'First choice for ' + role, rows: people, verbs: { enter: 'choose' } });
+      if (!who) continue;
+      const configured = ctx.conf.get('roles') || {};
+      const cur = entries(configured[role]).length ? entries(configured[role]) : chain.map(id => ({ id, effort: v.efforts?.[role]?.[id] || '' }));
+      const moved = [cur.find(e => e.id === who.row.value) || { id: who.row.value, effort: '' }, ...cur.filter(e => e.id !== who.row.value)];
+      ctx.save({ roles: { ...configured, [role]: store(moved) } });
+      ctx.reload();
+      ctx.print([c.green('  ✓ ') + c.bold(role) + '  ' + moved.map(e => lab(e.id)).join(c.gray(' → '))]);
     }
-    if (!ctx.stdin?.isTTY) { ctx.print(rows.map(r => '  ' + (r.group ? r.group + ' · ' : '') + r.label)); return; }
-    const got = await require('./picker').pick({ stdin: ctx.stdin, stdout: ctx.stdout, c, title: 'Model for chat', rows,
-      hint: 'Questions and small talk use this model. Team tasks keep their roles (/agents). Your choice is remembered.' });
-    if (!got) { ctx.print([c.gray('  Kept ' + currentLabel(ctx) + '.')]); return; }
-    return choose(ctx, got.row, got.effort);
   } },
-  { name: 'agents', desc: 'Who plays each role', run: ctx => {
-    const v = ctx.engine.view(ctx.cwd), c = ctx.c, lab = id => v.profiles.find(p => p.id === id)?.label || id;
-    ctx.print(['', ...Object.entries(v.chains).map(([role, chain]) => '  ' + tui.pad(c.bold(role.replace(/^custom:/, '')), 16) + chain.map(x => lab(typeof x === 'string' ? x : x.profile)).join(c.gray(' → '))),
-      c.gray('  Change the team in your editor (DualCode → Team) or in ~/.dualcode/settings.json.'), '']);
+  { name: 'login', args: '[provider]', group: 'Providers', desc: 'Sign an account in again', run: async (ctx, arg) => {
+    const connect = require('./connect'), c = ctx.c;
+    const list = connect.accounts(ctx).filter(a => !['ollama', 'lmstudio', 'stdio', 'aider'].includes(a.cli));
+    if (!list.length) { ctx.print([c.yellow('  Nothing to sign in to. /connect adds a provider.')]); return; }
+    let a = arg ? list.find(x => x.cli === arg.toLowerCase() || x.name.toLowerCase() === arg.toLowerCase()) : list.length === 1 ? list[0] : null;
+    if (arg && !a) { ctx.print([c.yellow('  No ' + arg + ' in your team. /connect adds it.')]); return; }
+    if (!a) {
+      if (!interactive(ctx)) { ctx.print(list.map(x => '  ' + x.name + c.gray('  /login ' + x.cli))); return; }
+      const got = await ask(ctx, { title: 'Sign in to', verbs: { enter: 'sign in' }, rows: list.map(x => ({ label: x.name, note: x.state.connected === true ? 'Signed in' : x.state.detail || '', value: x })) });
+      if (!got) return;
+      a = got.row.value;
+    }
+    return connect.signIn(ctx, a.profiles[0]);
   } },
-  { name: 'config', desc: 'Where settings come from, and the main ones', run: ctx => {
-    const c = ctx.c, cfg = ctx.cfg;
-    ctx.print(['', '  ' + c.bold('Settings from'), ...(ctx.conf.sources.length ? ctx.conf.sources.map(s => '    ' + s) : ['    Defaults']),
-      '', '  ' + c.bold('Run'), '    eco            ' + cfg.eco + c.gray('  (/eco max|balanced|eco)'), '    max parallel   ' + cfg.maxParallel, '    approve plan   ' + (cfg.approvePlan ? 'yes' : 'no') + c.gray('  (shift+tab to plan mode)'),
-      '    rules file     ' + path.join(ctx.cwd, '.dualcode', 'RULES.md') + c.gray('  (/memory)'), '']);
+  { name: 'doctor', group: 'Providers', desc: 'Check every CLI: installed, version, signed in; fix what is not', run: async ctx => {
+    const { findCli, CLI_INFO } = require('../profiles'), c = ctx.c, out = [''], fixes = [];
+    ctx.print([c.gray('  Checking…')]);
+    await ctx.engine.refreshUsage(true);
+    const v = ctx.engine.view(ctx.cwd), seen = new Set();
+    for (const p of v.profiles) {
+      if (p.id === 'chat-model' || seen.has(p.account)) continue; seen.add(p.account);
+      const bin = findCli(ctx.cfg.profiles.find(x => x.id === p.id)?.command || CLI_INFO[p.cli]?.bin || p.cli);
+      let version = '';
+      if (bin) try { version = cp.execFileSync(bin, ['--version'], { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')[0]; } catch {}
+      const a = v.accounts[p.account] || {}, name = ctx.accountName(p, CLI_INFO);
+      out.push('  ' + (bin && a.connected ? c.green('✓') : bin ? c.yellow('!') : c.red('✖')) + ' ' + tui.pad(c.bold(name), 20) + c.gray([bin ? version || 'installed' : 'not installed', a.detail].filter(Boolean).join(' · ')));
+      if (!bin && CLI_INFO[p.cli]?.install) fixes.push({ label: 'Install ' + CLI_INFO[p.cli].label, note: CLI_INFO[p.cli].install, value: { install: p.cli } });
+      else if (bin && a.connected === false) fixes.push({ label: 'Sign in to ' + name, note: a.detail || '', value: { signin: p.id } });
+    }
+    for (const pr of ctx.cfg.problems) out.push('  ' + c.yellow('! ') + pr);
+    if (!seen.size) out.push(c.yellow('  Nothing connected yet. /connect adds a provider.'));
+    ctx.print([...out, '']);
+    if (!fixes.length || !interactive(ctx)) return;
+    const got = await ask(ctx, { title: 'Fix it now?', rows: [...fixes, { label: 'Not now', value: null }], verbs: { enter: 'fix' } });
+    const f = got?.row.value;
+    if (f?.install) return require('./connect').install(ctx, f.install);
+    if (f?.signin) return require('./connect').signIn(ctx, ctx.cfg.profiles.find(p => p.id === f.signin));
   } },
-  { name: 'eco', args: 'max|balanced|eco', desc: 'How much to spend on this session', run: (ctx, arg) => {
-    if (!['max', 'balanced', 'eco'].includes(arg)) { ctx.print([ctx.c.gray('  Eco is ' + ctx.cfg.eco + '. /eco max, /eco balanced or /eco eco.')]); return; }
-    ctx.state.eco = arg; ctx.print([ctx.c.gray('  Eco set to ' + arg + ' for this session.')]);
+  { name: 'review', group: 'Work', desc: 'Review your uncommitted changes', run: ctx => ctx.exec('run', PRESETS.review) },
+  { name: 'explain', group: 'Work', desc: 'Explain this project', run: ctx => ctx.exec('chat', PRESETS.explain) },
+  { name: 'fix-tests', group: 'Work', desc: 'Find and fix failing tests', run: ctx => ctx.exec('run', PRESETS.tests) },
+  { name: 'init', group: 'Work', desc: 'Write .dualcode/RULES.md for this project', run: ctx => ctx.exec('run', PRESETS.init) },
+  { name: 'mode', args: '[auto|team|plan|chat]', group: 'Work', desc: 'How messages are handled (shift+tab cycles)', run: async (ctx, arg) => {
+    if (MODES.some(([m]) => m === arg)) return ctx.setMode(arg);
+    if (!interactive(ctx)) { ctx.print(MODES.map(([m, d]) => '  ' + tui.pad(m, 6) + ctx.c.gray(d))); return; }
+    const got = await ask(ctx, { title: 'Mode', verbs: { enter: 'switch' }, rows: MODES.map(([m, d]) => ({ label: m, note: d, value: m, current: ctx.state.mode === m })) });
+    if (got) ctx.setMode(got.row.value);
   } },
-  { name: 'init', desc: 'Write .dualcode/RULES.md for this project', run: ctx => ctx.exec('run', PRESETS.init) },
-  { name: 'memory', desc: 'Open the project rules (.dualcode/RULES.md)', run: ctx => openEditor(ctx, path.join(ctx.cwd, '.dualcode', 'RULES.md')) },
-  { name: 'review', desc: 'Review your uncommitted changes', run: ctx => ctx.exec('run', PRESETS.review) },
-  { name: 'explain', desc: 'Explain this project', run: ctx => ctx.exec('chat', PRESETS.explain) },
-  { name: 'fix-tests', desc: 'Find and fix failing tests', run: ctx => ctx.exec('run', PRESETS.tests) },
-  { name: 'context', desc: 'What the next message starts with', run: ctx => {
+  { name: 'chat', args: '[question]', group: 'Work', desc: 'A quick answer, or answer everything', run: (ctx, arg) => arg ? ctx.exec('chat', arg) : ctx.setMode('chat') },
+  { name: 'team', args: '[task]', group: 'Work', desc: 'Run with the team, or send everything to the team', run: (ctx, arg) => arg ? ctx.exec('run', arg) : ctx.setMode('team') },
+  { name: 'plan', args: '[task]', group: 'Work', desc: 'Plan first and ask before building', run: (ctx, arg) => arg ? ctx.exec('run', arg, { approvePlan: true }) : ctx.setMode('plan') },
+  { name: 'auto', group: 'Work', desc: 'Decide per message (the default)', run: ctx => ctx.setMode('auto') },
+  { name: 'todos', group: 'Task', desc: 'The current plan and where each package is', run: ctx => {
+    const w = ctx.engine.view(ctx.cwd).job?.workflow, c = ctx.c;
+    if (!w?.packages?.length) { ctx.print([c.gray('  No plan yet.')]); return; }
+    ctx.print(['', ...w.packages.map((p, i) => '  ' + (p.status === 'done' ? c.green('✓') : p.running ? c.blue('◐') : c.gray('○')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
+  } },
+  { name: 'approve', group: 'Task', desc: 'Build the plan that is waiting', run: async ctx => {
+    const v = ctx.engine.view(ctx.cwd), c = ctx.c;
+    if (!v.job?.awaitingApproval) { ctx.print([c.gray('  No plan is waiting. /plan <task> makes one.')]); return; }
+    const pk = v.job.workflow?.packages || [];
+    ctx.print(['', '  ' + c.bold('Plan') + c.gray(' · ' + pk.length + ' packages'), ...pk.map((p, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
+    if (await sure(ctx, 'Build this plan?', 'Build it', pk.length + ' packages, built and reviewed', 'green')) return ctx.exec('approve');
+  } },
+  { name: 'resume', group: 'Task', desc: 'Continue the open task', run: ctx => {
+    const v = ctx.engine.view(ctx.cwd);
+    if (!v.canResume) { ctx.print([ctx.c.gray(v.job?.awaitingApproval ? '  The plan is waiting for /approve.' : '  Nothing to resume.')]); return; }
+    return ctx.exec('resume');
+  } },
+  { name: 'undo', group: 'Task', desc: 'Restore the files the last task changed', run: async ctx => {
+    const u = ctx.engine.view(ctx.cwd).undo || {};
+    if (!u.available && interactive(ctx)) { ctx.print([ctx.c.gray(u.done ? '  The last task is undone already.' : '  Nothing to undo.')]); return; }
+    if (await sure(ctx, 'Undo the last task?', 'Restore ' + (u.count || '') + ' file' + (u.count === 1 ? '' : 's'), 'Puts them back as they were before it ran', 'yellow')) return ctx.exec('undo');
+  } },
+  { name: 'rewind', group: 'Task', desc: 'Same as /undo', run: ctx => find('undo').run(ctx, '') },
+  { name: 'close', group: 'Task', desc: 'Close the open task', run: async ctx => {
+    const j = ctx.engine.view(ctx.cwd).job;
+    if (!j || (j.finished && interactive(ctx))) { ctx.print([ctx.c.gray('  No open task.')]); return; }
+    if (await sure(ctx, 'Close the open task?', 'Close it', j.goal, 'yellow')) return ctx.exec('close');
+  } },
+  { name: 'config', group: 'Session', desc: 'Change DualCode settings', run: async ctx => {
+    const c = ctx.c, val = s => { const v = ctx.conf.get(s.key); return s.values === BOOL ? (v ? 'on' : 'off') : String(v ?? ''); };
+    if (!interactive(ctx)) {
+      ctx.print(['', '  ' + c.bold('Settings from'), ...(ctx.conf.sources.length ? ctx.conf.sources.map(s => '    ' + s) : ['    Defaults']), '',
+        ...SETTINGS.map(s => '  ' + tui.pad(s.label, 22) + val(s)), '']);
+      return;
+    }
+    const put = (s, v) => {
+      ctx.save({ [s.key]: s.values === BOOL ? v === 'on' : /^\d+$/.test(v) ? Number(v) : v });
+      if (s.key === 'eco') ctx.state.eco = '';
+      ctx.reload();
+    };
+    for (let start = 0;;) {
+      const rows = SETTINGS.map(s => ({ label: s.label, note: s.note, efforts: s.values, effort: val(s), value: s }));
+      const got = await ask(ctx, { title: 'Settings', rows, start, verbs: { value: 'change', enter: 'next value' }, onValue: (r, v) => put(r.value, v),
+        hint: 'Changes are saved as you make them, in ~/.dualcode/settings.json, and apply to the next message.' });
+      if (!got) return;
+      const s = got.row.value, at = s.values.indexOf(got.effort);
+      put(s, s.values[(at + 1) % s.values.length]);
+      start = SETTINGS.indexOf(s);
+    }
+  } },
+  { name: 'eco', args: '[eco|balanced|max]', group: 'Session', desc: 'How much to spend on this session', run: async (ctx, arg) => {
+    const now = ctx.cfg.eco;
+    if (!ECO.some(([e]) => e === arg)) {
+      if (!interactive(ctx)) { ctx.print([ctx.c.gray('  Eco is ' + now + '. /eco eco, /eco balanced or /eco max.')]); return; }
+      const got = await ask(ctx, { title: 'Spending for this session', verbs: { enter: 'choose' }, rows: ECO.map(([e, d]) => ({ label: e, note: d, value: e, current: e === now })), hint: '/config saves it for every session.' });
+      if (!got) return;
+      arg = got.row.value;
+    }
+    ctx.state.eco = arg; ctx.print([ctx.c.green('  ✓ ') + 'Spending: ' + ctx.c.bold(arg) + ctx.c.gray(' for this session')]);
+  } },
+  { name: 'memory', group: 'Session', desc: 'The project rules every agent reads', run: async ctx => {
+    const file = path.join(ctx.cwd, '.dualcode', 'RULES.md'), rules = readRules(ctx.cwd), c = ctx.c;
+    if (!interactive(ctx)) return openEditor(ctx, file);
+    const lines = rules.split('\n').filter(l => /^\s*[-*]\s/.test(l)).length;
+    const got = await ask(ctx, { title: 'Project rules', verbs: { enter: 'choose' }, rows: [
+      { label: 'Show them', note: rules ? lines + ' rules in .dualcode/RULES.md' : 'None yet', value: 'show' },
+      { label: 'Edit', note: 'Opens ' + path.basename(process.env.VISUAL || process.env.EDITOR || 'nano'), value: 'edit' },
+      { label: 'Add one', note: 'Type # and the rule at the prompt, for example # use pnpm, not npm', value: 'add' },
+      { label: 'Write them for me', note: 'The team reads the code and writes the rules (/init)', value: 'init' }] });
+    const v = got?.row.value;
+    if (v === 'show') ctx.print(rules ? ['', ...tui.markdown(rules, c, ctx.cols?.() || 100), ''] : [c.gray('  No rules yet. /init writes them, or type # and a rule.')]);
+    else if (v === 'edit') openEditor(ctx, file);
+    else if (v === 'add') ctx.print([c.gray('  Type # followed by the rule, for example: ') + '# run pnpm test before saying done']);
+    else if (v === 'init') return ctx.exec('run', PRESETS.init);
+  } },
+  { name: 'context', group: 'Session', desc: 'What the next message starts with', run: ctx => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, rules = readRules(ctx.cwd);
     ctx.print(['', '  ' + c.bold('Handoff from earlier tasks  ') + (v.memory?.hasHandoff ? 'yes' : 'none'),
       '  ' + c.bold('Project rules  ') + (rules ? rules.length + ' characters in .dualcode/RULES.md' : 'none · /init writes them'),
       '  ' + c.bold('Chat session  ') + (v.memory?.native ? 'continues the last answer' : 'starts fresh'), c.gray('  /clear starts over without the handoff.'), '']);
   } },
-  { name: 'compact', desc: 'Handoffs are kept short already; shows their size', run: ctx => ctx.run('context') },
-  { name: 'clear', desc: 'Clear the screen and start a fresh conversation', run: async ctx => { await ctx.engine.forget(ctx.cwd); ctx.clearScreen(); } },
-  { name: 'resume', desc: 'Continue the open task', run: ctx => ctx.exec('resume') },
-  { name: 'approve', desc: 'Build the plan that is waiting', run: ctx => ctx.exec('approve') },
-  { name: 'undo', desc: 'Restore the files the last task changed', run: ctx => ctx.exec('undo') },
-  { name: 'rewind', desc: 'Same as /undo', run: ctx => ctx.exec('undo') },
-  { name: 'close', desc: 'Close the open task', run: ctx => ctx.exec('close') },
-  { name: 'todos', desc: 'The current plan and where each package is', run: ctx => {
-    const w = ctx.engine.view(ctx.cwd).job?.workflow, c = ctx.c;
-    if (!w?.packages?.length) { ctx.print([c.gray('  No plan yet.')]); return; }
-    ctx.print(['', ...w.packages.map((p, i) => '  ' + (p.status === 'done' ? c.green('✓') : p.running ? c.blue('◐') : c.gray('○')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
+  { name: 'compact', group: 'Session', desc: 'Handoffs are kept short already; shows their size', run: ctx => ctx.run('context') },
+  { name: 'cost', group: 'Session', desc: 'Time and tokens this session', run: ctx => {
+    const t = ctx.totals, c = ctx.c;
+    ctx.print(['', '  ' + c.bold('This session'), '    Messages      ' + t.messages + c.gray(' (' + t.quick + ' quick, ' + t.chats + ' answers, ' + t.tasks + ' team tasks)'),
+      '    Time working  ' + (tui.clock(t.ms) || '0:00'), '    Tokens        ' + compact(t.fresh) + ' new · ' + compact(t.cached) + ' cached · ' + compact(t.written) + ' written',
+      c.gray('    Plan usage per account: /usage'), '']);
   } },
-  { name: 'doctor', desc: 'Check every CLI: installed, version, signed in', run: async ctx => {
-    const { findCli, CLI_INFO } = require('../profiles'), c = ctx.c, out = [''];
-    ctx.print([c.gray('  Checking…')]);
-    await ctx.engine.refreshUsage(true);
-    const v = ctx.engine.view(ctx.cwd), seen = new Set();
-    for (const p of v.profiles) {
-      if (seen.has(p.cli)) continue; seen.add(p.cli);
-      const bin = findCli(ctx.cfg.profiles.find(x => x.id === p.id)?.command || CLI_INFO[p.cli]?.bin || p.cli);
-      let version = '';
-      if (bin) try { version = cp.execFileSync(bin, ['--version'], { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')[0]; } catch {}
-      const a = v.accounts[p.account] || {};
-      out.push('  ' + (bin && a.connected ? c.green('✓') : bin ? c.yellow('!') : c.red('✖')) + ' ' + tui.pad(c.bold(CLI_INFO[p.cli]?.label || p.cli), 20) + c.gray([bin ? version || 'installed' : 'not installed', a.detail].filter(Boolean).join(' · ')));
-    }
-    for (const pr of ctx.cfg.problems) out.push('  ' + c.yellow('! ') + pr);
-    ctx.print([...out, '']);
-  } },
-  { name: 'login', args: '[cli]', desc: 'Sign in to a CLI (claude, codex, …)', run: async (ctx, arg) => {
-    const { findCli, CLI_INFO, envFor } = require('../profiles'), c = ctx.c;
-    const p = ctx.cfg.profiles.find(x => x.cli === (arg || 'claude') || x.id === arg);
-    if (!p) { ctx.print([c.yellow('  No ' + (arg || 'claude') + ' in your team.')]); return; }
-    const args = { claude: ['auth', 'login', '--claudeai'], codex: ['login'], cursor: ['login'], opencode: ['auth', 'login'] }[p.cli];
-    const bin = findCli(p.command);
-    if (!args || !bin) { ctx.print([c.yellow('  Sign in to ' + (CLI_INFO[p.cli]?.label || p.cli) + ' from its own command.')]); return; }
-    cp.spawnSync(bin, args, { stdio: 'inherit', env: { ...process.env, ...envFor(p) } });
-  } },
-  { name: 'export', args: '[file]', desc: 'Save this conversation to a Markdown file', run: (ctx, arg) => {
+  { name: 'status', group: 'Session', desc: 'Version, folder, settings and accounts', run: ctx => ctx.exec('status') },
+  { name: 'export', args: '[file]', group: 'Session', desc: 'Save this conversation to a Markdown file', run: (ctx, arg) => {
     const file = path.resolve(ctx.cwd, arg || 'dualcode-session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
     const log = ctx.engine.log(ctx.cwd).filter(e => ['user', 'agent', 'plan', 'result', 'blocked', 'notice', 'error'].includes(e.kind));
     const md = log.map(e => e.kind === 'user' ? '## ❯ ' + e.text : e.kind === 'plan' ? '**Plan**\n\n' + (e.packages || []).map((p, i) => (i + 1) + '. ' + p.goal).join('\n') : e.kind === 'notice' ? '> ' + e.text : e.text).join('\n\n');
     fs.writeFileSync(file, '# DualCode session\n\n' + md + '\n');
-    ctx.print([ctx.c.gray('  Saved ' + log.length + ' entries to ' + file)]);
+    ctx.print([ctx.c.green('  ✓ ') + ctx.c.gray('Saved ' + log.length + ' entries to ' + file)]);
   } },
-  { name: 'chat', args: '[question]', desc: 'A quick answer, or answer everything', run: (ctx, arg) => arg ? ctx.exec('chat', arg) : ctx.setMode('chat') },
-  { name: 'team', args: '[task]', desc: 'Run with the team, or send everything to the team', run: (ctx, arg) => arg ? ctx.exec('run', arg) : ctx.setMode('team') },
-  { name: 'plan', args: '[task]', desc: 'Plan first and ask before building', run: (ctx, arg) => arg ? ctx.exec('run', arg, { approvePlan: true }) : ctx.setMode('plan') },
-  { name: 'auto', desc: 'Decide per message (the default)', run: ctx => ctx.setMode('auto') },
-  { name: 'release-notes', desc: "What's new in DualCode", run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/releases')]) },
-  { name: 'bug', desc: 'Report a problem', run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/issues/new')]) },
-  { name: 'exit', desc: 'Leave (Ctrl+D)', run: ctx => ctx.leave() },
+  { name: 'clear', group: 'Session', desc: 'Clear the screen and start a fresh conversation', run: async ctx => { await ctx.engine.forget(ctx.cwd); ctx.clearScreen(); } },
+  { name: 'release-notes', group: 'DualCode', desc: "What's new in DualCode", run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/releases')]) },
+  { name: 'bug', group: 'DualCode', desc: 'Report a problem', run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/issues/new')]) },
+  { name: 'exit', group: 'DualCode', desc: 'Leave (Ctrl+D)', run: ctx => ctx.leave() },
   { name: 'quit', desc: 'Leave', hidden: true, run: ctx => ctx.leave() }
 ];
+const GROUPS = ['Providers', 'Work', 'Task', 'Session', 'DualCode'];
+const sorted = () => COMMANDS.filter(k => !k.hidden).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 
 // Every connected account and the models its CLI offers right now: Codex, Antigravity and Ollama list their own
 // (cached for a day), Claude Code's documented names, and for other CLIs the models set in your profiles.
@@ -211,8 +347,12 @@ const SHORTCUTS = [
 function help(c, cols = 100) {
   const keyW = cols >= 90 ? 26 : 18, twoCol = cols >= keyW + 34;
   const row = (k, d) => (twoCol ? tui.wrap(d, cols - 5 - keyW, '    ' + c.blue(tui.pad(k, keyW)), ' '.repeat(4 + keyW)) : ['    ' + c.blue(k), ...tui.wrap(d, cols - 8, '      ', '      ').map(l => c.gray(l))]);
-  const out = ['', '  ' + c.bold('Commands')];
-  for (const k of COMMANDS.filter(x => !x.hidden)) out.push(...row('/' + k.name + (k.args ? ' ' + k.args : ''), k.desc));
+  const out = [];
+  let group = null;
+  for (const k of sorted()) {
+    if (k.group !== group) { group = k.group; out.push('', '  ' + c.bold(group)); }
+    out.push(...row('/' + k.name + (k.args ? ' ' + k.args : ''), k.desc));
+  }
   out.push('', '  ' + c.bold('Shortcuts'));
   for (const [k, d] of SHORTCUTS) out.push(...row(k, d));
   out.push('');

@@ -291,3 +291,107 @@ test('/model: every account with its catalog, picked by name, remembered', async
   await commands.find('model').run(ctx, 'auto');
   assert.strictEqual(ctx.state.pick, null);
 });
+
+// A session context for the menus, on a throwaway home. pick() answers from a script: each entry gets the picker's
+// options and returns { row, effort } or null, like the real one.
+function menuCtx(script, profilesList) {
+  const { loadConfig } = require('../src/cli/config');
+  const { buildSettings } = require('../src/settings');
+  const { palette } = require('../src/cli/render');
+  const { CLI_INFO } = require('../src/profiles');
+  const home = tmp(), dual = path.join(home, '.dualcode'), cwd = tmp(), printed = [], spawned = [];
+  fs.mkdirSync(dual);
+  fs.writeFileSync(path.join(dual, 'settings.json'), JSON.stringify({ profiles: profilesList }));
+  const load = () => loadConfig(cwd, { home, dualcodeHome: dual, env: {} });
+  let conf = load(), cfg = buildSettings(conf.get, { trusted: true });
+  const ctx = {
+    cwd, c: palette(false), print: l => printed.push(...l), state: {}, cols: () => 100, stdin: { isTTY: false }, stdout: {},
+    get cfg() { return cfg; }, get conf() { return conf; },
+    save: patch => require('../src/cli/config').saveOwn(dual, patch),
+    reload: () => { conf = load(); cfg = buildSettings(conf.get, { trusted: true }); },
+    accountName: p => CLI_INFO[p.cli].label + (/-(\d+)$/.exec(p.configDir || '') ? ' ' + /-(\d+)$/.exec(p.configDir)[1] : ''),
+    engine: {
+      view: () => ({ profiles: cfg.profiles.map(p => ({ ...p })), chains: cfg.chains, efforts: cfg.efforts, accounts: Object.fromEntries(cfg.profiles.map(p => [p.account, { connected: true, detail: 'Subscription' }])) }),
+      refreshUsage: async () => {}
+    },
+    findCli: cmd => '/usr/bin/' + cmd,
+    spawn: (bin, args, o) => { spawned.push({ bin, args, env: o.env || {} }); return { status: 0 }; },
+    pick: async opts => { const step = script.shift(); assert.ok(step, 'no answer scripted for "' + opts.title + '"'); return step(opts); }
+  };
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dual, 'settings.json'), 'utf8'));
+  return { ctx, printed, spawned, saved };
+}
+const choose = (test) => opts => { const row = opts.rows.find(test); assert.ok(row, 'row missing in "' + opts.title + '": ' + opts.rows.map(r => r.label).join(', ')); return { row, effort: row.effort }; };
+
+test('/connect: add a provider, sign in with its own login, add a second account, remove it', async () => {
+  const commands = require('../src/cli/commands');
+  const script = [choose(r => r.value.cli === 'codex' && r.value.kind === 'add')];
+  const { ctx, printed, spawned, saved } = menuCtx(script, [{ id: 'opus', cli: 'claude', model: 'opus', roles: ['lead'] }]);
+  await commands.find('connect').run(ctx, '');
+  assert.ok(saved().profiles.some(p => p.id === 'codex' && p.cli === 'codex'), 'codex saved in ~/.dualcode/settings.json');
+  assert.deepStrictEqual(spawned[0].args, ['login']);
+  assert.match(printed.join('\n'), /Codex added to the team/);
+  assert.match(printed.join('\n'), /Signed in to Codex/);
+  assert.match(printed.join('\n'), /Codex is ready/);
+
+  // The first list shows what is connected and offers a second Claude Code account.
+  const rows = require('../src/cli/connect').providerRows(ctx);
+  assert.ok(rows.some(r => r.group === 'Connected' && r.label === 'Codex'));
+  assert.ok(rows.some(r => r.group === 'Add' && r.label === 'Claude Code +'));
+  assert.ok(rows.some(r => r.group === 'Add' && r.label === 'Qwen Code'));
+
+  script.push(choose(r => r.label === 'Claude Code +'));
+  await commands.find('connect').run(ctx, '');
+  const second = saved().profiles.find(p => p.configDir === '~/.claude-2');
+  assert.ok(second, 'a second Claude account in its own folder');
+  assert.deepStrictEqual(spawned[1].args, ['auth', 'login', '--claudeai']);
+  assert.match(spawned[1].env.CLAUDE_CONFIG_DIR, /\.claude-2$/, 'signs in to the new folder, not the first account');
+
+  const account = ctx.cfg.profiles.find(p => p.id === second.id).account;
+  script.push(choose(r => r.value.account === account), choose(r => r.value === 'remove'), choose(r => r.value === true));
+  await commands.find('connect').run(ctx, '');
+  assert.ok(!saved().profiles.some(p => p.configDir === '~/.claude-2'), 'removed');
+  assert.match(printed.join('\n'), /Claude Code 2 removed/);
+  assert.strictEqual(script.length, 0);
+});
+
+test('/config saves as you change a value; /agents changes who goes first', async () => {
+  const commands = require('../src/cli/commands');
+  const script = [
+    opts => { opts.onValue(opts.rows.find(r => r.value.key === 'eco'), 'max'); return null; },
+    choose(r => r.value.key === 'approvePlan'), () => null,
+    choose(r => r.value === 'lead'), choose(r => r.value === 'cx'), () => null
+  ];
+  const { ctx, printed, saved } = menuCtx(script, [{ id: 'opus', cli: 'claude', model: 'opus', roles: ['lead'] }, { id: 'cx', cli: 'codex', roles: ['worker'] }]);
+  await commands.find('config').run(ctx, '');
+  assert.strictEqual(saved().eco, 'max');
+  await commands.find('config').run(ctx, '');
+  assert.strictEqual(saved().approvePlan, true, 'enter moves to the next value');
+  await commands.find('agents').run(ctx, '');
+  assert.deepStrictEqual(saved().roles.lead, ['cx', 'opus']);
+  assert.deepStrictEqual(ctx.cfg.chains.lead, ['cx', 'opus'], 'the session sees it at once');
+  assert.match(printed.join('\n'), /lead\s+Codex → Claude Opus|lead\s+cx → opus/);
+  assert.strictEqual(script.length, 0);
+});
+
+test('picker: keys that arrive together, filtering, ←→ values saved at once, enter and esc', async () => {
+  const { EventEmitter } = require('node:events');
+  const { pick } = require('../src/cli/picker');
+  const { palette } = require('../src/cli/render');
+  const term = () => { const stdin = new EventEmitter(); Object.assign(stdin, { isTTY: true, setRawMode() {}, resume() {}, pause() {}, setEncoding() {} });
+    const stdout = new EventEmitter(); Object.assign(stdout, { columns: 100, rows: 30, text: '', write(s) { this.text += s; } }); return { stdin, stdout }; };
+  const rows = [{ label: 'One', value: 1 }, { label: 'Two', value: 2 }, { label: 'Three', value: 3, efforts: ['low', 'high'], effort: 'low' }];
+  let t = term(), p = pick({ ...t, c: palette(false), title: 'T', rows });
+  t.stdin.emit('data', '\x1b[B\x1b[B\r');
+  assert.strictEqual((await p).row.value, 3, 'two downs and enter in one chunk');
+  const seen = [];
+  t = term(); p = pick({ ...t, c: palette(false), title: 'T', rows, onValue: (r, v) => seen.push(r.value + ':' + v) });
+  t.stdin.emit('data', 'thr'); t.stdin.emit('data', '\x1b[C'); t.stdin.emit('data', '\r');
+  const got = await p;
+  assert.strictEqual(got.row.value, 3, 'typing filters');
+  assert.strictEqual(got.effort, 'high');
+  assert.deepStrictEqual(seen, ['3:high'], 'onValue as the value changes');
+  t = term(); p = pick({ ...t, c: palette(false), title: 'T', rows, start: 1 });
+  t.stdin.emit('data', '\x1b');
+  assert.strictEqual(await p, null, 'esc cancels');
+});

@@ -85,4 +85,19 @@ function loadConfig(cwd, { home = os.homedir(), platform = process.platform, env
   return { get: k => (merged[k] === undefined ? undefined : JSON.parse(JSON.stringify(merged[k]))), sources, problems };
 }
 
-module.exports = { loadConfig, parseJsonc, editorSettingsFiles, defaults, WORKSPACE_SAFE };
+// Writes keys (without the 'dualcode.' prefix) to ~/.dualcode/settings.json, keeping every other key. A key set to
+// undefined is removed. Refuses to overwrite a file it cannot read, so a typo there never loses your settings.
+function saveOwn(dualcodeHome, patch) {
+  const file = path.join(dualcodeHome, 'settings.json');
+  let data = {};
+  try { data = parseJsonc(fs.readFileSync(file, 'utf8')) || {}; }
+  catch (e) { if (e.code !== 'ENOENT') throw new Error('Could not read ' + file + ' (' + e.message + '). Fix it, then try again.'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+  for (const [k, v] of Object.entries(patch)) { delete data['dualcode.' + k]; if (v === undefined) delete data[k]; else data[k] = v; }
+  fs.mkdirSync(dualcodeHome, { recursive: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2) + '\n');
+  fs.renameSync(file + '.tmp', file);
+  return file;
+}
+
+module.exports = { saveOwn, loadConfig, parseJsonc, editorSettingsFiles, defaults, WORKSPACE_SAFE };

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.4
+
+- **`/connect`.** Pick a provider with ↑↓ or the mouse: Claude Code, Codex, Antigravity, Gemini CLI, Qwen Code, Copilot CLI, Cursor Agent, OpenCode, Aider or Ollama. DualCode installs it if it is missing (after you say yes), runs the CLI's own sign-in in your terminal, checks that it worked, lets you choose the model it runs, and adds it to the team. Pick a CLI you already have to add a second account; it signs in to its own folder and runs side by side with the first. A connected account opens a menu: sign in again, change its model, turn it off, or remove it. The welcome card points to it.
+- **Every command is a menu.** `/help` lists every command and runs the one you pick. `/agents` sets who goes first in each role. `/config` changes settings with ←→ and saves as you go. `/login`, `/eco`, `/mode`, `/memory` and `/doctor` (which offers to install or sign in what is missing) open menus too; `/undo`, `/close` and `/approve` ask before they act.
+- **Menus take keys that arrive together** (key repeat, fast typing), show the whole note of the chosen row in a narrow window, and give the terminal back cleanly after another CLI used it.
+- Settings changed in the terminal are saved in `~/.dualcode/settings.json`.
+
 ## 1.1.3
 
 Everything in 1.1.2, with the terminal binaries built this time.

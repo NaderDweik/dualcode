@@ -180,6 +180,8 @@ function findAllCli(command, extraDirs = []) {
   return found;
 }
 const findCli = (command, extraDirs) => findAllCli(command, extraDirs)[0] || '';
+// After installing a CLI: look on disk again instead of trusting the cached "not found".
+const forgetCli = () => { binCache.clear(); checkCache.clear(); };
 
 function envFor(profile) {
   const env = { ...process.env, ...profile.env };
@@ -243,4 +245,4 @@ async function resolveCli(command, cli, env = process.env, opts) {
   return first;
 }
 
-module.exports = { cleanEffort, defaultList, availableProfiles, checkCli, resolveCli, findAllCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };
+module.exports = { forgetCli, cleanEffort, defaultList, availableProfiles, checkCli, resolveCli, findAllCli, ROLES, CLIS, CLI_INFO, DEFAULT_PROFILES, profiles, roleChains, roleEfforts, family, findCli, envFor, expandHome };

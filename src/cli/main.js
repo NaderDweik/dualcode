@@ -137,9 +137,9 @@ async function main(argv, io = {}, deps = {}) {
   const store = createFileStore(path.join(dir, 'projects', key + '.json'));
   const global = createFileStore(path.join(dir, 'global.json'));
   const lockFile = path.join(dir, 'projects', key + '.lock');
-  const mutating = cmd !== 'status';
-  if (mutating && !takeLock(lockFile)) { stderr.write('DualCode is already running in this folder in another terminal.\n'); return 3; }
-  const release = () => { if (mutating) try { if (Number(fs.readFileSync(lockFile, 'utf8')) === process.pid) fs.rmSync(lockFile, { force: true }); } catch {} };
+  // The folder is locked only while a command changes it, so several sessions can stay open side by side.
+  const release = () => { try { if (Number(fs.readFileSync(lockFile, 'utf8')) === process.pid) fs.rmSync(lockFile, { force: true }); } catch {} };
+  const BUSY = 'DualCode is working in this folder in another terminal. Wait for it to finish, then try again.';
 
   // ——— output ———
   const labels = new Map(cfg.profiles.map(p => [p.id, p.label]));
@@ -233,6 +233,9 @@ async function main(argv, io = {}, deps = {}) {
   // One command: run, chat, resume, approve, undo, close or status. Returns the exit code.
   async function exec(what, text = '') {
     stopping = false; seenErrors.length = 0; began = Date.now(); team.lead = ''; team.step.clear();
+    const locks = what !== 'status';
+    if (locks && !takeLock(lockFile)) { print([c.yellow('! ' + BUSY)]); return 3; }
+    store.reload?.(); global.reload?.();
     try {
       if (what === 'status') return await status(engine, cwd, conf, { print, c });
       if (what === 'undo') { await engine.undo(cwd); return 0; }
@@ -274,7 +277,7 @@ async function main(argv, io = {}, deps = {}) {
     } catch (e) {
       print([c.red('✖ ' + (e.message || e))]);
       return 1;
-    } finally { clearStatus(); }
+    } finally { clearStatus(); if (locks) release(); }
   }
 
   try {

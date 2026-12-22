@@ -18,7 +18,9 @@ function createFileStore(file, seed = {}) {
   return {
     get: (k, d) => (k in data && data[k] !== undefined ? JSON.parse(JSON.stringify(data[k])) : d),
     update: async (k, v) => { if (v === undefined) delete data[k]; else data[k] = JSON.parse(JSON.stringify(v)); save(); },
-    all: () => JSON.parse(JSON.stringify(data))
+    all: () => JSON.parse(JSON.stringify(data)),
+    // Re-read the file: another process (a second terminal) may have written it since.
+    reload: () => { const fresh = readJson(file, {}) || {}; for (const k of Object.keys(data)) delete data[k]; Object.assign(data, fresh); }
   };
 }
 module.exports = { createFileStore, writeAtomic, readJson };

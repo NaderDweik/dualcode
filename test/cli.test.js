@@ -109,13 +109,22 @@ test('main: runs a task through the engine, prints the log, releases the lock', 
   assert.ok(!fs.existsSync(path.join(home, 'projects', projectKey(cwd) + '.lock')), 'lock released');
 });
 
-test('main: a second run in the same folder is refused while the first holds the lock', async () => {
-  const home = tmp(), cwd = tmp(), err = sink();
-  fs.mkdirSync(path.join(home, 'projects'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'projects', projectKey(cwd) + '.lock'), String(process.ppid));
-  const code = await main(['-C', cwd, 'x'], { stdout: sink(), stderr: err, stdin: noStdin, env: { DUALCODE_HOME: home }, noSignals: true }, { createEngine: () => ({}) });
-  assert.strictEqual(code, 3);
-  assert.match(err.text, /already running in this folder/);
+test('main: a task waits its turn while another terminal works in the folder; idle sessions do not lock', async () => {
+  const home = tmp(), cwd = tmp(), out = sink();
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  const lock = path.join(home, 'projects', projectKey(cwd) + '.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, String(process.ppid));
+  let launched = 0;
+  const createEngine = () => ({ launch: async () => { launched++; }, view: () => ({ job: null }), isRunning: () => false, stop() {}, dispose() {} });
+  const io = { stdout: out, stderr: sink(), stdin: noStdin, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true };
+  assert.strictEqual(await main(['-C', cwd, 'fix it'], io, { createEngine }), 3);
+  assert.match(out.text, /working in this folder in another terminal/);
+  assert.strictEqual(launched, 0);
+  fs.rmSync(lock);
+  assert.strictEqual(await main(['-C', cwd, 'fix it'], io, { createEngine }), 0);
+  assert.strictEqual(launched, 1);
+  assert.ok(!fs.existsSync(lock), 'released after the task');
 });
 
 test('update: picks the asset, checks the checksum, swaps the file', async () => {

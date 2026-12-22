@@ -10,6 +10,11 @@ const MUTATING_OPENCODE_TOOLS = new Set(['bash', 'edit', 'write', 'patch', 'mult
 const MUTATING_GEMINI_TOOLS = new Set(['write_file', 'replace', 'edit', 'run_shell_command']);
 const MUTATING_AGY_TOOLS = new Set(['write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file', 'delete_file', 'run_command']);
 const AGY_EFFORT = /-(?:low|medium|high|xhigh|max)$/;
+// Headless agy cannot ask before a command, so it declines every one, and agy 1.6 then ends with an empty answer.
+// Let it run read-only checks and tests (alone or joined by &&); redirects, pipes, ; and $(…) still need approval.
+// The rule syntax (command(regex:…) under permissions.allow, passed with --settings) was checked against agy 1.6.2.
+const AGY_SAFE = '(?:git (?:diff|status|log|show)|(?:npm|pnpm|yarn|bun) (?:run )?test|node --test|pytest|go test|cargo test|ls|cat|head|tail|wc|grep|rg)(?: [^;&|`$<>]*)?';
+const AGY_SETTINGS = JSON.stringify({ permissions: { allow: ['command(regex:^' + AGY_SAFE + '(?: *&& *' + AGY_SAFE + ')*$)'] } });
 const LIMIT_TEXT = /usage limit|rate[_ -]?limit|limit reached|hit your .{0,20}limit|quota (?:exceeded|exhausted)|resource[_ ]exhausted|too many requests|ratelimiterror|\b429\b/i;
 // Google stopped serving Gemini CLI for personal accounts on 18 June 2026 and points users to Antigravity CLI.
 const RETIRED_TEXT = /no longer supported for Gemini Code Assist for individuals|migrate to (?:the )?Antigravity/i;
@@ -166,11 +171,12 @@ const gemini = {
 // Events: init {conversation_id, init.model}, step_update {step_index, state ACTIVE|DONE, step_type user_input|agent_response|tool|
 // error_message, text_delta, tool_name, tool_info.parameters/output/error, usage}, result {status SUCCESS|ERROR|…, response, error, usage}.
 const agyState = new WeakMap();
+const state = r => { let v = agyState.get(r); if (!v) agyState.set(r, v = { seen: new Set(), text: false }); return v; };
 const antigravity = {
   id: 'antigravity',
   args(p, { session, readOnly }) {
     const model = p.model ? (p.effort && !AGY_EFFORT.test(p.model) ? p.model + '-' + p.effort : p.model) : '';
-    return ['--output-format', 'stream-json', '--mode', readOnly ? 'plan' : 'accept-edits',
+    return ['--output-format', 'stream-json', '--mode', readOnly ? 'plan' : 'accept-edits', '--settings', AGY_SETTINGS,
       ...(model ? ['--model', model] : p.effort ? ['--effort', p.effort] : []), ...(session ? ['--conversation', session] : [])];
   },
   stdinPrompt: true,
@@ -178,17 +184,17 @@ const antigravity = {
     if (e.event === 'init') { if (e.conversation_id) r.session(e.conversation_id); if (e.init?.model) r.model(e.init.model); return; }
     const s = e.event === 'step_update' && e.step_update;
     if (s) {
-      if (s.step_type === 'agent_response' && typeof s.text_delta === 'string') r.delta(s.text_delta);
+      if (s.step_type === 'agent_response' && typeof s.text_delta === 'string') { r.delta(s.text_delta); if (s.text_delta.trim()) state(r).text = true; }
       if (s.usage) r.context(tokens(s.usage.input_tokens) + tokens(s.usage.cache_read_tokens));
       if (s.step_type === 'tool' && s.tool_name) {
-        let seen = agyState.get(r); if (!seen) agyState.set(r, seen = new Set());
+        const seen = state(r).seen;
         const id = String(s.step_index), prm = s.tool_info?.parameters || {}, first = !seen.has(id);
         seen.add(id);
         if (first) {
           if (s.tool_name === 'run_command') r.command(id, prm.CommandLine || prm.command || '');
           else r.tool(s.tool_name, prm.Path || prm.TargetFile || prm.AbsolutePath || prm.path || '');
         }
-        if (s.state === 'DONE') {
+        if (s.state === 'DONE' || s.state === 'ERROR') {
           const err = s.tool_info?.error;
           if (s.tool_name === 'run_command') r.commandEnd(id, String(s.tool_info?.output || err?.message || ''), null, !!err);
           if (MUTATING_AGY_TOOLS.has(s.tool_name) && !err) r.touch();
@@ -199,7 +205,9 @@ const antigravity = {
     if (e.event === 'result' && e.result) {
       const u = e.result.usage || {};
       r.usage({ input: tokens(u.input_tokens), output: tokens(u.output_tokens), cacheRead: tokens(u.cache_read_tokens), cacheWrite: 0 });
-      if (e.result.status === 'SUCCESS') r.complete();
+      // agy reports SUCCESS with an empty answer when a declined command left it with nothing to say.
+      if (e.result.status === 'SUCCESS' && (String(e.result.response || '').trim() || state(r).text)) r.complete();
+      else if (e.result.status === 'SUCCESS') r.error('Antigravity CLI ended without an answer (a command it wanted to run was declined in headless mode).');
       else r.error(e.result.error || 'Antigravity CLI ended with status ' + (e.result.status || 'unknown') + '.');
     }
   }

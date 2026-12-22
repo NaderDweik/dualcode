@@ -4,9 +4,9 @@
 
 DualCode 1.0: the first stable release. Everything below, from 0.8 on, ships in it.
 
-- **Antigravity CLI (`agy`).** Google's successor to Gemini CLI for personal accounts is a first-class provider: plan, build, review and chat, live model list (`agy models`), effort levels, resume by conversation id. Tested end to end alone and in a mixed team (Claude leads, Antigravity builds, Codex reviews). It replaces Gemini in the default team.
+- **Antigravity CLI (`agy`).** Google's successor to Gemini CLI for personal accounts is a first-class provider: plan, build, review and chat, live model list (`agy models`), effort levels, resume by conversation id. Tested end to end alone and in a mixed team (Claude leads, Antigravity builds, Codex reviews). It replaces Gemini in the default team. Antigravity may run read-only checks and tests (`git diff`, `npm test`, …) during a step; anything else stays declined, and an empty answer after a declined command hands the step on instead of stalling.
 - **Gemini CLI retirement is explained.** When Google refuses a personal account ("no longer supported for Gemini Code Assist for individuals"), DualCode marks the account and points you to Antigravity instead of retrying.
-- **New README and images.**
+- **New README, images and GIFs**, including a "Tested on real accounts" table.
 
 - **Add a subscription in one click.** A **+** next to the account rings (and a card on the Usage tab) adds a second Claude or Codex account: its models are copied onto `~/.claude-2` (or `~/.codex-2`), placed after the originals in every role, and a sign-in terminal opens. Extra accounts show as C2, X2 and can be removed from their Usage card. **Other provider** adds any coding CLI the same way: Gemini, Cursor Agent, OpenCode, Copilot, Qwen, Aider, Ollama, LM Studio, or a custom command.
 

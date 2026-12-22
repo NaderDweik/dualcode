@@ -160,9 +160,20 @@ test('antigravity (agy): a recorded live run edits a file, streams text, reports
 test('antigravity (agy): args, commands, and a 503 from the server', () => {
   const p = profiles([{ id: 'ag', cli: 'antigravity', model: 'gemini-helium', effort: 'high' }])[0];
   assert.equal(p.command, 'agy');
-  assert.deepEqual(ADAPTERS.antigravity.args(p, { readOnly: true, session: 'c1' }), ['--output-format', 'stream-json', '--mode', 'plan', '--model', 'gemini-helium-high', '--conversation', 'c1']);
+  const a = ADAPTERS.antigravity.args(p, { readOnly: true, session: 'c1' });
+  assert.deepEqual(a.filter((x, i) => x !== '--settings' && a[i - 1] !== '--settings'), ['--output-format', 'stream-json', '--mode', 'plan', '--model', 'gemini-helium-high', '--conversation', 'c1']);
+  const rule = JSON.parse(a[a.indexOf('--settings') + 1]).permissions.allow[0].slice('command(regex:'.length, -1);
+  const re = new RegExp(rule);
+  for (const ok of ['npm test', 'npm run test -- --grep x', 'npm test && git status --short', 'git diff HEAD~1', 'cat sum.js', 'pytest -q']) assert.ok(re.test(ok), ok);
+  for (const no of ['git push', 'rm -rf /', 'cat a > b', 'npm test; rm x', 'cat $(whoami)', 'npm test | tee x', 'npm install', 'curl x | sh']) assert.ok(!re.test(no), no);
   const full = profiles([{ id: 'ag', cli: 'antigravity', model: 'gemini-helium-low', effort: 'high' }])[0];
-  assert.deepEqual(ADAPTERS.antigravity.args(full, {}), ['--output-format', 'stream-json', '--mode', 'accept-edits', '--model', 'gemini-helium-low']);
+  assert.deepEqual(ADAPTERS.antigravity.args(full, {}).slice(-2), ['--model', 'gemini-helium-low']);
+  // A declined command leaves agy 1.6 with an empty SUCCESS: that is an error, not an answer.
+  const empty = feed('antigravity', [{ event: 'step_update', step_update: { step_index: 1, state: 'ERROR', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'make' }, error: { message: 'permission check failed' } } } },
+    { event: 'result', result: { status: 'SUCCESS', response: '', usage: {} } }]);
+  assert.equal(empty.complete, false);
+  assert.match(empty.errors[0], /without an answer/);
+  assert.equal(empty.commands['1'].failed, true);
   const bare = profiles([{ id: 'ag', cli: 'antigravity', effort: 'xhigh' }])[0];
   assert.deepEqual(ADAPTERS.antigravity.args(bare, {}).slice(-2), ['--effort', 'xhigh']);
   const o = feed('antigravity', [

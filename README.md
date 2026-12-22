@@ -68,6 +68,8 @@ That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Ha
 - **Other provider** adds any coding CLI below, or a **custom command** for anything that reads a task on stdin.
 - **Overnight queue** and **background runs** that wait for plan resets and keep going.
 
+<p align="center"><img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/accounts.gif" alt="Adding a second Claude subscription and the Antigravity CLI from the panel" width="380"></p>
+
 ### Fits how you work
 - **@ mentions** for files, folders, symbols, your selection, git changes and problems. **Drag files** onto the task box.
 - **Project memory** (`.dualcode/memory.md`), **recipes** (`.dualcode/recipes/`) and **team presets** you can share.
@@ -91,11 +93,25 @@ That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Ha
 | Ollama (`ollama`) | [ollama.com](https://ollama.com) | From docs · reviews only |
 | LM Studio (local server) | [lmstudio.ai](https://lmstudio.ai) | From docs · reviews only |
 
-**Tested end to end** means a real task went through plan, build, review and final pass with that CLI alone, and in a mixed team (Claude leads, Antigravity builds, Codex reviews). **From docs** means the adapter follows the CLI's documented headless mode but has not been run against a live install yet.
+**Tested end to end** means a real task went through plan, build, review and final pass with that CLI, on a real account (see below). **From docs** means the adapter follows the CLI's documented headless mode but has not been run against a live install yet.
 
 \* Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026; [Antigravity CLI](https://antigravity.google/docs/cli) replaces it. If Gemini CLI refuses your account, DualCode says so and points you to Antigravity.
 
 Ollama and LM Studio answer in text only, so they review, check and chat at no plan cost but never build. Aider has no read-only mode, so it never plans or reviews.
+
+## Tested on real accounts
+
+1.0.0 was checked with real subscriptions, not only mocks. Each team got the same job: a small project whose test fails because of an off-by-one bug, and the prompt *"Fix the bug so `npm test` passes."* DualCode planned, built, reviewed and signed off on its own.
+
+| Team | CLI version | Result | Time |
+| --- | --- | --- | --- |
+| Claude Code only (Haiku in every role) | Claude Code 2.1.355 | Fixed, `npm test` passes | 28 s |
+| Codex only | codex-cli 0.179.0 | Fixed, `npm test` passes | 36 s |
+| Antigravity only (Gemini Helium, low effort) | agy 1.4.2 and 1.6.2 | Fixed, `npm test` passes | 35–41 s |
+| **Mixed: Claude leads, Antigravity builds, Codex reviews** | all of the above | Fixed, `npm test` passes | 42 s |
+| Gemini CLI on a personal Google account | gemini 0.74.1 | Refused by Google; DualCode explains it and moves on | 5 s |
+
+Also checked live: the Antigravity event stream and model list (`agy models`), a server-side 503 from Antigravity (reported, not retried forever), and Claude and Codex plan usage read live from each CLI during the runs. Behind that, 313 offline tests cover routing, limits, failover, resume, usage parsing, every CLI's stream format and the panel.
 
 ## Install details
 

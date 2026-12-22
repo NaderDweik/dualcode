@@ -3,7 +3,8 @@
 - Add a subscription (+ in header, Usage card), Other provider (any CLI or custom command), Remove on extra accounts.
 - Antigravity CLI (`agy`) adapter, checked against live agy 1.4.2; replaces Gemini in the default team. Gemini CLI's "no longer supported for individuals" answer is recognized and points to Antigravity.
 - Live end-to-end runs (failing test → fixed, tests pass): Claude 28 s, Codex 36 s, Antigravity 41 s, mixed (Claude lead, agy worker, Codex reviewer) 42 s. Gemini CLI refused by Google for personal accounts (expected). Cursor Agent, OpenCode, Copilot, Qwen, Aider, Ollama, LM Studio not installed here: not run live.
-- New README, docs/showcase images (scripts/showcase.js), re-recorded demo GIF.
+- agy 1.6.2: final pass returned an empty SUCCESS after a declined command. Fixed with a --settings allow rule for read-only checks/tests (live-tested: allowed chained npm test && git status; redirect stayed blocked) and empty-SUCCESS = error. Re-run: done in 35 s.
+- New README, docs/showcase images, docs/accounts.gif (scripts/showcase.js), re-recorded demo GIF.
 - Left for the user: publish to Open VSX (needs their token), upload VSIX to the VS Code Marketplace.
 
 # DualCode 0.8 — all 48 PM features (GOAT run, started 2026-12-22)

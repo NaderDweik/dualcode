@@ -444,3 +444,45 @@ test('session: entries that show nothing leave no blank lines; a run blocked on 
   assert.ok(!/\n\s*\n\s*\n\s*\n\s*\n/.test(out.text.slice(out.text.indexOf('blocked on approval') - 200)), 'no run of blank lines from hidden entries');
   assert.match(out.text, /A builder needed approval for this:[\s\S]*\$ systemd-run --version[\s\S]*Allow it with \/permissions, then \/resume/);
 });
+
+test('/resume lists earlier tasks and questions with title, status and time; picking one continues from it', async () => {
+  const commands = require('../src/cli/commands');
+  const now = Date.now(), seen = [];
+  const { ctx, printed } = menuCtx([opts => {
+    seen.push(...opts.rows);
+    return { row: opts.rows.find(r => r.label === 'Add a dark mode toggle') };
+  }], [{ id: 'haiku', cli: 'claude', model: 'haiku' }]);
+  ctx.recent = [];
+  let recalled = null;
+  Object.assign(ctx.engine, {
+    view: () => ({ job: null, canResume: false }),
+    history: () => [{ id: 'h1', goal: 'Add a dark mode toggle\nwith a system default', outcome: 'done', startedAt: now - 3 * 3600e3, endedAt: now - 3 * 3600e3 - 60e3, result: 'Added the toggle in Header.tsx.', files: ['src/Header.tsx'] },
+      { id: 'h0', goal: 'Fix the flaky login test', outcome: 'blocked', startedAt: now - 9 * 864e5, endedAt: now - 9 * 864e5 }],
+    log: () => [{ t: now - 60e3, kind: 'user', mode: 'direct', text: 'how does routing work?' }, { t: now - 50e3, kind: 'agent', text: 'Routing picks the account with room.' }],
+    recall: async (cwd, x) => { recalled = x; }
+  });
+  ctx.stdin = { isTTY: true, setRawMode() {} };
+  await commands.find('resume').run(ctx, '');
+  assert.deepStrictEqual(seen.map(r => r.label), ['how does routing work?', 'Add a dark mode toggle', 'Fix the flaky login test'], 'newest first, first line as the title');
+  assert.deepStrictEqual(seen.map(r => r.group), ['Today', 'Today', 'Older'].map((g, i) => i === 1 && new Date(now - 3 * 3600e3 - 60e3).getDate() !== new Date(now).getDate() ? 'Yesterday' : g));
+  assert.match(seen[1].note, /^Done · 3h ago · 1 file$/);
+  assert.match(seen[0].note, /Answered · 1m ago · chat/);
+  assert.match(recalled.text, /Earlier task: Add a dark mode toggle[\s\S]*Header\.tsx/);
+  assert.match(ctx.recent[0].text, /earlier conversation/);
+  assert.ok(printed.some(l => /Continuing from here/.test(l)));
+});
+
+test('panel: a picked package opens to show what its agent is doing, and the panel fits the window', () => {
+  const tui = require('../src/cli/tui');
+  const c = require('../src/cli/render').palette(false);
+  const pk = Array.from({ length: 8 }, (_, i) => ({ goal: 'Package ' + (i + 1), status: 'pending', running: i === 2, tail: i === 2 ? 'Reading a.js\n$ npm test\nok 3' : '' }));
+  const view = { job: { workflow: { phase: 'work', packages: pk } } };
+  const state = { step: new Map([[2, { profile: 'haiku', builder: 'haiku' }]]), lead: '' };
+  const closed = tui.panel(view, state, { c, cols: 90, sel: 2 });
+  assert.match(closed.find(r => r.includes('Package 3')), /^❯ .*⏎ open/);
+  const open = tui.panel(view, state, { c, cols: 90, sel: 2, open: 2 });
+  assert.ok(open.some(r => /│ \$ npm test/.test(r)) && open.some(r => /│ built by haiku/.test(r)), open.join('\n'));
+  assert.strictEqual(open.pkRow[open.findIndex(r => /│ ok 3/.test(r))], 2, 'detail rows belong to their package (for clicks)');
+  const small = tui.panel(view, state, { c, cols: 90, sel: 2, open: 2, maxRows: 10 });
+  assert.ok(small.length <= 10 && small.some(r => /│ ok 3/.test(r)), 'too tall: far packages go first, the open one stays');
+});

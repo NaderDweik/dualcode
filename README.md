@@ -75,7 +75,9 @@ In a session, the same keys as Claude Code work:
 | `!` | run a shell command in the project |
 | `#` | save a rule to `.dualcode/RULES.md`; every agent reads it |
 | Shift+Tab | switch mode: auto, team, plan (approve before building), chat |
-| Esc | interrupt a running task (`/resume` continues it) |
+| typing during a run | a note the team reads at its next step; commands wait until the run ends |
+| ↑↓ / click during a run | pick an agent; ⏎ or a second click shows what it is doing |
+| Esc | close the agent view, then interrupt a running task (`/resume` picks a conversation to continue) |
 | `\` Enter, Alt+Enter | new line; pastes stay one message |
 
 Small talk like "hi" is answered by the cheapest Claude model with no tools loaded (about 1k tokens). Questions get one model's answer; tasks go to the team.
@@ -230,7 +232,7 @@ Other settings: `dualcode.approvePlan`, `dualcode.reviewBeforeApply`, `dualcode.
 Plain JavaScript and the VS Code API, no runtime dependencies.
 
 ```sh
-npm test          # 338 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
+npm test          # 340 offline tests: routing, limits, failover, resume, usage parsing, every CLI's stream, the panel, the terminal command
 npm run check     # syntax check
 npm run package   # builds the VSIX with @vscode/vsce
 node bin/dualcode.js --help   # the terminal command, from source

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.6
+
+- **Type while the team works**, as in Claude Code. The input box stays under the live panel. A message goes to the team as a note that its next step reads, so you can correct course without stopping. Pick an agent first and the note goes to that agent only. Commands (`/usage`, `!ls` and the rest) wait in a queue and run when the task is done.
+- **See what each agent is doing.** ↑↓ or a click picks an agent in the live panel; ⏎ or a second click opens it: the whole goal, who builds and reviews it, the files it touched and the latest of what it is writing or running. Esc closes it; Esc again interrupts the run.
+- **`/resume` lets you choose.** It lists the open task and your earlier tasks and questions in this folder, newest first, with their title, result and time (Today, Yesterday, This week, Older), and you can type to filter. The open task continues where it stopped; an earlier one comes back as context, with a short recap, and your next message continues from it.
+- Fixed: Esc while a run was on screen sometimes waited for the next key, so Esc followed by `/` was read as Alt+/.
+
 ## 1.1.5
 
 - **Commands a builder needs are no longer a dead end.** Claude Code builders run headless, so a command that needs approval was refused and the task ended "Blocked". Now DualCode shows the refused commands and asks, like Claude Code: allow these, allow every shell command, or not now. Allowing saves the rule and continues the task by itself. When a task finished anyway, the same question allows the command for the next task.

@@ -634,6 +634,13 @@ function createEngine(deps) {
     emit('state');
   }
 
+  // /resume on an earlier conversation: its summary becomes the handoff, so the next message continues from it.
+  async function recall(cwd, { title, text }) {
+    await store.update(k.memory(cwd), { summary: String(text || '').slice(0, 6000), native: null, updated: now() });
+    log(cwd, { kind: 'notice', text: 'Continuing from: ' + String(title || '').slice(0, 120) });
+    emit('state');
+  }
+
   async function forgetHistory(cwd) {
     await store.update(k.history(cwd), []);
     emit('history', { cwd });
@@ -674,7 +681,7 @@ function createEngine(deps) {
   }
 
   return {
-    launch, schedule, approve, revise, close, undo, forget, refreshUsage, view, forgetHistory,
+    launch, schedule, approve, revise, close, undo, forget, recall, refreshUsage, view, forgetHistory,
     history: cwd => store.get(k.history(cwd), []),
     log: cwd => store.get(k.log(cwd), []),
     // For feature modules: add log lines, read the job, keep per-folder data.

@@ -126,29 +126,56 @@ const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.
 const short = label => String(label || '').replace(/^Claude /, '');
 
 // state: { lead, step: Map(index → { profile, phase }) } from route entries; view from engine.view(cwd).
-function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id }) {
+// The live panel. sel: the package picked with ↑↓ or a click (-1: none); open: the one shown in full, with what its
+// agent is doing now. maxRows keeps it on screen. The returned rows carry pkRow: the package each row belongs to.
+const tui_plain = s => String(s).replace(/\x1b\[[0-9;]*m/g, '').trim();
+function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id, sel = -1, open = -1, maxRows = 0 }) {
   const spin = star(tick, c);
   const job = view?.job, w = job?.workflow;
   const t = c.gray(' (' + clock(elapsed) + (state.tokens ? ' · ↓ ' + compact(state.tokens) + ' tokens' : '') + ' · esc to interrupt)');
-  const rows = [];
-  if (!w) { rows.push(spin + ' ' + shimmer('Thinking…', tick, c) + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + t); return rows.map(r => truncate(r, cols - 1)); }
+  const rows = [], pkRow = [];
+  const add = (r, i = -1) => { rows.push(r); pkRow.push(i); };
+  const done_ = out => { const r = out.map(x => truncate(x, cols - 1)); r.pkRow = pkRow; return r; };
+  if (!w) { add(spin + ' ' + shimmer('Thinking…', tick, c) + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + t); return done_(rows); }
   const pk = w.packages || [];
   const verified = pk.filter(p => p.status === 'done' || p.verified).length;
   const live = pk.filter(p => p.running);
   const title = w.phase === 'plan' ? 'Planning' : w.phase === 'final' ? 'Final pass' : w.phase === 'approve' ? 'Plan ready' : live.length && live.every(p => p.phase === 'review') ? 'Reviewing' : 'Building';
   const who = (w.phase === 'plan' || w.phase === 'final') && state.lead ? c.gray(' · ' + label(state.lead)) : '';
-  rows.push(spin + ' ' + shimmer(title + '…', tick, c) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
-  if (pk.length) rows.push('  ' + progress(verified, pk.length, c, Math.min(40, cols - 6)));
-  const goalCols = Math.max(8, Math.min(120, cols - 34));
+  add(spin + ' ' + shimmer(title + '…', tick, c) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
+  if (pk.length) add('  ' + progress(verified, pk.length, c, Math.min(40, cols - 6)));
+  const goalCols = Math.max(8, Math.min(120, cols - 34 - (sel >= 0 ? 8 : 0))); // a picked row also says "⏎ open"
+  // Room for the open package's detail: whatever the rows above, the package list and two spare lines leave.
+  const room = maxRows ? Math.max(3, maxRows - rows.length - pk.length - 1) : 14;
   pk.forEach((p, i) => {
     const done = p.status === 'done' || p.verified, step = state.step.get(i);
     const icon = done ? c.green('✓') : p.running ? c.accent(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
     const doing = p.running ? (p.phase === 'review' ? 'reviewing' : 'building') : done ? 'done' : p.failures ? 'retrying' : 'waiting';
     const by = step?.profile ? short(label(step.profile)) : '';
     const goal = String(p.goal).replace(/`/g, '');
-    rows.push('  ' + icon + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + pad(truncate(done ? c.gray(goal) : goal, goalCols), goalCols) + '  ' + c.gray([by, doing].filter(Boolean).join(' · ')));
+    const mark = i === sel ? c.accent('❯') : ' ';
+    const text = i === sel ? c.bold(truncate(goal, goalCols)) : truncate(done ? c.gray(goal) : goal, goalCols);
+    add(mark + ' ' + icon + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + pad(text, goalCols) + '  ' + c.gray([by, doing].filter(Boolean).join(' · ')) + (i === sel && i !== open ? c.gray('  ⏎ open') : ''), i);
+    if (i !== open) return;
+    // The open package: its whole goal, who has it, and the latest of what its agent wrote or ran.
+    const inner = Math.max(20, cols - 10), bar = c.accent('│ ');
+    const meta = c.gray([step?.builder ? 'built by ' + short(label(step.builder)) : by ? 'with ' + by : p.running ? '' : done ? '' : 'not started yet',
+      step?.reviewer ? 'reviewed by ' + short(label(step.reviewer)) : '', p.files?.length ? p.files.slice(0, 4).join(', ') + (p.files.length > 4 ? ' …' : '') : ''].filter(Boolean).join(' · '));
+    const detail = [...wrap(goal, inner, '', ''), ...(tui_plain(meta) ? [meta] : [])];
+    if (p.check) detail.push(c.gray('check: ') + truncate(String(p.check), inner - 7));
+    const activity = String(p.tail || p.report || '').split('\n').map(l => l.replace(/\s+$/, '')).filter(l => l.trim());
+    if (activity.length) { detail.push(c.gray(p.running ? 'now:' : 'last:')); detail.push(...activity.slice(-Math.max(1, room - detail.length)).map(l => c.gray(truncate(l, inner)))); }
+    else detail.push(c.gray(p.running ? 'Starting…' : done ? 'Finished.' : 'Waits for its turn.'));
+    for (const l of detail.slice(-room)) add('      ' + bar + l, i);
   });
-  return rows.map(r => truncate(r, cols - 1));
+  // Too tall for the window: drop finished and waiting rows far from the picked one first, keeping the header.
+  while (maxRows && rows.length > maxRows) {
+    const far = pkRow.map((i, r) => ({ i, r })).filter(x => x.i >= 0 && x.i !== sel && x.i !== open && !pk[x.i].running);
+    if (!far.length) { rows.splice(maxRows); pkRow.splice(maxRows); break; }
+    const drop = far.sort((a, b) => Math.abs(b.i - (sel < 0 ? 0 : sel)) - Math.abs(a.i - (sel < 0 ? 0 : sel)))[0].r;
+    rows.splice(drop, 1); pkRow.splice(drop, 1);
+  }
+  return done_(rows);
 }
 
 const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n || 0));

@@ -16,7 +16,7 @@ const { keys } = require('./editor');
 // rows: [{ group?, label, note?, efforts?: [], effort?, current?, value }]. Resolves { row, effort } or null.
 // verbs: words for the key hint, { value: 'effort', enter: 'pick' }. A row may set tone ('red', 'green', …) for its label.
 // start: the row to begin on. onValue(row, value): called as ←→ changes a row's value (for menus that save at once).
-function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, start, onValue }) {
+function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, start, onValue, labelMax = 0 }) {
   const vWord = verbs.value || 'effort', eWord = verbs.enter || 'pick', hasValues = rows.some(r => r.efforts?.length > 1);
   return new Promise(resolve => {
     let sel = Number.isInteger(start) ? start : Math.max(0, rows.findIndex(r => r.current)), query = '', drawn = 0, done = false;
@@ -37,7 +37,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
       const map = [], eff = [];
       const out = ['', tui.truncate(' ' + head + ' '.repeat(Math.max(2, W - 1 - tui.width(head) - tui.width(keys))) + c.gray(keys), W)];
       out.push(c.gray(' ' + '─'.repeat(W - 2)));
-      const labelW = Math.min(W >= 90 ? 34 : 26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
+      const labelW = Math.min(labelMax ? Math.max(20, Math.min(labelMax, W - 30)) : W >= 90 ? 34 : 26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
       // Show a window of rows around the selection when the list is taller than the screen.
       const room = Math.max(4, (maxRows || (stdout.rows || 30)) - 8);
       const lines = [];

@@ -155,15 +155,20 @@ async function main(argv, io = {}, deps = {}) {
   const live = !!stderr.isTTY && !flags.json;
   const cols = () => Math.max(20, (stdout.columns || stderr.columns || 100));
   // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
-  let panelRows = 0;
-  const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelRows > 1 ? '\x1b[' + (panelRows - 1) + 'A' : '') + '\x1b[J'); panelRows = 0; } };
+  // panelAt: the row of the block the cursor was left on (the last row, or the caret in the input box under the panel).
+  let panelRows = 0, panelAt = 0;
+  const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelAt ? '\x1b[' + panelAt + 'A' : '') + '\x1b[J'); panelRows = 0; panelAt = 0; } };
+  // While a run is on screen the session can add an input box under the panel and pick a package to open.
+  // footer() → { lines, caretRow, caretCol }; pkRows maps each block row to its package for clicks; top is the
+  // block's first screen row (from the cursor-position reply), 0 when unknown.
+  const liveUI = { footer: null, sel: -1, open: -1, pkRows: [], top: 0, mouse: false, at: () => panelAt, redraw: () => {} };
   // Everything printed is kept (the last 4000 lines) so a resize can repaint the screen cleanly.
   const transcript = [];
   const keep = lines => { transcript.push(...lines); if (transcript.length > 4000) transcript.splice(0, transcript.length - 4000); };
   const print = lines => { if (!lines.length) return; clearStatus(); keep(lines); stdout.write(lines.join('\n') + '\n'); };
   // A function in the transcript is drawn again at the new width (the welcome card).
   const flat = () => transcript.flatMap(x => (typeof x === 'function' ? x() : [x]));
-  const repaint = () => { panelRows = 0; const all = flat(); stdout.write('\x1b[2J\x1b[3J\x1b[H' + (all.length ? all.join('\n') + '\n' : '')); };
+  const repaint = () => { panelRows = 0; panelAt = 0; const all = flat(); stdout.write('\x1b[2J\x1b[3J\x1b[H' + (all.length ? all.join('\n') + '\n' : '')); };
   print.live = fn => { transcript.push(fn); const lines = fn(); if (!lines.length) return; clearStatus(); stdout.write(lines.join('\n') + '\n'); };
   print.remember = fn => transcript.push(fn);
   print.reset = () => { transcript.length = 0; repaint(); };
@@ -236,13 +241,22 @@ async function main(argv, io = {}, deps = {}) {
   if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigterm); process.on('SIGHUP', onSigterm); }
 
   let tick = 0, began = Date.now();
-  const timer = live ? setInterval(() => {
+  const drawLive = (advance = false) => {
     if (!engine.isRunning()) { clearStatus(); return; }
-    const rows = ['', ...tui.panel(engine.view(cwd), team, { tick: tick++, elapsed: Date.now() - began, c, cols: cols(), label })];
+    const f = liveUI.footer ? liveUI.footer() : null;
+    const height = Math.max(8, (stdout.rows || stderr.rows || 40) - 1 - (f ? f.lines.length : 0));
+    const p = tui.panel(engine.view(cwd), team, { tick: advance ? tick++ : tick, elapsed: Date.now() - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1 });
+    const rows = ['', ...p];
+    liveUI.pkRows = [-1, ...(p.pkRow || [])];
     clearStatus();
-    stderr.write(rows.join('\n'));
-    panelRows = rows.length;
-  }, 100) : null;
+    let at = rows.length - 1;
+    if (f) { at = rows.length + f.caretRow; rows.push(...f.lines); }
+    const up = rows.length - 1 - at;
+    stderr.write(rows.join('\n') + (up ? '\x1b[' + up + 'A' : '') + (f ? '\r' + (f.caretCol ? '\x1b[' + f.caretCol + 'C' : '') : '') + (liveUI.mouse ? require('./mouse').ASK_POSITION : ''));
+    panelRows = rows.length; panelAt = at;
+  };
+  liveUI.redraw = () => drawLive(false);
+  const timer = live ? setInterval(() => drawLive(true), 100) : null;
 
   const finish = code => {
     if (timer) clearInterval(timer);
@@ -359,7 +373,7 @@ async function main(argv, io = {}, deps = {}) {
       reload: () => { conf = loadConfig(cwd, { env, dualcodeHome: home(env) }); return settingsNow(); },
       conf: () => conf
     };
-    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }));
+    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI }));
     if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
@@ -456,7 +470,7 @@ const modeLines = (m, c) => { const [name, what, col] = MODE_TEXT[m]; const n = 
 const MODE_LINE = Object.fromEntries(Object.keys(MODE_TEXT).map(m => [m, c => modeLines(m, c)[1]]));
 const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "/connect" to add a provider', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides }) {
+async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI = null }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
   let armed = false, leaving = false, turn = 0;
@@ -485,16 +499,110 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     return parts.length ? [parts.map(p => p[0]).join(c.gray(' · ')), parts.map(p => p[1]).join(c.gray(' · '))] : [''];
   };
 
-  // Esc or Ctrl-C while something runs: stop it at the next saved step.
-  const whileRunning = async fn => {
+  // Messages typed while something runs that wait for it to finish (commands, shell lines, the next chat message).
+  const queued = [];
+  // While something runs the input stays live, as in Claude Code: text goes to the team as a note (to the package picked
+  // with ↑↓ or a click, else to the whole team) and reaches it at its next step; commands queue until the run ends.
+  // ↑↓ with an empty input pick a package, ⏎ opens it to show what its agent is doing; esc closes it, then interrupts.
+  const whileRunning = async (fn, { input = true } = {}) => {
     const raw = !!stdin.isTTY && typeof stdin.setRawMode === 'function';
     const ctl = new AbortController();
-    const onKey = d => { const k = String(d); if (k === '\x1b' || k === '\x03') { ctl.abort(); interrupt(k === '\x03'); } };
+    const ui = input && raw && liveUI ? liveUI : null;
+    const mouse = require('./mouse');
+    const model = ui ? editor.createModel({ history, suggest: commands.suggest(cwd) }) : null;
+    const twice = mouse.clicker();
+    let held = '', heldTimer = null;
+    const pasteState = { paste: null };
+    const packages = () => engine.view(cwd).job?.workflow?.packages || [];
+    const stop = hard => { ctl.abort(); interrupt(hard); };
+    const send = text => {
+      history.push(text);
+      if (text.startsWith('#')) {
+        const rule = text.replace(/^#+\s*/, '');
+        if (rule) { commands.remember(cwd, rule); print([c.cyan('  # ') + rule + c.gray('  · saved to .dualcode/RULES.md')]); }
+        return;
+      }
+      const job = engine.live?.(cwd);
+      if (job?.workflow && !text.startsWith('/') && !text.startsWith('!')) {
+        const index = ui.sel >= 0 && job.workflow.packages[ui.sel] ? ui.sel : null;
+        job.notes = (job.notes || []).filter(n => !n.done).concat({ text: text.slice(0, 2000), index, at: Date.now() }).slice(-20);
+        print([c.accent('  ↳ ') + c.gray('Note for ' + (index == null ? 'the team' : 'package ' + (index + 1)) + ': ') + tui.truncate(text, cols() - 30) + c.gray('  · its next step reads it')]);
+        return;
+      }
+      queued.push(text);
+      print([c.gray('  ⧗ Queued: ') + tui.truncate(text, cols() - 30) + c.gray('  · runs when this is done')]);
+    };
+    const pick = dir => {
+      const n = packages().length;
+      if (!n) return false;
+      ui.sel = ui.sel < 0 ? (dir > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, ui.sel + dir));
+      if (ui.open >= 0) ui.open = ui.sel;
+      return true;
+    };
+    const onToken = k => {
+      const name = k.name || (k.seq ? editor.SEQ[k.seq] : '') || ({ '\r': 'enter', '\x03': 'ctrl-c' })[k.ch] || '';
+      const empty = !model.m.text, listOpen = model.m.listOpen && model.m.list?.length;
+      if (name === 'escape') {
+        if (!empty || listOpen) { model.press(k); return; }
+        if (ui.open >= 0) { ui.open = -1; return; }
+        if (ui.sel >= 0) { ui.sel = -1; return; }
+        stop(false); return;
+      }
+      if (empty && !listOpen && (name === 'up' || name === 'down') && pick(name === 'down' ? 1 : -1)) return;
+      if (empty && name === 'enter' && ui.sel >= 0) { ui.open = ui.open === ui.sel ? -1 : ui.sel; return; }
+      const r = model.press(k);
+      if (r?.interrupt) stop(true);
+      else if (r?.submit !== undefined && r.submit.trim()) send(r.submit.trim());
+    };
+    const onMouse = e => {
+      if ((e.button === 'up' || e.button === 'down') && e.press) return pick(e.button === 'down' ? 1 : -1);
+      if (e.button !== 'left' || !e.press || !ui.top) return false;
+      const i = ui.pkRows[e.y - ui.top];
+      if (!Number.isInteger(i) || i < 0) return false;
+      // A click picks the package; a second click (or a click on the picked one) opens or closes it.
+      if (twice(i) || ui.sel === i) ui.open = ui.open === i ? -1 : i;
+      ui.sel = i;
+      return true;
+    };
+    const onKey = d => {
+      if (!ui) { const k = String(d); if (k === '\x1b' || k === '\x03') stop(k === '\x03'); return; }
+      // Mouse reports and position replies come whole; take them out first so they never join a held key.
+      const parsed = mouse.parse(String(d));
+      if (parsed.position) ui.top = parsed.position.row - ui.at();
+      for (const e of parsed.mouse) onMouse(e);
+      if (!parsed.rest) { if (parsed.mouse.length) ui.redraw(); return; }
+      clearTimeout(heldTimer);
+      let data = held + parsed.rest; held = '';
+      // A key's escape sequence can arrive in two reads; hold a lone tail briefly (a lone Esc still interrupts).
+      if (data && /\x1b(?:\[[<0-9;]*|O)?$/.test(data) && !pasteState.paste) {
+        const cut = data.lastIndexOf('\x1b');
+        held = data.slice(cut); data = data.slice(0, cut);
+        heldTimer = setTimeout(() => { const h = held; held = ''; for (const k of editor.keys(h, pasteState)) onToken(k); ui.redraw(); }, 40);
+      }
+      if (data) for (const k of editor.keys(data, pasteState)) onToken(k);
+      ui.redraw();
+    };
     let rt = null;
-    const onResize = () => { clearTimeout(rt); rt = setTimeout(repaint, 60); };
+    const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { repaint(); ui?.redraw(); }, 60); };
+    if (ui) {
+      Object.assign(ui, { sel: -1, open: -1, top: 0, mouse: true });
+      ui.footer = () => {
+        const n = packages().length, team = !!engine.live?.(cwd)?.workflow;
+        const hint = ui.open >= 0 ? ['↑↓ other agents · ⏎ close · esc close', 'esc close'] : n ? ['↑↓ pick an agent · ⏎ open · type to message the team · esc interrupt', '↑↓ agents · esc interrupt', 'esc interrupt']
+          : team ? ['type to message the team · esc interrupt', 'esc interrupt'] : ['type to queue a message · esc interrupt', 'esc interrupt'];
+        return editor.render(model, { c, cols: cols(), prompt: '❯ ', accent: 'gray',
+          placeholder: ui.sel >= 0 ? 'Message package ' + (ui.sel + 1) + '…' : team ? 'Message the team…' : 'Queue a message…',
+          status: hint.map(h => c.gray('  ' + h)), right: [''] });
+      };
+      stdout.write('\x1b[?2004h' + mouse.ON);
+    }
     if (raw) { stdin.setRawMode(true); stdin.on('data', onKey); stdin.resume(); }
     stdout.on?.('resize', onResize);
-    try { return await fn(ctl.signal); } finally { clearTimeout(rt); stdout.off?.('resize', onResize); if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); } }
+    try { return await fn(ctl.signal); } finally {
+      clearTimeout(rt); clearTimeout(heldTimer); stdout.off?.('resize', onResize);
+      if (ui) { ui.footer = null; ui.mouse = false; ui.sel = -1; ui.open = -1; ui.top = 0; stdout.write(mouse.OFF + '\x1b[?2004l'); }
+      if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); }
+    }
   };
   const lastAnswer = () => { const log = engine.log?.(cwd) || []; for (let i = log.length - 1; i >= 0; i--) if (log[i].kind === 'agent' || log[i].kind === 'result') return log[i].text; return ''; };
   // A run that stopped on calls needing approval: show them, offer to allow them, and continue when allowed.
@@ -519,7 +627,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     const route = state.mode === 'chat' ? 'chat' : state.mode === 'team' || state.mode === 'plan' ? 'run' : tui.intent(text);
     if (route === 'small' && quick) {
       const t0 = Date.now();
-      const r = await whileRunning(signal => quick(text, recent, signal, state.pick));
+      const r = await whileRunning(signal => quick(text, recent, signal, state.pick), { input: false });
       totals.ms += Date.now() - t0;
       if (r) { totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
     }
@@ -527,6 +635,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   };
 
   const ctx = {
+    recent,
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
@@ -568,7 +677,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
 
   for (;;) {
     if (leaving) { print([c.gray('  Bye.')]); return 0; }
-    const got = await readOne();
+    const got = queued.length ? { line: queued.shift() } : await readOne();
     if (got.eof) { print([c.gray('  Bye.')]); return 0; }
     if (got.interrupt) {
       if (got.had) { armed = false; continue; }

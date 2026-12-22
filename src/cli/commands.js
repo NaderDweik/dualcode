@@ -199,10 +199,32 @@ const COMMANDS = [
     ctx.print(['', '  ' + c.bold('Plan') + c.gray(' · ' + pk.length + ' packages'), ...pk.map((p, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
     if (await sure(ctx, 'Build this plan?', 'Build it', pk.length + ' packages, built and reviewed', 'green')) return ctx.exec('approve');
   } },
-  { name: 'resume', group: 'Task', desc: 'Continue the open task', run: ctx => {
+  { name: 'resume', args: '[search]', group: 'Task', desc: 'Pick a conversation to continue', run: async (ctx, arg) => {
+    const c = ctx.c, list = conversations(ctx);
     const v = ctx.engine.view(ctx.cwd);
-    if (!v.canResume) { ctx.print([ctx.c.gray(v.job?.awaitingApproval ? '  The plan is waiting for /approve.' : '  Nothing to resume.')]); return; }
-    return ctx.exec('resume');
+    if (!interactive(ctx)) {
+      if (v.canResume) return ctx.exec('resume');
+      ctx.print(list.length ? ['', ...list.slice(0, 12).map(x => '  ' + tui.pad(ago(x.t), 12) + x.title + c.gray('  ' + x.status)), ''] : [c.gray('  Nothing to resume yet.')]);
+      return;
+    }
+    if (!list.length) { ctx.print([c.gray('  Nothing to resume yet. Your tasks and questions show up here.')]); return; }
+    const q = String(arg || '').toLowerCase();
+    const rows = list.filter(x => !q || x.title.toLowerCase().includes(q)).map(x => ({ group: x.open ? 'Open' : day(x.t), label: x.title, current: !!x.open,
+      note: [x.status, ago(x.t), x.files ? x.files + ' file' + (x.files === 1 ? '' : 's') : '', x.kind === 'chat' ? 'chat' : ''].filter(Boolean).join(' · '), value: x }));
+    const got = await ask(ctx, { title: 'Resume a conversation', rows, verbs: { enter: 'resume' }, labelMax: 70,
+      hint: 'The open task continues where it stopped. An earlier one comes back as context: your next message picks up from it.' });
+    if (!got) return;
+    const x = got.row.value;
+    if (x.open) {
+      if (v.job?.awaitingApproval) return find('approve').run(ctx, '');
+      return ctx.exec('resume');
+    }
+    await ctx.engine.recall(ctx.cwd, { title: x.title, text: x.handoff });
+    if (ctx.recent) ctx.recent.push({ role: 'user', text: 'Context from an earlier conversation in this folder:\n' + x.handoff.slice(0, 2500) }, { role: 'assistant', text: 'Got it. I will continue from there.' });
+    const W = (ctx.cols?.() || 100);
+    ctx.print(['', '  ' + c.accent('↺ ') + c.bold(tui.truncate(x.title, W - 8)), c.gray('    ' + [x.status, ago(x.t)].filter(Boolean).join(' · ')),
+      ...(x.recap ? tui.markdown(x.recap.length > 1200 ? x.recap.slice(0, 1200) + '…' : x.recap, c, W - 2, '    ') : []),
+      '', c.gray('  Continuing from here. Your next message picks up from this conversation.'), '']);
   } },
   { name: 'undo', group: 'Task', desc: 'Restore the files the last task changed', run: async ctx => {
     const u = ctx.engine.view(ctx.cwd).undo || {};
@@ -291,6 +313,47 @@ const COMMANDS = [
 ];
 const GROUPS = ['Providers', 'Work', 'Task', 'Session', 'DualCode'];
 const sorted = () => COMMANDS.filter(k => !k.hidden).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+
+// /resume: every conversation in this folder, newest first. Tasks come from the task history (one record per task),
+// questions from the log (a question and the answers that follow it). The open task, if any, is marked open.
+function conversations(ctx) {
+  const v = ctx.engine.view(ctx.cwd), out = [];
+  const history = ctx.engine.history?.(ctx.cwd) || [];
+  const OUT = { done: 'Done', blocked: 'Blocked', stopped: 'Stopped', failed: 'Failed', closed: 'Closed' };
+  const openAt = v.job && (!v.job.finished || v.canResume || v.job.awaitingApproval) ? v.job : null;
+  if (openAt) out.push({ open: true, kind: 'task', title: firstLine(openAt.goal), t: Date.now(), status: v.job.awaitingApproval ? 'Plan waiting for you' : String(v.job.status || 'Stopped').replace(/\.$/, '') });
+  for (const h of history) {
+    if (openAt && firstLine(h.goal) === firstLine(openAt.goal) && h.outcome !== 'done') continue;
+    const files = (h.files || []).map(f => f.path || f);
+    out.push({ kind: 'task', title: firstLine(h.goal), t: h.endedAt || h.startedAt, status: OUT[h.outcome] || h.outcome || '', files: files.length, recap: h.result || '',
+      handoff: ['Earlier task: ' + h.goal, 'Outcome: ' + (h.outcome || ''), h.result ? 'Result:\n' + String(h.result).slice(0, 3000) : '',
+        files.length ? 'Files changed: ' + files.slice(0, 40).join(', ') : '', h.deferred?.length ? 'Left for later: ' + h.deferred.join('; ') : ''].filter(Boolean).join('\n') });
+  }
+  const log = ctx.engine.log?.(ctx.cwd) || [];
+  for (let i = 0; i < log.length; i++) {
+    const e = log[i];
+    if (e.kind !== 'user' || e.mode !== 'direct' || e.quick) continue;
+    const answers = [];
+    for (let j = i + 1; j < log.length && log[j].kind !== 'user'; j++) if (log[j].kind === 'agent' && !log[j].quick) answers.push(log[j].text);
+    const answer = answers.join('\n').trim();
+    out.push({ kind: 'chat', title: firstLine(e.text), t: e.t || 0, status: answer ? 'Answered' : 'No answer', recap: answer,
+      handoff: 'Earlier question: ' + e.text + (answer ? '\nAnswer:\n' + answer.slice(0, 3000) : '') });
+  }
+  return out.sort((a, b) => (b.open ? 1 : 0) - (a.open ? 1 : 0) || b.t - a.t).slice(0, 60);
+}
+const firstLine = t => String(t || '').split('\n').find(l => l.trim())?.trim().slice(0, 140) || '(empty)';
+function ago(t) {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  const d = new Date(t);
+  return Math.floor(s / 86400) < 7 ? d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + d.toTimeString().slice(0, 5) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+function day(t) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  return t >= start.getTime() ? 'Today' : t >= start.getTime() - 864e5 ? 'Yesterday' : t >= start.getTime() - 6 * 864e5 ? 'This week' : 'Older';
+}
 
 // Every connected account and the models its CLI offers right now: Codex, Antigravity and Ollama list their own
 // (cached for a day), Claude Code's documented names, and for other CLIs the models set in your profiles.
@@ -422,4 +485,4 @@ function suggest(cwd) {
 
 function find(name) { return COMMANDS.find(k => k.name === name.toLowerCase()); }
 
-module.exports = { modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };
+module.exports = { conversations, ago, modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };

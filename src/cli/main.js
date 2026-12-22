@@ -210,7 +210,9 @@ async function main(argv, io = {}, deps = {}) {
     stderr.write(c.yellow('Stopping after the current step is saved. Press Ctrl-C again to quit now.') + '\n');
     engine.stop();
   };
-  if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigint); }
+  // SIGTERM (a closed terminal, kill) ends the process at once: stop the run, free the folder, leave.
+  const onSigterm = () => { clearStatus(); engine.stop(); release(); (io.exit || process.exit)(143); };
+  if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigterm); process.on('SIGHUP', onSigterm); }
 
   let tick = 0, began = Date.now();
   const timer = live ? setInterval(() => {
@@ -226,7 +228,7 @@ async function main(argv, io = {}, deps = {}) {
     clearStatus();
     engine.dispose();
     release();
-    if (!io.noSignals) { process.off('SIGINT', onSigint); process.off('SIGTERM', onSigint); }
+    if (!io.noSignals) { process.off('SIGINT', onSigint); process.off('SIGTERM', onSigterm); process.off('SIGHUP', onSigterm); }
     return code;
   };
 

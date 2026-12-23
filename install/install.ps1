@@ -8,21 +8,25 @@ $dir = if ($env:DUALCODE_INSTALL) { $env:DUALCODE_INSTALL } else { Join-Path $HO
 
 $arch = 'x64' # Windows on Arm runs the x64 build through emulation.
 $name = "dualcode-windows-$arch.exe"
+$mirror = if ($env:DUALCODE_MIRROR) { $env:DUALCODE_MIRROR } else { 'https://naderdweik-dualcode.pages.dev' }
 $base = if ($env:DUALCODE_VERSION) { "https://github.com/$repo/releases/download/v$($env:DUALCODE_VERSION.TrimStart('v'))" } else { "https://github.com/$repo/releases/latest/download" }
 
 # Download with a live bar: spinner, blue-to-green bar, percent, size, speed and time left.
-function Get-WithBar($url, $out) {
+# The URLs are joined in order into one file (the mirror serves each file in parts); $total 0 asks the server.
+function Get-WithBar([string[]]$urls, $out, [double]$total = 0) {
   Add-Type -AssemblyName System.Net.Http
   $client = New-Object System.Net.Http.HttpClient
+  $file = [IO.File]::Create($out)
   try {
-    $res = $client.GetAsync($url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
-    if (-not $res.IsSuccessStatusCode) { throw "Download failed: $([int]$res.StatusCode)" }
-    $total = [double]($res.Content.Headers.ContentLength)
-    $in = $res.Content.ReadAsStreamAsync().Result; $file = [IO.File]::Create($out)
     $buf = New-Object byte[] 262144; $got = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $last = -1000; $i = 0
     $spin = @(0x280B,0x2819,0x2839,0x2838,0x283C,0x2834,0x2826,0x2827,0x2807,0x280F) | ForEach-Object { [char]$_ }; $dot = [char]0xB7; $e = [char]27; $w = 28; $live = -not [Console]::IsOutputRedirected
     if ($live) { [Console]::Write("$e[?25l") }
     try {
+     foreach ($url in $urls) {
+      $res = $client.GetAsync($url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
+      if (-not $res.IsSuccessStatusCode) { throw "Download failed: $([int]$res.StatusCode)" }
+      if ($total -le 0) { $total = [double]($res.Content.Headers.ContentLength) }
+      $in = $res.Content.ReadAsStreamAsync().Result
       while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
         $file.Write($buf, 0, $n); $got += $n
         if ($live -and ($sw.ElapsedMilliseconds - $last -ge 80)) {
@@ -40,23 +44,48 @@ function Get-WithBar($url, $out) {
           [Console]::Write("`r$e[2K  $e[38;2;135;175;255m$($spin[$i % 10])$e[0m $bar$e[0m {0,3}%  $e[90m$info$e[0m" -f $pct)
         }
       }
-    } finally { $file.Dispose(); $in.Dispose(); if ($live) { [Console]::Write("$e[?25h") } }
+      $in.Dispose()
+     }
+    } finally { $file.Dispose(); if ($live) { [Console]::Write("$e[?25h") } }
     if ($live) { [Console]::WriteLine("`r$e[2K  $e[38;2;94;214;140m" + [char]0x2714 + "$e[0m Downloaded {0:N0} MB in {1:N0}s" -f ($got / 1MB), [Math]::Max(1, $sw.Elapsed.TotalSeconds)) }
-  } finally { $client.Dispose() }
+  } finally { $client.Dispose(); $file.Dispose() }
 }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("dualcode-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Write-Host "Downloading DualCode for windows-$arch..." -ForegroundColor DarkGray
-  try { Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') -UseBasicParsing }
-  catch { throw "No DualCode build for windows-$arch was found at $base. The terminal version may not be released yet." }
-  $sums = Get-Content (Join-Path $tmp 'SHA256SUMS')
-  $sumOf = { param($f) ($sums | Where-Object { ($_ -split '\s+\*?')[1] -eq $f } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1 }
-  # The .gz copy is about half the size; older releases only have the raw .exe.
-  $file = if (& $sumOf "$name.gz") { "$name.gz" } else { $name }
   $ProgressPreference = 'SilentlyContinue' # the built-in progress bar makes Invoke-WebRequest many times slower
-  Get-WithBar "$base/$file" (Join-Path $tmp $file)
+  $sumOf = { param($f) ($script:sums | Where-Object { ($_ -split '\s+\*?')[1] -eq $f } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1 }
+  $file = $null
+  # 1. The Cloudflare mirror, much faster than GitHub in many places (newest version only, in 20 MB parts).
+  if (-not $env:DUALCODE_VERSION -and -not $env:DUALCODE_NO_MIRROR) {
+    try {
+      $v = (Invoke-WebRequest "$mirror/VERSION" -UseBasicParsing -TimeoutSec 8).Content
+      if ($v -is [byte[]]) { $v = [Text.Encoding]::ASCII.GetString($v) }
+      $v = $v.Trim()
+      $files = (Invoke-WebRequest "$mirror/FILES" -UseBasicParsing -TimeoutSec 8).Content
+      if ($files -is [byte[]]) { $files = [Text.Encoding]::ASCII.GetString($files) }
+      Invoke-WebRequest "$mirror/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') -UseBasicParsing -TimeoutSec 8
+      $line = ($files -split "`n" | Where-Object { ($_ -split '\s+')[0] -eq "$name.gz" } | Select-Object -First 1)
+      if ($line) {
+        $f = "$name.gz"; $size = [double](($line -split '\s+')[1]); $n = [int](($line -split '\s+')[2])
+        $urls = 0..($n - 1) | ForEach-Object { "$mirror/v$v/$f.part{0:D2}" -f $_ }
+        Get-WithBar $urls (Join-Path $tmp $f) $size
+        $file = $f
+      }
+    } catch { Write-Host "The fast mirror failed, trying GitHub..." -ForegroundColor DarkGray; $file = $null }
+  }
+  # 2. GitHub releases.
+  if (-not $file) {
+    try { Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') -UseBasicParsing }
+    catch { throw "No DualCode build for windows-$arch was found at $base. The terminal version may not be released yet." }
+    $script:sums = Get-Content (Join-Path $tmp 'SHA256SUMS')
+    # The .gz copy is about half the size; older releases only have the raw .exe.
+    $file = if (& $sumOf "$name.gz") { "$name.gz" } else { $name }
+    Get-WithBar @("$base/$file") (Join-Path $tmp $file)
+  }
+  $script:sums = Get-Content (Join-Path $tmp 'SHA256SUMS')
 
   $want = & $sumOf $file
   $got = (Get-FileHash (Join-Path $tmp $file) -Algorithm SHA256).Hash.ToLower()

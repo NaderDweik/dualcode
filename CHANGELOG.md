@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4
+
+- Fast downloads: each release is mirrored on Cloudflare in 20 MB parts. `/update`, `dualcode update` and the install scripts take the mirror first (in some places 50 times faster than GitHub), check the SHA-256 of the whole file, and fall back to GitHub if the mirror is missing or fails.
+
 ## 1.2.3
 
 - When a newer DualCode is out, a green note under the input says so: `↑ 1.2.4 is out · /update`. The check runs in the background at most every 6 hours.

@@ -85,3 +85,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+      # A fast mirror on Cloudflare Pages (free): GitHub's downloads are very slow in some places. Pages takes files
+      # up to 25 MB, so each compressed binary goes up in 20 MB parts. Needs the CLOUDFLARE_API_TOKEN secret
+      # (permission: Account → Cloudflare Pages → Edit) and CLOUDFLARE_ACCOUNT_ID; without them this is skipped.
+      - name: Mirror on Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "No CLOUDFLARE_API_TOKEN secret: skipping the mirror."; exit 0; fi
+          v="${TAG#v}"; mkdir -p "mirror/v$v"
+          echo "$v" > mirror/VERSION
+          cp dist/SHA256SUMS mirror/
+          : > mirror/FILES
+          for f in dist/*.xz dist/*.gz; do
+            n="$(basename "$f")"
+            split -b 20m -d -a 2 "$f" "mirror/v$v/$n.part"
+            echo "$n $(stat -c %s "$f") $(ls "mirror/v$v/$n.part"* | wc -l)" >> mirror/FILES
+          done
+          printf '/VERSION\n  Cache-Control: public, max-age=300\n/FILES\n  Cache-Control: public, max-age=300\n/SHA256SUMS\n  Cache-Control: public, max-age=300\n/v*\n  Cache-Control: public, max-age=31536000, immutable\n' > mirror/_headers
+          cat mirror/FILES
+          npx --yes wrangler@3 pages project create naderdweik-dualcode --production-branch main 2>/dev/null || true
+          npx --yes wrangler@3 pages deploy mirror --project-name naderdweik-dualcode --branch main --commit-dirty=true

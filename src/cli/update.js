@@ -29,30 +29,67 @@ function newer(a, b) {
   return false;
 }
 
-async function update({ current, exe = process.execPath, platform = process.platform, arch = process.arch, fetch = globalThis.fetch, say = () => {}, progress = () => {} }) {
+// Releases are mirrored on Cloudflare (much faster than GitHub's downloads in many places), split into 20 MB parts:
+// VERSION, SHA256SUMS and FILES ("name size parts" per line). GitHub stays the fallback.
+const MIRROR = process.env.DUALCODE_MIRROR || 'https://naderdweik-dualcode.pages.dev';
+const timeout = ms => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
+
+async function fromMirror(fetch) {
+  try {
+    const get = async f => { const r = await fetch(MIRROR + '/' + f, { signal: timeout(5000) }); if (!r.ok) throw new Error(f); return String(await r.text()); };
+    const latest = (await get('VERSION')).trim(), files = await get('FILES');
+    if (!/^\d+\.\d+\.\d+$/.test(latest)) return null;
+    const assets = files.split('\n').map(l => l.trim().split(/\s+/)).filter(x => x.length === 3).map(([name, size, n]) =>
+      ({ name, size: Number(size), urls: Array.from({ length: Number(n) }, (_, i) => MIRROR + '/v' + latest + '/' + name + '.part' + String(i).padStart(2, '0')) }));
+    return assets.length ? { from: 'mirror', latest, assets, sums: MIRROR + '/SHA256SUMS' } : null;
+  } catch { return null; }
+}
+
+async function fromGitHub(fetch) {
   const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: HEADERS });
   if (!res.ok) throw new Error('GitHub answered ' + res.status + ' when checking for updates.');
-  const rel = await res.json();
-  const latest = String(rel.tag_name || '').replace(/^v/, '');
-  if (!newer(latest, current)) return { updated: false, message: 'DualCode ' + current + ' is the newest version.' };
+  const rel = await res.json(), sums = (rel.assets || []).find(a => a.name === 'SHA256SUMS');
+  return { from: 'github', latest: String(rel.tag_name || '').replace(/^v/, ''), assets: (rel.assets || []).map(a => ({ name: a.name, size: a.size, urls: [a.browser_download_url] })), sums: sums && sums.browser_download_url };
+}
+
+// Streams the URLs one after another into one buffer, reporting progress over the whole file.
+async function download(fetch, urls, total, progress) {
+  const parts = []; let got = 0;
+  for (const url of urls) {
+    const res = await fetch(url, { headers: HEADERS });
+    if (!res.ok) throw new Error('Download failed: ' + res.status);
+    if (!total && urls.length === 1) total = Number(res.headers?.get?.('content-length')) || 0;
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength)); got += value.length; progress(got, total); }
+    } else { const b = Buffer.from(await res.arrayBuffer()); parts.push(b); got += b.length; progress(got, total || got); }
+  }
+  progress(got, total || got, true);
+  return Buffer.concat(parts);
+}
+
+async function update({ current, exe = process.execPath, platform = process.platform, arch = process.arch, fetch = globalThis.fetch, say = () => {}, progress = () => {}, mirror = true }) {
   const name = assetName(platform, arch);
-  const found = name && pick(rel.assets || [], name), asset = found && found.asset, sums = (rel.assets || []).find(a => a.name === 'SHA256SUMS');
+  let rel = (mirror && await fromMirror(fetch)) || await fromGitHub(fetch);
+  // The mirror can lag a release by a few minutes: when GitHub has something newer, use GitHub.
+  if (rel.from === 'mirror') { try { const gh = await fromGitHub(fetch); if (newer(gh.latest, rel.latest)) rel = gh; } catch {} }
+  const latest = rel.latest;
+  if (!newer(latest, current)) return { updated: false, message: 'DualCode ' + current + ' is the newest version.' };
+  const found = name && pick(rel.assets, name), asset = found && found.asset;
   if (!name || !asset) return { updated: false, message: 'Version ' + latest + ' has no build for ' + platform + '-' + arch + ' yet.' };
-  if (!sums) throw new Error('Version ' + latest + ' has no SHA256SUMS file, so the download cannot be checked.');
+  if (!rel.sums) throw new Error('Version ' + latest + ' has no SHA256SUMS file, so the download cannot be checked.');
   say('Downloading DualCode ' + latest + '…');
-  const want = (await (await fetch(sums.browser_download_url, { headers: HEADERS })).text()).split('\n')
+  const want = (await (await fetch(rel.sums, { headers: HEADERS })).text()).split('\n')
     .map(l => l.trim().split(/\s+\*?/)).find(([, f]) => f === asset.name)?.[0];
-  const bin = await fetch(asset.browser_download_url, { headers: HEADERS });
-  if (!bin.ok) throw new Error('Download failed: ' + bin.status);
-  // Stream the download so the caller can draw progress; fall back to one read when there is no stream.
-  const total = Number(bin.headers?.get?.('content-length')) || asset.size || 0;
   let packed;
-  if (bin.body?.getReader) {
-    const reader = bin.body.getReader(), parts = []; let got = 0;
-    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; progress(got, total); }
-    packed = Buffer.concat(parts.map(v => Buffer.from(v.buffer, v.byteOffset, v.byteLength)));
-  } else { packed = Buffer.from(await bin.arrayBuffer()); progress(packed.length, total || packed.length); }
-  progress(packed.length, total || packed.length, true);
+  try { packed = await download(fetch, asset.urls, asset.size, progress); }
+  catch (e) {
+    if (rel.from !== 'mirror') throw e;
+    say('The fast mirror failed, trying GitHub…');
+    const gh = await fromGitHub(fetch), alt = pick(gh.assets, name);
+    if (!alt) throw e;
+    packed = await download(fetch, alt.asset.urls, alt.asset.size, progress);
+  }
   const got = crypto.createHash('sha256').update(packed).digest('hex');
   if (!want || want.toLowerCase() !== got) throw new Error('The download does not match its SHA-256 checksum. Nothing was changed.');
   if (found.ext) say('Checksum OK · unpacking…');
@@ -87,9 +124,12 @@ async function check({ current, store, fetch = globalThis.fetch, now = Date.now(
   const KEY = 'cli.update', seen = store?.get?.(KEY);
   let latest = seen && now - seen.at < every ? seen.latest : '';
   if (!latest) {
-    const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: HEADERS, signal: AbortSignal.timeout?.(4000) });
-    if (!res.ok) return '';
-    latest = String((await res.json()).tag_name || '').replace(/^v/, '');
+    try { const r = await fetch(MIRROR + '/VERSION', { signal: timeout(4000) }); if (r.ok) latest = String(await r.text()).trim(); } catch {}
+    if (!/^\d+\.\d+\.\d+$/.test(latest)) {
+      const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: HEADERS, signal: timeout(4000) });
+      if (!res.ok) return '';
+      latest = String((await res.json()).tag_name || '').replace(/^v/, '');
+    }
     await store?.update?.(KEY, { at: now, latest });
   }
   return latest && newer(latest, current) ? latest : '';
@@ -112,4 +152,4 @@ function drawer({ stream, c, cap, live = !!stream.isTTY }) {
   };
 }
 
-module.exports = { check, drawer, progressLine, update, assetName, newer, pick, unpack, REPO };
+module.exports = { MIRROR, fromMirror, check, drawer, progressLine, update, assetName, newer, pick, unpack, REPO };

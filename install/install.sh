@@ -27,17 +27,19 @@ esac
 if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; fi
 
 name="dualcode-$os-$arch"
+MIRROR="${DUALCODE_MIRROR:-https://naderdweik-dualcode.pages.dev}"
 if [ -n "${DUALCODE_BASE_URL:-}" ]; then base="$DUALCODE_BASE_URL" # tests and mirrors
 elif [ -n "${DUALCODE_VERSION:-}" ]; then base="https://github.com/$REPO/releases/download/v${DUALCODE_VERSION#v}"
 else base="https://github.com/$REPO/releases/latest/download"; fi
 
 # Download with a live bar: spinner, blue-to-green bar, percent, size, speed and time left. Plain curl when not a terminal.
+# download OUT TOTAL URL... : the URLs are joined in order (the mirror serves each file in parts). TOTAL 0 asks the server.
 download() {
-  url="$1" out="$2"
-  if [ ! -t 1 ]; then curl -fsSL "$url" -o "$out"; return; fi
-  total="$(curl -fsSIL "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}')"
+  out="$1" total="$2"; shift 2
+  if [ ! -t 1 ]; then curl -fsSL "$@" > "$out"; return; fi
+  [ "$total" -gt 0 ] 2>/dev/null || total="$(curl -fsSIL "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}')"
   : > "$out"
-  curl -fsSL "$url" -o "$out" & pid=$!
+  curl -fsSL "$@" > "$out" & pid=$!
   spin=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 start=$SECONDS width=28
   printf '\033[?25l'
   while kill -0 "$pid" 2>/dev/null; do
@@ -74,15 +76,32 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 printf '%sDownloading DualCode for %s-%s…%s\n' "$gray" "$os" "$arch" "$reset"
-curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "No DualCode build for $os-$arch was found at $base. The terminal version may not be released yet."
-# The smallest file this machine can unpack: .xz (about 60 MB), then .gz, then the raw binary (about 160 MB).
 file=""
-for ext in xz gz ""; do
-  f="$name${ext:+.$ext}"
-  case "$ext" in xz) command -v xz >/dev/null || continue ;; gz) command -v gzip >/dev/null || continue ;; esac
-  grep -q " \*\{0,1\}$f\$" "$tmp/SHA256SUMS" || continue
-  download "$base/$f" "$tmp/$f" && { file="$f"; break; }
-done
+# The smallest file this machine can unpack: .xz (about 60 MB), then .gz, then the raw binary (about 160 MB).
+exts() { for e in xz gz ""; do case "$e" in xz) command -v xz >/dev/null || continue ;; gz) command -v gzip >/dev/null || continue ;; esac; echo "${e:-raw}"; done; }
+# 1. The Cloudflare mirror, much faster than GitHub in many places (newest version only).
+if [ -z "${DUALCODE_BASE_URL:-}" ] && [ -z "${DUALCODE_VERSION:-}" ] && [ -z "${DUALCODE_NO_MIRROR:-}" ] &&
+   v="$(curl -fsS --max-time 8 "$MIRROR/VERSION" 2>/dev/null)" && curl -fsS --max-time 8 "$MIRROR/FILES" -o "$tmp/FILES" 2>/dev/null &&
+   curl -fsS --max-time 8 "$MIRROR/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
+  v="$(echo "$v" | tr -d ' \r\n')"
+  for e in $(exts); do
+    [ "$e" = raw ] && continue
+    f="$name.$e"; line="$(awk -v f="$f" '$1 == f' "$tmp/FILES")"; [ -n "$line" ] || continue
+    size="$(echo "$line" | awk '{print $2}')" n="$(echo "$line" | awk '{print $3}')" urls=() k=0
+    while [ "$k" -lt "$n" ]; do urls+=("$MIRROR/v$v/$f.part$(printf %02d "$k")"); k=$((k + 1)); done
+    download "$tmp/$f" "$size" "${urls[@]}" && { file="$f"; break; }
+    printf '%sThe fast mirror failed, trying GitHub…%s\n' "$gray" "$reset"; break
+  done
+fi
+# 2. GitHub releases.
+if [ -z "$file" ]; then
+  curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "No DualCode build for $os-$arch was found at $base. The terminal version may not be released yet."
+  for e in $(exts); do
+    f="$name"; [ "$e" = raw ] || f="$name.$e"
+    grep -q " \*\{0,1\}$f\$" "$tmp/SHA256SUMS" || continue
+    download "$tmp/$f" 0 "$base/$f" && { file="$f"; break; }
+  done
+fi
 [ -n "$file" ] || fail "No DualCode build for $os-$arch was found at $base."
 
 want="$(awk -v f="$file" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")"

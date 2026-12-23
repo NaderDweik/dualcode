@@ -607,11 +607,40 @@ test('update check: asks GitHub at most every 6 hours and only reports a newer v
   const { check } = require('../src/cli/update');
   let calls = 0; const data = {};
   const store = { get: k => data[k], update: async (k, v) => { data[k] = v; } };
-  const fetch = async () => { calls++; return { ok: true, json: async () => ({ tag_name: 'v2.0.0' }) }; };
+  const fetch = async url => { if (!url.includes('api.github.com')) return { ok: false }; calls++; return { ok: true, json: async () => ({ tag_name: 'v2.0.0' }) }; };
   assert.strictEqual(await check({ current: '1.9.0', store, fetch, now: 1000 }), '2.0.0');
   assert.strictEqual(await check({ current: '1.9.0', store, fetch, now: 2000 }), '2.0.0');
   assert.strictEqual(calls, 1, 'cached');
   assert.strictEqual(await check({ current: '2.0.0', store, fetch, now: 3000 }), '');
   await check({ current: '1.9.0', store, fetch, now: 1000 + 7 * 3600e3 });
   assert.strictEqual(calls, 2, 'asks again after 6 hours');
+});
+
+test('update: takes the Cloudflare mirror in parts, checks the whole file, and falls back to GitHub when a part fails', async () => {
+  const { update, MIRROR } = require('../src/cli/update');
+  const zlib = require('node:zlib'), crypto = require('node:crypto');
+  const dir = tmp(), exe = path.join(dir, 'dualcode'); fs.writeFileSync(exe, 'old');
+  const gz = zlib.gzipSync(Buffer.from('mirrored binary')), sum = crypto.createHash('sha256').update(gz).digest('hex');
+  const name = 'dualcode-linux-x64.gz', cut = 7;
+  const served = { VERSION: '9.1.0\n', FILES: name + ' ' + gz.length + ' 2\n', SHA256SUMS: sum + '  ' + name + '\n', ['v9.1.0/' + name + '.part00']: gz.subarray(0, cut), ['v9.1.0/' + name + '.part01']: gz.subarray(cut) };
+  const hits = [];
+  const mk = (url, failPart) => {
+    if (url.includes('api.github.com')) return { ok: true, json: async () => ({ tag_name: 'v9.1.0', assets: [{ name, size: gz.length, browser_download_url: '/gh' }, { name: 'SHA256SUMS', browser_download_url: MIRROR + '/SHA256SUMS' }] }) };
+    if (url === '/gh') return { ok: true, arrayBuffer: async () => gz };
+    const f = url.slice(MIRROR.length + 1); hits.push(f);
+    if (failPart && f === 'v9.1.0/' + name + '.part01') return { ok: false, status: 500 };
+    const v = served[f]; return v == null ? { ok: false, status: 404 } : { ok: true, text: async () => String(v), arrayBuffer: async () => v };
+  };
+  const xzOff = { ...process.env }; process.env.PATH = '';
+  try {
+    const r = await update({ current: '1.0.0', exe, platform: 'linux', arch: 'x64', fetch: async u => mk(u) });
+    assert.ok(r.updated, r.message);
+    assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'mirrored binary');
+    assert.ok(hits.includes('v9.1.0/' + name + '.part00') && hits.includes('v9.1.0/' + name + '.part01'));
+    fs.writeFileSync(exe, 'old'); const said = [];
+    const r2 = await update({ current: '1.0.0', exe, platform: 'linux', arch: 'x64', fetch: async u => mk(u, true), say: m => said.push(m) });
+    assert.ok(r2.updated);
+    assert.ok(said.some(m => /trying GitHub/.test(m)));
+    assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'mirrored binary');
+  } finally { process.env.PATH = xzOff.PATH; }
 });

@@ -104,7 +104,21 @@ async function main(argv, io = {}, deps = {}) {
   if (args.cmd === 'update') {
     if (!env.DUALCODE_SELF) { stdout.write('This copy runs from source. Update it with git pull, or install the binary:\n  curl -fsSL https://naderdweik.com/dualcode/install.sh | bash\n'); return 0; }
     try {
-      const r = await (deps.update || require('./update').update)({ current: pkg.version, say: m => stderr.write(c.gray(m) + '\n') });
+      const upd = require('./update'), fx = require('./fx'), cap = fx.caps({ env, stream: stderr });
+      const live = !!stderr.isTTY && !flags.json, t0 = Date.now(); let last = 0, tick = 0, drawn = false;
+      const progress = (got, total, end) => {
+        if (!live) return;
+        const now = Date.now(); if (!end && now - last < 70) return; last = now;
+        const w = Math.max(10, Math.min(30, (stderr.columns || 80) - 50));
+        const line = upd.progressLine({ got, total, ms: now - t0, tick: tick++, width: w, paint: (rgb, s) => fx.paint(cap, rgb, s), dim: c.gray });
+        stderr.write('\r\x1b[2K  ' + line); drawn = true;
+        if (end) { stderr.write('\r\x1b[2K  ' + c.green('✔') + ' Downloaded ' + (got / 1048576).toFixed(0) + ' MB in ' + Math.max(1, Math.round((now - t0) / 1000)) + 's\n'); drawn = false; }
+      };
+      const say = m => { if (drawn) { stderr.write('\r\x1b[2K'); drawn = false; } stderr.write(c.gray(m) + '\n'); };
+      if (live) stderr.write('\x1b[?25l');
+      let r;
+      try { r = await (deps.update || upd.update)({ current: pkg.version, say, progress }); }
+      finally { if (live) stderr.write((drawn ? '\n' : '') + '\x1b[?25h'); }
       stdout.write((r.updated ? c.green('✔ ') : '') + r.message + '\n');
       return 0;
     } catch (e) { stderr.write(c.red('✖ ' + (e.message || e)) + '\n'); return 1; }

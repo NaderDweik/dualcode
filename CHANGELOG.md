@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- `dualcode update` shows a live progress bar while it downloads: percent, size, speed and time left, then how long it took.
+
 ## 1.2.1
 
 - Smaller downloads for the terminal app: about 58 MB instead of 161 MB. Releases now carry `.xz` and `.gz` copies; the installers and `dualcode update` take the smallest one this machine can unpack, check its SHA-256, then unpack it. The raw binaries stay, so older versions still update.

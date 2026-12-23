@@ -582,3 +582,23 @@ test('mcp: in eco mode a role keeps the servers /mcp gave it, alone; other roles
   assert.deepStrictEqual(mcpArgs(worker, 'codex').slice(0, 2), ['-c', 'mcp_servers={}'], 'codex: only these servers');
   assert.ok(reviewer.disableMcp);
 });
+
+test('update: streams the download with progress and draws a smooth bar', async () => {
+  const { update, progressLine } = require('../src/cli/update');
+  const dir = tmp(), exe = path.join(dir, 'dualcode'); fs.writeFileSync(exe, 'old');
+  const body = Buffer.from('streamed binary'), sum = require('node:crypto').createHash('sha256').update(body).digest('hex');
+  const chunks = [body.subarray(0, 5), body.subarray(5)];
+  const fetch = async url => url.includes('releases/latest')
+    ? { ok: true, json: async () => ({ tag_name: 'v9.0.0', assets: [{ name: 'dualcode-linux-x64', size: body.length, browser_download_url: '/bin' }, { name: 'SHA256SUMS', browser_download_url: '/sums' }] }) }
+    : url === '/sums' ? { ok: true, text: async () => sum + '  dualcode-linux-x64\n' }
+    : { ok: true, headers: { get: () => String(body.length) }, body: { getReader: () => ({ read: async () => chunks.length ? { done: false, value: new Uint8Array(chunks.shift()) } : { done: true } }) } };
+  const seen = [];
+  const r = await update({ current: '1.0.0', exe, platform: 'linux', arch: 'x64', fetch, progress: (g, t, end) => seen.push([g, t, !!end]) });
+  assert.ok(r.updated);
+  assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'streamed binary');
+  assert.deepStrictEqual(seen, [[5, 15, false], [15, 15, false], [15, 15, true]]);
+  const half = progressLine({ got: 50, total: 100, ms: 1000, width: 10 });
+  assert.match(half, /█████░{5}\s+50%/);
+  assert.match(half, /1 s left|1s left/);
+  assert.match(progressLine({ got: 100, total: 100, ms: 1000, width: 10 }), /█{10}\s+100%/);
+});

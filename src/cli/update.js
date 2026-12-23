@@ -29,7 +29,7 @@ function newer(a, b) {
   return false;
 }
 
-async function update({ current, exe = process.execPath, platform = process.platform, arch = process.arch, fetch = globalThis.fetch, say = () => {} }) {
+async function update({ current, exe = process.execPath, platform = process.platform, arch = process.arch, fetch = globalThis.fetch, say = () => {}, progress = () => {} }) {
   const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: HEADERS });
   if (!res.ok) throw new Error('GitHub answered ' + res.status + ' when checking for updates.');
   const rel = await res.json();
@@ -44,9 +44,18 @@ async function update({ current, exe = process.execPath, platform = process.plat
     .map(l => l.trim().split(/\s+\*?/)).find(([, f]) => f === asset.name)?.[0];
   const bin = await fetch(asset.browser_download_url, { headers: HEADERS });
   if (!bin.ok) throw new Error('Download failed: ' + bin.status);
-  const packed = Buffer.from(await bin.arrayBuffer());
+  // Stream the download so the caller can draw progress; fall back to one read when there is no stream.
+  const total = Number(bin.headers?.get?.('content-length')) || asset.size || 0;
+  let packed;
+  if (bin.body?.getReader) {
+    const reader = bin.body.getReader(), parts = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; progress(got, total); }
+    packed = Buffer.concat(parts.map(v => Buffer.from(v.buffer, v.byteOffset, v.byteLength)));
+  } else { packed = Buffer.from(await bin.arrayBuffer()); progress(packed.length, total || packed.length); }
+  progress(packed.length, total || packed.length, true);
   const got = crypto.createHash('sha256').update(packed).digest('hex');
   if (!want || want.toLowerCase() !== got) throw new Error('The download does not match its SHA-256 checksum. Nothing was changed.');
+  if (found.ext) say('Checksum OK · unpacking…');
   const bytes = unpack(packed, found.ext);
   const next = exe + '.new';
   fs.writeFileSync(next, bytes, { mode: 0o755 });
@@ -56,4 +65,21 @@ async function update({ current, exe = process.execPath, platform = process.plat
   return { updated: true, message: 'Updated DualCode ' + current + ' → ' + latest + '.' };
 }
 
-module.exports = { update, assetName, newer, pick, unpack, REPO };
+// One line of download progress: spinner, a smooth bar (eighths of a cell), size, speed and time left.
+const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', EIGHTHS = ' ▏▎▍▌▋▊▉█';
+const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+function progressLine({ got, total, ms, tick = 0, width = 24, paint = (rgb, s) => s, dim = s => s }) {
+  const f = total ? Math.min(1, got / total) : 0, cells = f * width, full = Math.floor(cells);
+  const lead = full < width ? EIGHTHS[Math.round((cells - full) * 8)].trim() : '';
+  const a = [135, 175, 255], b = [94, 214, 140];
+  let bar = '';
+  for (let i = 0; i < full; i++) { const t = width < 2 ? 1 : i / (width - 1); bar += paint(a.map((v, k) => Math.round(v + (b[k] - v) * t)), '█'); }
+  if (lead) bar += paint(a, lead);
+  bar += dim('░'.repeat(Math.max(0, width - full - (lead ? 1 : 0))));
+  const rate = ms > 0 ? got / (ms / 1000) : 0, left = rate > 0 && total ? Math.max(0, Math.ceil((total - got) / rate)) : null;
+  const eta = left == null ? '' : left >= 60 ? Math.floor(left / 60) + 'm ' + (left % 60) + 's left' : left + 's left';
+  return paint(a, SPIN[tick % SPIN.length]) + ' ' + bar + ' ' + String(Math.round(f * 100)).padStart(3) + '%  ' +
+    dim(mb(got) + (total ? ' / ' + mb(total) : '') + ' MB' + (rate ? ' · ' + mb(rate) + ' MB/s' : '') + (eta ? ' · ' + eta : ''));
+}
+
+module.exports = { progressLine, update, assetName, newer, pick, unpack, REPO };

@@ -38,9 +38,10 @@ function costLines(cost, c) {
   return parts.length ? [c.gray('  ' + parts.join(' · '))] : [];
 }
 
-function fileLines(files, c) {
+// Each file with the package that changed it ("why"), when the plan had more than one package.
+function fileLines(files, c, why = {}) {
   if (!files?.length) return [];
-  const shown = files.slice(0, 20).map(f => '  ' + c.gray(STATUS[f.status] || 'M') + ' ' + f.path);
+  const shown = files.slice(0, 20).map(f => '  ' + c.gray(STATUS[f.status] || 'M') + ' ' + f.path + (why[f.path] ? c.gray('  · ' + why[f.path]) : ''));
   if (files.length > 20) shown.push(c.gray('  … and ' + (files.length - 20) + ' more'));
   return ['', '  ' + c.bold('Changed ' + files.length + ' file' + (files.length === 1 ? '' : 's')), ...shown.map(l => '  ' + l)];
 }
@@ -118,7 +119,10 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
       if (e.firstLook) out.push('', ...markdown(c.bold('Look at first: ') + e.firstLook, c, cols - 2, '  '));
       if (later.length) out.push('', '  ' + c.bold('Left for later'), ...later.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
       // In a live session the finish card under the report shows the cost, so it is not repeated here.
-      out.push(...fileLines(e.files, c), '', ...(live && ok ? [] : costLines(e.cost, c)));
+      if (e.secrets?.length) out.push('', '  ' + c.red(c.bold('! Possible secrets in the code: ')) + e.secrets.slice(0, 4).map(x => x.what + ' at ' + x.file + ':' + x.line).join(', ') + c.gray('. Remove them before you commit.'));
+      if (e.regression) out.push('', '  ' + c.red(c.bold('! ' + e.regression.command + ' fails on the finished tree')) + c.gray(' (each package passed on its own):'), ...String(e.regression.tail).split('\n').map(l => c.gray('    ' + l.slice(0, cols - 6))));
+      if (e.confidence) out.push('', '  ' + (e.confidence.level === 'high' ? c.green : e.confidence.level === 'medium' ? c.yellow : c.red)('● ') + c.gray(e.confidence.text));
+      out.push(...fileLines(e.files, c, e.why), '', ...(live && ok ? [] : costLines(e.cost, c)));
       return out;
     }
     case 'changes': return [...fileLines(e.files, c), ...costLines(e.cost, c)];

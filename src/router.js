@@ -15,10 +15,10 @@
 const { headroomFor } = require('./usage');
 const { ADAPTERS } = require('./adapters');
 
-const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40 };
+const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40, sameVendor: 45, track: 80 };
 
 function rank(list, { role, roleName = role, preference = 'auto', chains, snapshots = {}, cooldowns = {}, inUse = new Map(),
-  reserveAbove = 80, strictRoles = false, readOnly = false, needsEdit = false, exclude = new Set(), sticky = '', now = Date.now() }) {
+  reserveAbove = 80, strictRoles = false, readOnly = false, needsEdit = false, exclude = new Set(), sticky = '', builtWith = '', track = null, now = Date.now() }) {
   const chain = chains?.[role] || [];
   const leadAccounts = new Set((chains?.lead || []).map(id => list.find(p => p.id === id)?.account).filter(Boolean));
   const ranked = [], skipped = [];
@@ -46,6 +46,12 @@ function rank(list, { role, roleName = role, preference = 'auto', chains, snapsh
     parts.push(used === null ? 'usage unknown' : Math.round(used) + '% of ' + String(binding?.label || 'limit').replace(/ · /g, ', '));
     if (role !== 'lead' && used !== null && used >= reserveAbove && leadAccounts.has(p.account)) { score += WEIGHTS.reserve; parts.push('kept for lead work'); }
     if (used !== null && used >= 90) { score += WEIGHTS.pressure; parts.push('near its limit'); }
+    // A reviewer from another vendor catches the blind spots a model shares with itself.
+    // Track record on this kind of package: 90% first-try passes pulls a model up, 50% pushes it down.
+    const tr = track?.[p.id];
+    if (tr) { score -= (tr.rate - 0.7) * WEIGHTS.track; parts.push(Math.round(tr.rate * 100) + '% first-try passes on ' + (tr.kind || 'this kind') + ' (' + tr.n + ')'); }
+    if (builtWith && p.cli === builtWith) { score += WEIGHTS.sameVendor; parts.push('same vendor as the builder'); }
+    else if (builtWith) parts.push('a different vendor checks the work');
     if (sticky === p.id) { score -= WEIGHTS.sticky; parts.push('continues its own session (cached context)'); }
     const busy = inUse.get(p.account) || 0;
     if (busy) { score += busy * WEIGHTS.spread; parts.push(busy + ' step' + (busy > 1 ? 's' : '') + ' already running here'); }

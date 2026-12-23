@@ -143,3 +143,76 @@ test('git: last shippable report, per-package groups, verdicts and the pre-push 
   assert.deepStrictEqual(await g.conflicts(dir), []);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('trust: secrets and made-up imports in added lines, the reviewer hears about them, confidence and reasons', async () => {
+  const t = require('../src/features/trust');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-trust-'));
+  const run = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+  run('init', '-q'); run('config', 'user.email', 't@t'); run('config', 'user.name', 't');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'app', dependencies: { lodash: '1' } }));
+  fs.writeFileSync(path.join(dir, 'a.js'), "const x = require('left-pad');\n");
+  run('add', '-A'); run('commit', '-qm', 'base');
+  fs.appendFileSync(path.join(dir, 'a.js'), "const fs = require('node:fs'), l = require('lodash/map'), m = require('./m');\nimport fake from 'super-fake-sdk';\nconst k = 'AKIAABCDEFGHIJKLMNOP';\nconst ok = 'sk-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';\n");
+  fs.writeFileSync(path.join(dir, 'new.ts'), "export * from '@scope/missing/deep';\n");
+  const s = await t.scan(dir);
+  assert.deepStrictEqual(s.secrets.map(x => x.what + '@' + x.file + ':' + x.line), ['AWS access key@a.js:4']);
+  assert.deepStrictEqual(s.imports.map(x => x.name + '@' + x.file + ':' + x.line).sort(), ['@scope/missing@new.ts:1', 'super-fake-sdk@a.js:3']);
+  const pkg = { goal: 'Add', files: ['a.js'] }, job = { workflow: { phase: 'done', packages: [pkg, { goal: 'Other.', files: ['new.ts'] }] } };
+  await t.hooks.stepEnd({ step: { phase: 'work', index: 0 }, job, cwd: dir, cfg: {}, result: { checkResult: { exit: 0 } }, log: () => {} });
+  const ctx = { step: { phase: 'review', index: 0 }, job, text: 'Review.' };
+  t.hooks.prompt(ctx);
+  assert.match(ctx.text, /Automatic checks flagged.*AWS access key at a\.js:4.*super-fake-sdk \(a\.js:3\)/);
+  const report = {};
+  t.hooks.taskEnd({ job, report, files: [{ path: 'a.js' }, { path: 'new.ts' }] });
+  assert.deepStrictEqual(report.why, { 'a.js': 'Add', 'new.ts': 'Other' });
+  assert.strictEqual(report.confidence.level, 'low');
+  assert.match(report.confidence.text, /checks ran, every review passed first time, 3 automatic flags/);
+  assert.strictEqual(report.secrets.length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('router: a reviewer from another vendor and the track record on this kind of package', () => {
+  const { rank } = require('../src/router');
+  const track = require('../src/features/track');
+  const profiles = [{ id: 'cl', cli: 'claude', account: 'a', enabled: true }, { id: 'cx', cli: 'codex', account: 'b', enabled: true }];
+  const chains = { reviewer: ['cl', 'cx'], worker: ['cl', 'cx'] };
+  assert.strictEqual(rank(profiles, { role: 'reviewer', chains }).ranked[0].profile.id, 'cl');
+  const r = rank(profiles, { role: 'reviewer', chains, builtWith: 'claude' }).ranked;
+  assert.strictEqual(r[0].profile.id, 'cx');
+  assert.match(r[0].reason, /a different vendor checks the work/);
+  const mem = new Map(), store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), update: (k, v) => mem.set(k, v) };
+  for (let i = 0; i < 5; i++) track.hooks.taskEnd({ store, job: { mode: 'workflow', startedAt: i, workflow: { packages: [
+    { by: 'cl', kind: 'ui', status: 'done', failures: 1 }, { by: 'cx', kind: 'ui', status: 'done', failures: 0 }] } } });
+  const rates = track.rates(store.get(track.KEY), 'ui');
+  assert.deepStrictEqual(rates, { cl: { rate: 0, n: 5 }, cx: { rate: 1, n: 5 } });
+  const w = rank(profiles, { role: 'worker', chains, track: rates }).ranked;
+  assert.strictEqual(w[0].profile.id, 'cx');
+  assert.match(w[0].reason, /100% first-try passes/);
+});
+
+test('prove: new tests that fail on the old code are proof; tests that pass there are not', async () => {
+  const pv = require('../src/features/prove');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-prove-'));
+  const g = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  fs.writeFileSync(path.join(dir, 'add.js'), 'module.exports = (a, b) => a - b;\n');
+  g('add', '-A'); g('commit', '-qm', 'base');
+  fs.writeFileSync(path.join(dir, 'add.js'), 'module.exports = (a, b) => a + b;\n');
+  fs.mkdirSync(path.join(dir, 'test'));
+  fs.writeFileSync(path.join(dir, 'test', 'add.test.js'), "const t = require('node:test'), a = require('node:assert');\nt('adds', () => a.strictEqual(require('../add')(2, 2), 4));\n");
+  assert.deepStrictEqual(await pv.changedTests(dir), ['test/add.test.js']);
+  const real = await pv.prove(dir, 'node --test', ['test/add.test.js']);
+  assert.deepStrictEqual(real, { proved: true, files: ['test/add.test.js'] });
+  fs.writeFileSync(path.join(dir, 'test', 'add.test.js'), "require('node:test')('noop', () => {});\n");
+  assert.strictEqual((await pv.prove(dir, 'node --test', ['test/add.test.js'])).proved, false);
+  assert.strictEqual(execFileSync('git', ['worktree', 'list'], { cwd: dir }).toString().trim().split('\n').length, 1, 'the temporary copy is gone');
+  const job = { workflow: { packages: [{ checkCommand: 'node --test' }] } }, logs = [];
+  await pv.hooks.stepEnd({ step: { phase: 'work', index: 0 }, job, cwd: dir, cfg: {}, result: { checkResult: { exit: 0 } }, log: e => logs.push(e) });
+  assert.match(logs[0].text, /also pass without the change/);
+  const ctx = { step: { phase: 'review', index: 0 }, job, text: '' };
+  pv.hooks.prompt(ctx);
+  assert.match(ctx.text, /Ask for a test that fails without the change/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

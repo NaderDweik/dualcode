@@ -216,7 +216,9 @@ function createEngine(deps) {
     const job = runState.job;
     return { role: routeKey(step), roleName: customRole(job, step)?.name, preference: pin || job.workflow?.packages[step.index]?.reviewer || job.preference, needsEdit: step.phase === 'work', chains: cfg.chains, snapshots: accounts(), cooldowns: cooldowns(),
       inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
-      sticky: job.mode === 'direct' ? job.native?.profile || '' : '' };
+      sticky: job.mode === 'direct' ? job.native?.profile || '' : '',
+      track: step.phase === 'work' && cfg.trackRecord !== false && store ? (k => Object.fromEntries(Object.entries(require('./features/track').rates(store.get('trackRecord', []), k)).map(([id, r]) => [id, { ...r, kind: k }])))(job.workflow?.packages[step.index]?.kind || 'general') : null,
+      builtWith: step.phase === 'review' && cfg.crossReview !== false ? cfg.profiles.find(x => x.id === job.workflow?.packages[step.index]?.by)?.cli || '' : '' };
   }
 
   async function perform(runState, step, options = {}) {
@@ -437,7 +439,7 @@ function createEngine(deps) {
             : step.phase === 'review' && step.check ? customRole(job, step).name + ' · ' + (pkg.verified ? 'Verified: ' + pkg.notes.at(-1)?.evidence : 'Review found problems: ' + pkg.review.replace(/^[^:]*: /, ''))
             : step.phase === 'review' ? (pkg.verified ? 'Verified: ' : 'Review found problems: ') + pkg.review
             : result.checkResult?.exit ? pkg.review : 'Built: ' + pkg.report;
-          await hooks.run('stepEnd', { step, profile: p, job, cwd, cfg, isolated: !!wt, result });
+          await hooks.run('stepEnd', { step, profile: p, job, cwd, cfg, isolated: !!wt, result, log: e => log(cwd, e) });
           log(cwd, { kind: result.checkResult?.exit || (step.phase === 'review' && !pkg?.verified && pkg?.status !== 'done') ? 'warn' : 'step', profile: p.id, phase: step.phase, index: step.index, text });
         }
         delete job.pending[step.id];

@@ -13,7 +13,7 @@ const EDITORS = ['Code', 'Code - Insiders', 'Cursor', 'Windsurf', 'VSCodium'];
 // execute (profiles, MCP servers, allowed tools) are read from your user settings only, as VS Code does for untrusted folders.
 const WORKSPACE_SAFE = new Set(['eco', 'rules', 'useProjectRules', 'progressFile', 'maxParallel', 'approvePlan', 'reviewBeforeApply',
   'strictRoles', 'roles', 'chatRole', 'reserveLeadCapacityAbove', 'idleTimeoutMinutes', 'isolateParallel', 'rolloverTokens', 'autoResume',
-  'fastPath', 'leanAsk', 'taskBudget', 'loopBreak', 'trustChecks', 'crossReview', 'trackRecord', 'pacing', 'stopOn', 'testImpact']);
+  'fastPath', 'leanAsk', 'taskBudget', 'loopBreak', 'trustChecks', 'crossReview', 'trackRecord', 'pacing', 'stopOn', 'testImpact', 'learnFromReviews', 'localFirst', 'monorepo']);
 
 // JSON with comments and trailing commas, as editors write it. Strings are kept intact.
 function parseJsonc(text) {

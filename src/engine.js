@@ -219,6 +219,7 @@ function createEngine(deps) {
       inUse: runState.inUse, reserveAbove: cfg.reserveAbove, strictRoles: cfg.strictRoles, readOnly: isReadOnly(step, job), exclude, now: now(),
       sticky: job.mode === 'direct' ? job.native?.profile || '' : '',
       track: step.phase === 'work' && cfg.trackRecord !== false && store ? (k => Object.fromEntries(Object.entries(require('./features/track').rates(store.get('trackRecord', []), k)).map(([id, r]) => [id, { ...r, kind: k }])))(job.workflow?.packages[step.index]?.kind || 'general') : null,
+      localFirst: cfg.localFirst === true,
       builtWith: step.phase === 'review' && cfg.crossReview !== false ? cfg.profiles.find(x => x.id === job.workflow?.packages[step.index]?.by)?.cli || '' : '' };
   }
 

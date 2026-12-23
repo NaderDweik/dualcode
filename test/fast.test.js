@@ -347,3 +347,52 @@ test('growth: MCP server speaks JSON-RPC, task card, demo script, dashboard page
   assert.match(page, /<th>cx<\/th>/);
   assert.ok(!/<script/.test(page), 'a static page');
 });
+
+test('platform: plugins, policy, lessons from reviews, monorepo hint, local first, audit', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-pl-')), proj = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-pj-'));
+  fs.mkdirSync(path.join(home, 'plugins')); fs.mkdirSync(path.join(proj, '.dualcode', 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'plugins', 'a.js'), "module.exports = { name: 'mine', hooks: { prompt: ctx => { ctx.text += ' +mine'; }, nope: () => {} } };");
+  fs.writeFileSync(path.join(home, 'plugins', 'broken.js'), 'module.exports = {');
+  fs.writeFileSync(path.join(proj, '.dualcode', 'plugins', 'p.js'), "module.exports = { hooks: { prompt: ctx => { ctx.text += ' +project'; } } };");
+  const pl = require('../src/plugins');
+  let r = pl.load({ home, cwd: proj, cfg: {} });
+  assert.deepStrictEqual(r.plugins.map(p => p.id), ['user:a'], 'project plugins stay off unless the user turns them on');
+  assert.ok(r.problems.some(t => /unknown hook nope/.test(t)) && r.problems.some(t => /broken\.js did not load/.test(t)));
+  r = pl.load({ home, cwd: proj, cfg: { projectPlugins: true } });
+  const hooks = require('../src/hooks').createHooks(); pl.wire(hooks, r.plugins);
+  assert.strictEqual((await hooks.run('prompt', { text: 'x' })).text, 'x +mine +project');
+
+  const pol = require('../src/policy');
+  fs.writeFileSync(path.join(proj, '.dualcode', 'policy.json'), JSON.stringify({ stopOn: ['db/'], taskBudget: '300k', allowCli: ['claude'], requireChecks: true }));
+  const s = pol.apply({ stopOn: ['x/'], taskBudget: '1m', trustChecks: false, problems: [], profiles: [{ id: 'a', cli: 'claude', enabled: true }, { id: 'b', label: 'Codex', cli: 'codex', enabled: true }] }, pol.read(proj));
+  assert.deepStrictEqual([s.stopOn, s.taskBudget, s.profiles.map(p => p.enabled), s.trustChecks], [['x/', 'db/'], '300000', [true, false], true]);
+  assert.match(s.problems[0], /allows only claude; turned off here: Codex/);
+  assert.strictEqual(pol.apply({ taskBudget: '100k', stopOn: [], problems: [], profiles: [] }, pol.read(proj)).taskBudget, '100000', 'never looser than yours');
+
+  const ls = require('../src/features/lessons'), mem = new Map(), store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), update: (k, v) => mem.set(k, v) };
+  const job = { id: 'j1', workflow: { packages: [{ kind: 'fix', files: ['a.js'], verified: false, review: 'The error path still returns 200. Also the test is skipped.' }] } };
+  ls.hooks.stepEnd({ step: { phase: 'review', index: 0 }, job, cfg: {} });
+  ls.hooks.taskEnd({ job, store });
+  const next = { step: { phase: 'work', index: 0 }, job: { id: 'j2', workflow: { packages: [{ kind: 'fix', files: ['a.js'] }] } }, cfg: {}, store, text: 'Build.' };
+  ls.hooks.prompt(next);
+  assert.match(next.text, /Past reviews in this project sent work back[^]*- The error path still returns 200\.$/);
+
+  const mono = require('../src/features/monorepo');
+  fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }));
+  fs.mkdirSync(path.join(proj, 'packages', 'api'), { recursive: true }); fs.writeFileSync(path.join(proj, 'packages', 'api', 'package.json'), '{"name":"@x/api"}');
+  const pc = { step: { phase: 'plan' }, cfg: {}, cwd: proj, text: 'Plan.' };
+  mono.hooks.prompt(pc);
+  assert.match(pc.text, /npm monorepo with 1 packages: packages\/api \(@x\/api\)[^]*npm test -w <folder>/);
+
+  const { rank } = require('../src/router');
+  const list = [{ id: 'cl', cli: 'claude', account: 'a', enabled: true, roles: ['reviewer'] }, { id: 'ol', cli: 'ollama', account: 'l', enabled: true, roles: ['reviewer'] }];
+  assert.strictEqual(rank(list, { role: 'reviewer', chains: { reviewer: ['cl', 'ol'] } }).ranked[0].profile.id, 'cl');
+  assert.strictEqual(rank(list, { role: 'reviewer', chains: { reviewer: ['cl', 'ol'] }, localFirst: true }).ranked[0].profile.id, 'ol');
+
+  const au = require('../src/cli/audit');
+  const t = au.tasks([{ kind: 'user', text: 'hi', quick: true }, { kind: 'user', text: 'fix it', t: 5 }, { kind: 'route', phase: 'work', profile: 'cx' }, { kind: 'result', t: 9, text: 'Fixed.', files: [{ path: 'a.js', added: 1 }] }]);
+  assert.deepStrictEqual([t.length, t[0].outcome, t[0].models.work, t[0].files[0].path], [1, 'done', ['cx'], 'a.js']);
+  assert.match(au.markdown(t), /## .* · done\n\n> fix it\n\n- \*\*work:\*\* cx/);
+  fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(proj, { recursive: true, force: true });
+});

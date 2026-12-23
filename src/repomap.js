@@ -69,7 +69,7 @@ async function indexFiles(cwd, previous, dirty) {
   async function scan() {
     while (next < paths.length) {
       const file = paths[next++];
-      if (reuse.has(file) && !changed.has(file)) { rows.push(reuse.get(file)); continue; }
+      if (reuse.has(file) && !changed.has(file)) { const r = reuse.get(file); rows.push([r[0], r[1], recentPaths.has(file)]); continue; }
       const bytes = await readFile(root, file);
       if (!bytes) continue;
       const source = bytes.toString();
@@ -126,8 +126,14 @@ async function repoMap({ cwd, home = cwd, store, focus = '', eco = 'balanced', w
   const cached = store.get(key);
   let rows = cached?.rev === rev && rev ? cached.rows : null;
   if (!rows) {
-    const id = home + '\0' + rev, dirty = Object.keys(tree.files);
-    const previous = rev && cached?.head === tree.head ? cached : null;
+    const id = home + '\0' + rev;
+    let dirty = Object.keys(tree.files), previous = rev && cached?.head === tree.head ? cached : null;
+    // A new commit: re-read only the files that changed between the two commits, reuse the rest.
+    if (rev && !previous && cached?.rows && cached.head && tree.head && cached.head !== 'unborn') {
+      const moved = await new Promise(r => execFile('git', ['diff', '--name-only', '-z', '--relative', cached.head, tree.head], { cwd, timeout: 10000, maxBuffer: 16 << 20 },
+        (err, out) => r(err ? null : out.split('\0').filter(Boolean)))); // null when the old commit is gone (rebase, gc): full re-read
+      if (moved && moved.length < 2000) { previous = cached; dirty = [...dirty, ...moved]; }
+    }
     if (!pending.has(id)) pending.set(id, indexFiles(cwd, previous, dirty).then(async rows => {
       if (rev) await store.update(key, { rev, head: tree.head, dirty, rows });
       return rows;

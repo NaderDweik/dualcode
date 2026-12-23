@@ -28,6 +28,8 @@ module.exports = {
   'review': require('./review.js'),
   'steer': require('./steer.js'),
   'stoprules': require('./stoprules.js'),
+  'lessons': require('./lessons.js'),
+  'monorepo': require('./monorepo.js'),
   'timeline': require('./timeline.js'),
   'tokens': require('./tokens.js'),
   'toolservers': require('./toolservers.js'),

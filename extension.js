@@ -29,7 +29,8 @@ const clip = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.le
 
 function settings() {
   const c = vscode.workspace.getConfiguration('dualcode');
-  return buildSettings(k => c.get(k), { trusted: vscode.workspace.isTrusted });
+  const s = buildSettings(k => c.get(k), { trusted: vscode.workspace.isTrusted });
+  return require('./src/policy').apply(s, require('./src/policy').read(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, s.problems));
 }
 
 function scoped(memento) {
@@ -354,6 +355,13 @@ function activate(context) {
   const hooks = createHooks();
   features = loadFeatures();
   featureHandlers = wire(features, hooks);
+  // Your plugins (~/.dualcode/plugins); a project's own only with "dualcode.projectPlugins" in your user settings.
+  try {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, user = vscode.workspace.getConfiguration('dualcode').inspect('projectPlugins');
+    const p = require('./src/plugins').load({ cwd: root, cfg: { projectPlugins: user?.globalValue === true } });
+    require('./src/plugins').wire(hooks, p.plugins);
+    for (const t of p.problems) console.warn('DualCode: ' + t);
+  } catch (e) { console.warn('DualCode plugins: ' + e.message); }
   engine = createEngine({
     hooks,
     store: scoped(context.workspaceState),

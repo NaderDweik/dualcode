@@ -200,6 +200,22 @@ const COMMANDS = [
     ctx.overrides.message = { workflow: m.workflow };
     try { return await ctx.exec('run', m.prompt); } finally { delete ctx.overrides.message; }
   } },
+  { name: 'plugins', args: '[new]', group: 'DualCode', desc: 'Your plugins: extra steps and rules on DualCode\'s hook points', run: (ctx, arg) => {
+    const pl = require('../plugins'), c = ctx.c, fs = require('node:fs'), path = require('node:path');
+    const home = process.env.DUALCODE_HOME || path.join(require('node:os').homedir(), '.dualcode');
+    if (/^new$/i.test(String(arg || '').trim())) {
+      const dir = path.join(home, 'plugins'); fs.mkdirSync(dir, { recursive: true });
+      let file = path.join(dir, 'lint-after-build.js'); for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, 'lint-after-build-' + i + '.js');
+      fs.writeFileSync(file, pl.TEMPLATE);
+      ctx.print([c.green('  ✔ ') + file + c.gray(' · edit it, then start a new session')]);
+      return;
+    }
+    const projectOn = ctx.conf?.get?.('projectPlugins') === true, r = pl.load({ home, cwd: ctx.cwd, cfg: { projectPlugins: projectOn } });
+    const proj = path.join(ctx.cwd, '.dualcode', 'plugins'), waiting = !projectOn && fs.existsSync(proj) && fs.readdirSync(proj).some(f => /\.c?js$/.test(f));
+    ctx.print(['', ...(r.plugins.length ? r.plugins.map(p => '  ' + c.green('●') + ' ' + p.name + c.gray('  ' + p.scope + ' · ' + Object.keys(p.hooks).join(', '))) : [c.gray('  No plugins. /plugins new writes an example to ' + path.join(home, 'plugins') + '.')]),
+      ...r.problems.map(t => '  ' + c.yellow('! ' + t)),
+      ...(waiting ? ['', c.gray('  This project has its own plugins in .dualcode/plugins. They run code, so they load only with "projectPlugins": true in your user settings.')] : []), '']);
+  } },
   { name: 'open', args: '[N|file]', group: 'Work', desc: 'Open the files the last task changed in your editor', run: (ctx, arg) => {
     const g = require('./git'), c = ctx.c, path = require('node:path'), cp = require('node:child_process');
     const e = g.lastShippable(ctx.engine.log(ctx.cwd)) || [...ctx.engine.log(ctx.cwd)].reverse().find(x => x.files?.length);

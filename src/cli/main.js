@@ -17,6 +17,7 @@ Usage
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
   dualcode queue             Run the tasks lined up with /queue, waiting for resets
+  dualcode audit [--since d] Every task in this folder as markdown (--json for JSON lines)
   dualcode dashboard         Your numbers as a local web page
   dualcode demo [--cast f]   A 30-second tour of a team task (no model calls)
   dualcode mcp               Serve DualCode to MCP clients (Claude Desktop, Cursor, Zed…)
@@ -45,7 +46,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue', 'bench', 'mcp', 'demo', 'dashboard']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue', 'bench', 'mcp', 'demo', 'dashboard', 'audit']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     else if (a === '--lead') flags.lead = value();
     else if (a === '--screen-reader') flags.screenReader = true;
     else if (a === '--cast') flags.cast = value();
+    else if (a === '--since') { flags.since = Date.parse(value()); if (Number.isNaN(flags.since)) throw new Error('--since takes a date, like 2026-12-01.'); }
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
     else rest.push(a);
   }
@@ -156,6 +158,7 @@ async function main(argv, io = {}, deps = {}) {
   const settingsNow = () => {
     const s = buildSettings(conf.get, { trusted: true });
     s.problems = [...conf.problems, ...s.problems];
+    require('../policy').apply(s, require('../policy').read(cwd, s.problems));
     if (flags.eco) s.eco = flags.eco;
     if (flags.approvePlan || overrides.approvePlan) s.approvePlan = true;
     if (overrides.eco) s.eco = overrides.eco;
@@ -292,6 +295,9 @@ async function main(argv, io = {}, deps = {}) {
   const { createHooks } = require('../hooks');
   const hooks = createHooks();
   for (const f of Object.values(require('../features/list'))) for (const [point, fn] of Object.entries(f.hooks || {})) hooks.on(point, fn);
+  const plugged = require('../plugins').load({ home: home(env), cwd, cfg: { projectPlugins: conf.get('projectPlugins') === true } }); // not a WORKSPACE_SAFE key: only your user settings turn it on
+  require('../plugins').wire(hooks, plugged.plugins);
+  if (!flags.json) for (const t of plugged.problems) stderr.write('! ' + t + '\n');
   const cont = require('../continuity');
   const engine = createEngine({
     hooks, store, global,
@@ -550,6 +556,14 @@ async function main(argv, io = {}, deps = {}) {
         }
       }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
+    // `dualcode audit [--since date] [--json]`: the task history of this folder.
+    if (cmd === 'audit') {
+      const a = require('./audit'), list = a.tasks(engine.log(cwd), flags.since || 0);
+      if (flags.json) { for (const t of list) stdout.write(JSON.stringify(t) + '\n'); return finish(0); }
+      const label = id => cfg.profiles.find(p => p.id === id)?.label || id;
+      stdout.write(a.markdown(list, { folder: cwd, label }) + '\n');
+      return finish(0);
     }
     // `dualcode dashboard`: your numbers as a local web page.
     if (cmd === 'dashboard') {

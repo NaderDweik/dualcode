@@ -15,10 +15,11 @@
 const { headroomFor } = require('./usage');
 const { ADAPTERS } = require('./adapters');
 
-const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40, sameVendor: 45, track: 80 };
+const LOCAL = new Set(['ollama', 'lmstudio']);
+const WEIGHTS = { rank: 40, outside: 120, headroom: 0.6, unknown: 50, reserve: 60, spread: 25, pressure: 100, sticky: 40, sameVendor: 45, track: 80, local: 70 };
 
 function rank(list, { role, roleName = role, preference = 'auto', chains, snapshots = {}, cooldowns = {}, inUse = new Map(),
-  reserveAbove = 80, strictRoles = false, readOnly = false, needsEdit = false, exclude = new Set(), sticky = '', builtWith = '', track = null, now = Date.now() }) {
+  reserveAbove = 80, strictRoles = false, readOnly = false, needsEdit = false, exclude = new Set(), sticky = '', builtWith = '', track = null, localFirst = false, now = Date.now() }) {
   const chain = chains?.[role] || [];
   const leadAccounts = new Set((chains?.lead || []).map(id => list.find(p => p.id === id)?.account).filter(Boolean));
   const ranked = [], skipped = [];
@@ -50,6 +51,8 @@ function rank(list, { role, roleName = role, preference = 'auto', chains, snapsh
     // Track record on this kind of package: 90% first-try passes pulls a model up, 50% pushes it down.
     const tr = track?.[p.id];
     if (tr) { score -= (tr.rate - 0.7) * WEIGHTS.track; parts.push(Math.round(tr.rate * 100) + '% first-try passes on ' + (tr.kind || 'this kind') + ' (' + tr.n + ')'); }
+    // Local first: a model on this machine (free, private) takes the read-only steps it can do.
+    if (localFirst && !needsEdit && LOCAL.has(p.cli)) { score -= WEIGHTS.local; parts.push('local model first'); }
     if (builtWith && p.cli === builtWith) { score += WEIGHTS.sameVendor; parts.push('same vendor as the builder'); }
     else if (builtWith) parts.push('a different vendor checks the work');
     if (sticky === p.id) { score -= WEIGHTS.sticky; parts.push('continues its own session (cached context)'); }

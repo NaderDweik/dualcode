@@ -36,6 +36,7 @@ async function main(cwd, deps = {}) {
   const { createEngine } = deps.createEngine ? { createEngine: deps.createEngine } : require('./engine');
   const { createHooks } = require('./hooks'), { loadFeatures, wire } = require('./features');
   const hooks = createHooks(); wire(loadFeatures(), hooks);
+  try { require('./plugins').wire(hooks, require('./plugins').load({ cwd: process.cwd(), cfg: {} }).plugins); } catch {}
   const real = deps.run ? null : { runCli: require('./runner').runCli, probe: require('./usage').probeAccount, c: require('./continuity') };
   const engine = createEngine({
     hooks, store, global,

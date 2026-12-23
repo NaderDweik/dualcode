@@ -31,6 +31,44 @@ if [ -n "${DUALCODE_BASE_URL:-}" ]; then base="$DUALCODE_BASE_URL" # tests and m
 elif [ -n "${DUALCODE_VERSION:-}" ]; then base="https://github.com/$REPO/releases/download/v${DUALCODE_VERSION#v}"
 else base="https://github.com/$REPO/releases/latest/download"; fi
 
+# Download with a live bar: spinner, blue-to-green bar, percent, size, speed and time left. Plain curl when not a terminal.
+download() {
+  url="$1" out="$2"
+  if [ ! -t 1 ]; then curl -fsSL "$url" -o "$out"; return; fi
+  total="$(curl -fsSIL "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}')"
+  : > "$out"
+  curl -fsSL "$url" -o "$out" & pid=$!
+  spin=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 start=$SECONDS width=28
+  printf '\033[?25l'
+  while kill -0 "$pid" 2>/dev/null; do
+    got=$(wc -c < "$out" 2>/dev/null | tr -d ' '); got=${got:-0}
+    draw "$got" "$total"; i=$((i + 1)); sleep 0.1
+  done
+  wait "$pid"; code=$?
+  got=$(wc -c < "$out" | tr -d ' ')
+  if [ "$code" = 0 ]; then draw "$got" "$got"; secs=$((SECONDS - start)); [ "$secs" -lt 1 ] && secs=1
+    printf '\r\033[2K  \033[38;2;94;214;140m✔\033[0m Downloaded %s MB in %ss\n' "$((got / 1048576))" "$secs"
+  else printf '\r\033[2K'; fi
+  printf '\033[?25h'
+  return "$code"
+}
+draw() {
+  got=$1 total=$2 bar='' k=0
+  [ "$total" -gt 0 ] 2>/dev/null && full=$((got * width / total)) || full=0
+  [ "$full" -gt "$width" ] && full=$width
+  while [ "$k" -lt "$width" ]; do
+    if [ "$k" -lt "$full" ]; then t=$((k * 100 / (width - 1)))
+      bar="$bar$(printf '\033[38;2;%d;%d;%dm█' $((135 + (94 - 135) * t / 100)) $((175 + (214 - 175) * t / 100)) $((255 + (140 - 255) * t / 100)))"
+    else bar="$bar\033[90m░"; fi
+    k=$((k + 1))
+  done
+  el=$((SECONDS - start)); rate=0; [ "$el" -gt 0 ] && rate=$((got / el))
+  pct=0; [ "$total" -gt 0 ] && pct=$((got * 100 / total))
+  info="$((got / 1048576)) / $((total / 1048576)) MB"
+  [ "$rate" -gt 0 ] && info="$info · $((rate * 10 / 1048576 / 10)).$((rate * 10 / 1048576 % 10)) MB/s" && [ "$total" -gt "$got" ] && info="$info · $(((total - got) / rate))s left"
+  s=${spin[$((i % 10))]}
+  printf '\r\033[2K  \033[38;2;135;175;255m%s\033[0m %b\033[0m %3d%%  \033[90m%s\033[0m' "$s" "$bar" "$pct" "$info"
+}
 command -v curl >/dev/null || fail "curl is needed."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -43,7 +81,7 @@ for ext in xz gz ""; do
   f="$name${ext:+.$ext}"
   case "$ext" in xz) command -v xz >/dev/null || continue ;; gz) command -v gzip >/dev/null || continue ;; esac
   grep -q " \*\{0,1\}$f\$" "$tmp/SHA256SUMS" || continue
-  curl -fSL --progress-bar "$base/$f" -o "$tmp/$f" && { file="$f"; break; }
+  download "$base/$f" "$tmp/$f" && { file="$f"; break; }
 done
 [ -n "$file" ] || fail "No DualCode build for $os-$arch was found at $base."
 

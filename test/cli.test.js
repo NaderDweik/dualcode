@@ -602,3 +602,16 @@ test('update: streams the download with progress and draws a smooth bar', async 
   assert.match(half, /1 s left|1s left/);
   assert.match(progressLine({ got: 100, total: 100, ms: 1000, width: 10 }), /█{10}\s+100%/);
 });
+
+test('update check: asks GitHub at most every 6 hours and only reports a newer version', async () => {
+  const { check } = require('../src/cli/update');
+  let calls = 0; const data = {};
+  const store = { get: k => data[k], update: async (k, v) => { data[k] = v; } };
+  const fetch = async () => { calls++; return { ok: true, json: async () => ({ tag_name: 'v2.0.0' }) }; };
+  assert.strictEqual(await check({ current: '1.9.0', store, fetch, now: 1000 }), '2.0.0');
+  assert.strictEqual(await check({ current: '1.9.0', store, fetch, now: 2000 }), '2.0.0');
+  assert.strictEqual(calls, 1, 'cached');
+  assert.strictEqual(await check({ current: '2.0.0', store, fetch, now: 3000 }), '');
+  await check({ current: '1.9.0', store, fetch, now: 1000 + 7 * 3600e3 });
+  assert.strictEqual(calls, 2, 'asks again after 6 hours');
+});

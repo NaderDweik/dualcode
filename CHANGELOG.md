@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3
+
+- When a newer DualCode is out, a green note under the input says so: `↑ 1.2.4 is out · /update`. The check runs in the background at most every 6 hours.
+- `/update` installs it from inside the session, with the live download bar.
+- The install scripts (macOS, Linux and Windows) draw the same bar: percent, size, speed and time left.
+
 ## 1.2.2
 
 - `dualcode update` shows a live progress bar while it downloads: percent, size, speed and time left, then how long it took.

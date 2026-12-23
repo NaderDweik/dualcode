@@ -82,4 +82,34 @@ function progressLine({ got, total, ms, tick = 0, width = 24, paint = (rgb, s) =
     dim(mb(got) + (total ? ' / ' + mb(total) : '') + ' MB' + (rate ? ' · ' + mb(rate) + ' MB/s' : '') + (eta ? ' · ' + eta : ''));
 }
 
-module.exports = { progressLine, update, assetName, newer, pick, unpack, REPO };
+// Asks GitHub for the newest release at most every 6 hours; resolves to its version when it is newer, else ''.
+async function check({ current, store, fetch = globalThis.fetch, now = Date.now(), every = 6 * 3600e3 }) {
+  const KEY = 'cli.update', seen = store?.get?.(KEY);
+  let latest = seen && now - seen.at < every ? seen.latest : '';
+  if (!latest) {
+    const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: HEADERS, signal: AbortSignal.timeout?.(4000) });
+    if (!res.ok) return '';
+    latest = String((await res.json()).tag_name || '').replace(/^v/, '');
+    await store?.update?.(KEY, { at: now, latest });
+  }
+  return latest && newer(latest, current) ? latest : '';
+}
+
+// Draws progressLine in place on a terminal stream; say() prints a line above it, done() ends it.
+function drawer({ stream, c, cap, live = !!stream.isTTY }) {
+  const fx = require('./fx'), t0 = Date.now(); let last = 0, tick = 0, drawn = false;
+  if (live) stream.write('\x1b[?25l');
+  return {
+    progress(got, total, end) {
+      if (!live) return;
+      const now = Date.now(); if (!end && now - last < 70) return; last = now;
+      const width = Math.max(10, Math.min(30, (stream.columns || 80) - 50));
+      stream.write('\r\x1b[2K  ' + progressLine({ got, total, ms: now - t0, tick: tick++, width, paint: (rgb, s) => fx.paint(cap, rgb, s), dim: c.gray })); drawn = true;
+      if (end) { stream.write('\r\x1b[2K  ' + c.green('✔') + ' Downloaded ' + (got / 1048576).toFixed(0) + ' MB in ' + Math.max(1, Math.round((now - t0) / 1000)) + 's\n'); drawn = false; }
+    },
+    say(m) { if (drawn) { stream.write('\r\x1b[2K'); drawn = false; } stream.write(c.gray(m) + '\n'); },
+    done() { if (live) stream.write((drawn ? '\n' : '') + '\x1b[?25h'); }
+  };
+}
+
+module.exports = { check, drawer, progressLine, update, assetName, newer, pick, unpack, REPO };

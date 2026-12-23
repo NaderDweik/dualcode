@@ -104,21 +104,9 @@ async function main(argv, io = {}, deps = {}) {
   if (args.cmd === 'update') {
     if (!env.DUALCODE_SELF) { stdout.write('This copy runs from source. Update it with git pull, or install the binary:\n  curl -fsSL https://naderdweik.com/dualcode/install.sh | bash\n'); return 0; }
     try {
-      const upd = require('./update'), fx = require('./fx'), cap = fx.caps({ env, stream: stderr });
-      const live = !!stderr.isTTY && !flags.json, t0 = Date.now(); let last = 0, tick = 0, drawn = false;
-      const progress = (got, total, end) => {
-        if (!live) return;
-        const now = Date.now(); if (!end && now - last < 70) return; last = now;
-        const w = Math.max(10, Math.min(30, (stderr.columns || 80) - 50));
-        const line = upd.progressLine({ got, total, ms: now - t0, tick: tick++, width: w, paint: (rgb, s) => fx.paint(cap, rgb, s), dim: c.gray });
-        stderr.write('\r\x1b[2K  ' + line); drawn = true;
-        if (end) { stderr.write('\r\x1b[2K  ' + c.green('✔') + ' Downloaded ' + (got / 1048576).toFixed(0) + ' MB in ' + Math.max(1, Math.round((now - t0) / 1000)) + 's\n'); drawn = false; }
-      };
-      const say = m => { if (drawn) { stderr.write('\r\x1b[2K'); drawn = false; } stderr.write(c.gray(m) + '\n'); };
-      if (live) stderr.write('\x1b[?25l');
+      const upd = require('./update'), ui = upd.drawer({ stream: stderr, c, cap: require('./fx').caps({ env, stream: stderr }), live: !!stderr.isTTY && !flags.json });
       let r;
-      try { r = await (deps.update || upd.update)({ current: pkg.version, say, progress }); }
-      finally { if (live) stderr.write((drawn ? '\n' : '') + '\x1b[?25h'); }
+      try { r = await (deps.update || upd.update)({ current: pkg.version, say: ui.say, progress: ui.progress }); } finally { ui.done(); }
       stdout.write((r.updated ? c.green('✔ ') : '') + r.message + '\n');
       return 0;
     } catch (e) { stderr.write(c.red('✖ ' + (e.message || e)) + '\n'); return 1; }
@@ -884,8 +872,12 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     await run(route === 'task' || route === 'run' ? 'run' : 'chat', text);
   };
 
+  // A newer release, found in the background (cached for 6 hours): a note under the input until /update installs it.
+  const newer = { v: '' };
+  const withUpdate = lines => { if (!newer.v) return lines; const n = c.green('↑ ' + newer.v + ' is out') + c.gray(' · ') + c.accent('/update'); return lines.map(l => n + c.gray(' · ') + l).concat(lines, [n]); };
+  if (process.env.DUALCODE_SELF && !process.env.DUALCODE_NO_UPDATE_CHECK) require('./update').check({ current: pkg.version, store: global }).then(v => { newer.v = v || ''; }, () => {});
   const ctx = {
-    recent, catName, home: home((io && io.env) || process.env),
+    recent, catName, newer, home: home((io && io.env) || process.env),
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
@@ -922,7 +914,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: (settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag()))), right: (() => {
+        status: withUpdate((settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag())))), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
           return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));
         })()

@@ -176,6 +176,17 @@ const COMMANDS = [
     if (f?.install) return require('./connect').install(ctx, f.install);
     if (f?.signin) return require('./connect').signIn(ctx, ctx.cfg.profiles.find(p => p.id === f.signin));
   } },
+  { name: 'update', group: 'Session', desc: 'Install the newest DualCode, with a live download bar', run: async ctx => {
+    const c = ctx.c, upd = require('./update'), current = require('../../package.json').version;
+    if (!process.env.DUALCODE_SELF) { ctx.print(c.gray('  This copy runs from source. Update it with git pull.')); return; }
+    const ui = upd.drawer({ stream: ctx.stdout, c, cap: c.fx, live: !!ctx.stdout?.isTTY });
+    let r;
+    try { r = await upd.update({ current, say: m => ui.say('  ' + m), progress: ui.progress }); }
+    catch (e) { ui.done(); ctx.print(c.red('  ✖ ' + (e.message || e))); return; }
+    ui.done();
+    if (ctx.newer) ctx.newer.v = '';
+    ctx.print(r.updated ? ['  ' + c.green('✔ ') + r.message, c.gray('  Restart to use it: /exit, then dualcode.')] : c.gray('  ' + r.message));
+  } },
   { name: 'mcp', group: 'Providers', desc: 'Tools (MCP servers) the builders can use', run: ctx => require('./mcp').command(ctx) },
   { name: 'permissions', group: 'Providers', desc: 'What builders may run without asking', run: ctx => require('./permissions').command(ctx) },
   { name: 'review', group: 'Work', desc: 'Review your uncommitted changes', run: ctx => ctx.exec('run', PRESETS.review) },

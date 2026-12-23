@@ -70,6 +70,7 @@ function parseArgs(argv) {
     else if (a === '--lead') flags.lead = value();
     else if (a === '--screen-reader') flags.screenReader = true;
     else if (a === '--classic') flags.classic = true;
+    else if (a === '--at') flags.at = Number(value());
     else if (a === '--cast') flags.cast = value();
     else if (a === '--since') { flags.since = Date.parse(value()); if (Number.isNaN(flags.since)) throw new Error('--since takes a date, like 2026-12-01.'); }
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
@@ -418,6 +419,14 @@ async function main(argv, io = {}, deps = {}) {
 
   const finish = code => {
     if (timer) clearInterval(timer);
+    // Comeback: a task still waiting for a plan reset gets an OS timer, so it continues after this terminal closes.
+    try {
+      const j = !deps.run && !deps.createEngine && settingsNow().autoResume !== false ? engine.view(cwd).job : null;
+      if (j && !j.finished && j.wake > Date.now() && !env.DUALCODE_COMEBACK) {
+        const rec = require('./comeback').schedule({ cwd, at: j.wake, home: home(env), env });
+        if (rec) print([c.gray('· DualCode comes back at ' + new Date(rec.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' and continues this task, even with this terminal closed.'), c.gray('  Opening DualCode here before then continues it in the session instead.')]);
+      }
+    } catch {}
     clearStatus();
     engine.dispose();
     release();
@@ -477,6 +486,15 @@ async function main(argv, io = {}, deps = {}) {
         v = engine.view(cwd);
       }
 
+      // A long task (or a plan waiting) tells you when the terminal is not in front.
+      if (!deps.run && !deps.createEngine && Date.now() - began > 20000) {
+        const j = engine.view(cwd).job;
+        if (j) {
+          const done = j.finished && j.workflow?.phase === 'done', blocked = j.workflow?.phase === 'blocked';
+          const title = j.awaitingApproval ? 'DualCode · the plan is ready' : done ? 'DualCode · done' : blocked ? 'DualCode · stopped' : j.finished ? 'DualCode · answered' : '';
+          if (title && !stopping) require('./notify').notify(title, String(j.goal || '').replace(/\s+/g, ' ').slice(0, 140), { setting: conf.get('notify') || 'auto', env, write: stderr.isTTY ? s2 => stderr.write(s2) : null });
+        }
+      }
       if (stopping) return 130;
       v = engine.view(cwd);
       if (v.job?.workflow?.phase === 'blocked') return 1;
@@ -648,6 +666,15 @@ async function main(argv, io = {}, deps = {}) {
       const v = g.verdict(r.text);
       print([v === 'fail' ? c.red('✖ Blocking problems found. Fix them, or push with DUALCODE_SKIP=1.') : c.green('✔ ' + (v === 'pass' ? 'Nothing blocking.' : 'Reviewed; no clear verdict, not blocking.'))]);
       return finish(v === 'fail' ? 1 : 0);
+    }
+    // A comeback run (see comeback.js): wait for the reset when started by the fallback waiter, then continue the task.
+    if (cmd === 'resume' && env.DUALCODE_COMEBACK) {
+      if (flags.at > Date.now()) await new Promise(r => setTimeout(r, Math.min(flags.at - Date.now(), 2147483647)));
+      require('./comeback').cancel({ cwd, home: home(env), self: true });
+      const code = await exec('resume');
+      const j = engine.view(cwd).job, done = j?.finished && j.workflow?.phase === 'done';
+      require('./notify').notify(done ? 'DualCode came back and finished' : 'DualCode came back', (j?.goal || 'The task').slice(0, 120) + ' · ' + path.basename(cwd) + (done ? '' : ' · open DualCode there to see where it stands'), { setting: conf.get('notify') || 'auto', env });
+      return finish(code);
     }
     if (cmd === 'run' && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     if (cmd === 'run' && !flags.team && leanAsk(task, flags.chat ? 'chat' : tui.intent(task)) && await quick(task, [], undefined, null, 'ask')) return finish(0);
@@ -852,6 +879,19 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     print([...tui.wrap(c.yellow('✦ New: ') + 'meet ' + c.bold(catName()) + c.gray(', your pet, at the right of the input box. ') + c.accent('/pet') + c.gray(' (or /bit) renames it, makes it a fox or a robot, or changes its colour.'), tui.frameWidth(cols()) - 4, '  ', '         '), '']);
   }
   engine.refreshUsage?.(false)?.catch?.(() => {});
+  // Comeback: a task left waiting for a plan reset continues in this session (the OS timer is no longer needed),
+  // and an unfinished one is named so /resume can pick it up.
+  if (!io.readEntry) try {
+    const env0 = io.env || process.env, had = require('./comeback').cancel({ cwd, home: home(env0) });
+    const j = engine.view(cwd).job;
+    if (j && !j.finished && !j.awaitingApproval) {
+      const goal = String(j.goal || '').replace(/\s+/g, ' ').slice(0, 80);
+      if (j.wake > Date.now() && cfg.autoResume !== false) {
+        engine.schedule?.(cwd);
+        print([c.yellow('◷ ') + 'Waiting for a plan reset: ' + c.bold(goal) + c.gray(' continues at ' + new Date(j.wake).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (had ? ' (in this session now)' : '') + '.'), '']);
+      } else if (j.workflow?.phase !== 'blocked') print([c.yellow('◷ ') + 'Unfinished: ' + c.bold(goal) + c.gray(' · /resume continues it where it stopped'), '']);
+    }
+  } catch {}
 
   // Usage on the right of the status bar: the busiest window of each signed-in account, long and short forms.
   const usageLines = () => {

@@ -192,3 +192,46 @@ test('screen: double-clicks in a menu go to the menu, not to word selection', ()
     assert.deepStrictEqual(t.copied, []);
   } finally { t.scr.stop({ print: false }); }
 });
+
+test('comeback: schedules a systemd user timer and cancels it', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const comeback = require('../src/cli/comeback');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-cb-')), calls = [];
+  const run = (bin, args) => { calls.push([bin, ...args]); return { status: 0 }; };
+  const bin = path.join(home, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'systemd-run'), '');
+  const at = Date.now() + 3600e3;
+  const rec = comeback.schedule({ cwd: '/w', at, home, env: { PATH: bin, HOME: home }, platform: 'linux', run, argv: ['node', 'dc.js', 'resume', '-C', '/w'] });
+  assert.strictEqual(rec.kind, 'systemd');
+  assert.ok(rec.at >= at);
+  const sr = calls.find(c => c[0] === 'systemd-run');
+  assert.ok(sr.includes('--on-calendar') && sr.slice(-5).join(' ') === 'node dc.js resume -C /w');
+  assert.ok(comeback.pending({ cwd: '/w', home }));
+  assert.strictEqual(comeback.cancel({ cwd: '/w', home, run }), true);
+  assert.deepStrictEqual(calls.at(-1).slice(0, 3), ['systemctl', '--user', 'stop']);
+  assert.strictEqual(comeback.pending({ cwd: '/w', home }), null);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('comeback: falls back to a detached waiter where there is no scheduler', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const comeback = require('../src/cli/comeback');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-cb-')); let spawned;
+  const spawn = (b, a, o) => { spawned = { b, a, o }; return { pid: 4242, unref() {}, on() {} }; };
+  const rec = comeback.schedule({ cwd: '/w', at: Date.now() + 1000, home, env: { PATH: '' }, platform: 'freebsd', run: () => ({ status: 1 }), spawn, argv: ['node', 'dc.js', 'resume', '-C', '/w'] });
+  assert.strictEqual(rec.kind, 'waiter');
+  assert.ok(spawned.o.detached && spawned.a.includes('--at'));
+  assert.strictEqual(spawned.o.env.DUALCODE_COMEBACK, '1');
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('notify: the terminal\'s own notification inside a terminal, the system one outside', () => {
+  const { notify, osc } = require('../src/cli/notify');
+  const out = [];
+  assert.strictEqual(notify('Done', 'fix the navbar', { env: { VTE_VERSION: '7600' }, write: s => out.push(s) }), 'vte');
+  assert.strictEqual(out[0], osc('vte', 'Done', 'fix the navbar'));
+  assert.match(out[0], /^\x1b\]777;notify;Done;fix the navbar\x07$/);
+  let sys = null;
+  assert.strictEqual(notify('Done', 'x', { env: {}, write: null, platform: 'linux', spawn: (b, a) => { sys = [b, ...a]; return { on() {}, unref() {} }; } }), 'system');
+  assert.strictEqual(sys[0], 'notify-send');
+  assert.strictEqual(notify('Done', 'x', { setting: 'off', env: {} }), '');
+});

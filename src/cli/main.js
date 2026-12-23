@@ -16,6 +16,7 @@ Usage
   dualcode --chat "<question>"  One quick answer, no plan or review
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
+  dualcode queue             Run the tasks lined up with /queue, waiting for resets
   dualcode watch             Follow the run in this folder from another terminal
   dualcode ci                Review this branch before a push (exit 1 on a blocking bug)
   dualcode status            Your CLIs, accounts and usage
@@ -39,7 +40,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -531,6 +532,13 @@ async function main(argv, io = {}, deps = {}) {
       // A light terminal background gets deeper colours. Asked once at start; terminals that do not answer stay dark.
       if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
+    // `dualcode queue`: run every queued task, waiting for resets in between (leave it running overnight).
+    if (cmd === 'queue') {
+      const q = require('./queue');
+      const n = await q.runAll({ store: global, cwd, engine, exec: t => exec('run', t), say: l => print(l.map(x => c.gray(x))) });
+      print([c.gray('Queue done: ' + n + ' task' + (n === 1 ? '' : 's') + ' ran.')]);
+      return finish(0);
     }
     // `dualcode watch`: follow the run in this folder from another terminal or tmux pane (read-only). Ctrl-C leaves.
     if (cmd === 'watch') {

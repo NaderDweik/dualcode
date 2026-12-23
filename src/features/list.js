@@ -19,6 +19,7 @@ module.exports = {
   'trust': require('./trust.js'),
   'mentions': require('./mentions.js'),
   'overhead': require('./overhead.js'),
+  'pacing': require('./pacing.js'),
   'plan': require('./plan.js'),
   'presets': require('./presets.js'),
   'prove': require('./prove.js'),

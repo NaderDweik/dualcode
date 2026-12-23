@@ -243,3 +243,44 @@ test('control: pick packages, the plan as text and back, why, stop rules', () =>
   assert.strictEqual(halts.length, 1, 'stops once; resume allows that path');
   assert.match(logs[0].text, /db\/migrations\/1\.sql, which your stop rule "migrations\/" protects/);
 });
+
+test('accounts: pace forecasts, sign-in and pace notices, the CLI queue, per-folder settings', async () => {
+  const pc = require('../src/features/pacing');
+  const now = Date.parse('2026-12-24T12:00:00Z');
+  const week = { label: 'Weekly · All models', span: '7 days', usedPercent: 80, resetsAt: new Date(now + 3 * 864e5).toISOString() };
+  const f = pc.forecast(week, now);
+  assert.ok(Math.abs(f.elapsed - 4 / 7) < 1e-9 && f.fullIn > 0 && f.fullIn < 864e5);
+  assert.match(pc.forecastText(week, now), /^at this pace full in \d+h, 2 days before it resets$/);
+  assert.strictEqual(pc.forecastText({ ...week, usedPercent: 20 }, now), 'on pace, with room');
+  const global = { get: () => ({ a: { connected: true, windows: [{ ...week, resetsAt: new Date(Date.now() + 3 * 864e5).toISOString() }] }, b: { connected: false } }) };
+  const cfg = { chains: { lead: ['cl'], worker: ['cx'] }, profiles: [{ id: 'cl', label: 'Claude', account: 'a', enabled: true }, { id: 'cx', label: 'Codex', account: 'b', enabled: true }] };
+  const ctx = { message: { type: 'run', mode: 'workflow' }, cfg, global };
+  pc.hooks.request(ctx);
+  assert.match(ctx.notices[0], /^Codex is signed out/);
+  assert.match(ctx.notices[1], /^Claude · Weekly · All models: 80% used, 3 days left, at this pace full in/);
+  const again = { message: { type: 'run' }, cfg, global };
+  pc.hooks.request(again);
+  assert.strictEqual(again.notices.length, 1, 'the pace notice shows once a day');
+
+  const q = require('../src/cli/queue');
+  const mem = new Map(), store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), update: (k, v) => mem.set(k, v) };
+  q.add(store, '/p', 'first'); q.add(store, '/p', 'second');
+  let full = true, slept = 0;
+  const engine = { config: () => ({ profiles: [{ id: 'x', account: 'x', enabled: true }], chains: { lead: ['x'] } }), global: { get: k => (k === 'cooldowns:v2' && full ? { x: Date.now() + 60e3 } : {}) } };
+  const ran = [];
+  const n = await q.runAll({ store, cwd: '/p', engine, exec: async t => { ran.push(t); return t === 'first' ? 0 : 1; }, say: () => {}, sleep: async () => { slept++; full = false; } });
+  assert.deepStrictEqual([n, ran, slept], [2, ['first', 'second'], 1]);
+  assert.deepStrictEqual(q.load(store, '/p').map(i => i.status), ['done', 'blocked']);
+
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-cfg-'));
+  fs.mkdirSync(path.join(dir, '.dualcode'));
+  fs.writeFileSync(path.join(dir, '.dualcode', 'settings.json'), JSON.stringify({ stopOn: ['migrations/'], fastPath: false, claudeAllowedTools: ['Bash'] }));
+  const conf = require('../src/cli/config').loadConfig(dir, { home: dir, env: {}, dualcodeHome: path.join(dir, 'h') });
+  assert.deepStrictEqual(conf.get('stopOn'), ['migrations/']);
+  assert.notDeepStrictEqual(conf.get('claudeAllowedTools'), ['Bash'], 'unsafe keys stay in user settings');
+  assert.match(conf.problems.join(), /Ignored claudeAllowedTools/);
+  const s = require('../src/settings').buildSettings(conf.get);
+  assert.deepStrictEqual([s.stopOn, s.fastPath, s.leanAsk, s.proveTests], [['migrations/'], false, true, true]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

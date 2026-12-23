@@ -42,7 +42,20 @@ function buildSettings(get, { trusted = true } = {}) {
     handoffBudget: 6000,
     limitCooldownMs: 15 * 60000,
     maxAttempts: 3,
-    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 1) * 60000
+    usageRefreshMs: (c.get('usageRefreshMinutes') ?? 1) * 60000,
+    // 1.3 cost and trust switches (all on by default) and their values.
+    fastPath: c.get('fastPath') !== false,
+    leanAsk: c.get('leanAsk') !== false,
+    taskBudget: c.get('taskBudget') || '',
+    loopBreak: c.get('loopBreak') !== false,
+    trustChecks: c.get('trustChecks') !== false,
+    proveTests: trusted && c.get('proveTests') !== false,
+    regressionWatch: trusted && c.get('regressionWatch') !== false,
+    crossReview: c.get('crossReview') !== false,
+    trackRecord: c.get('trackRecord') !== false,
+    pacing: c.get('pacing') !== false,
+    stopOn: (Array.isArray(c.get('stopOn')) ? c.get('stopOn') : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 40),
+    prices: c.get('prices') && typeof c.get('prices') === 'object' ? c.get('prices') : {}
   };
 }
 

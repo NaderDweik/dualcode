@@ -12,7 +12,8 @@ const EDITORS = ['Code', 'Code - Insiders', 'Cursor', 'Windsurf', 'VSCodium'];
 // A project's own .vscode/settings.json comes with the repo, so it may only tune the run. Keys that pick commands to
 // execute (profiles, MCP servers, allowed tools) are read from your user settings only, as VS Code does for untrusted folders.
 const WORKSPACE_SAFE = new Set(['eco', 'rules', 'useProjectRules', 'progressFile', 'maxParallel', 'approvePlan', 'reviewBeforeApply',
-  'strictRoles', 'roles', 'chatRole', 'reserveLeadCapacityAbove', 'idleTimeoutMinutes', 'isolateParallel', 'rolloverTokens', 'autoResume']);
+  'strictRoles', 'roles', 'chatRole', 'reserveLeadCapacityAbove', 'idleTimeoutMinutes', 'isolateParallel', 'rolloverTokens', 'autoResume',
+  'fastPath', 'leanAsk', 'taskBudget', 'loopBreak', 'trustChecks', 'crossReview', 'trackRecord', 'pacing', 'stopOn']);
 
 // JSON with comments and trailing commas, as editors write it. Strings are kept intact.
 function parseJsonc(text) {
@@ -76,11 +77,13 @@ function loadConfig(cwd, { home = os.homedir(), platform = process.platform, env
   const ownKeys = readKeys(own, problems, { prefixed: false });
   if (Object.keys(ownKeys).length) { Object.assign(merged, ownKeys); sources.push(own); }
   if (cwd) {
-    const ws = path.join(cwd, '.vscode', 'settings.json');
-    const wsKeys = readKeys(ws, problems), skipped = [];
-    for (const [k, v] of Object.entries(wsKeys)) { if (WORKSPACE_SAFE.has(k)) merged[k] = v; else skipped.push('dualcode.' + k); }
-    if (Object.keys(wsKeys).length > skipped.length) sources.push(ws);
-    if (skipped.length) problems.push('Ignored ' + skipped.join(', ') + ' in ' + ws + ': set these in your user settings.');
+    // Per-folder settings: the editor's workspace file, then .dualcode/settings.json (plain keys), safe keys only.
+    for (const [ws, prefixed] of [[path.join(cwd, '.vscode', 'settings.json'), true], [path.join(cwd, '.dualcode', 'settings.json'), false]]) {
+      const wsKeys = readKeys(ws, problems, prefixed ? undefined : { prefixed: false }), skipped = [];
+      for (const [k, v] of Object.entries(wsKeys)) { if (WORKSPACE_SAFE.has(k)) merged[k] = v; else skipped.push(prefixed ? 'dualcode.' + k : k); }
+      if (Object.keys(wsKeys).length > skipped.length) sources.push(ws);
+      if (skipped.length) problems.push('Ignored ' + skipped.join(', ') + ' in ' + ws + ': set these in your user settings.');
+    }
   }
   return { get: k => (merged[k] === undefined ? undefined : JSON.parse(JSON.stringify(merged[k]))), sources, problems };
 }

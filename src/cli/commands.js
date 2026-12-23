@@ -100,7 +100,8 @@ const COMMANDS = [
       // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
       const cols = ctx.cols?.() || 100, barW = Math.max(8, Math.min(30, cols - 40));
       for (const w of ws) {
-        const tail = ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt));
+        const fc = require('../features/pacing').forecast(w), warn = fc && fc.fullIn !== null ? ctx.c.yellow(' · ' + require('../features/pacing').forecastText(w)) : '';
+        const tail = ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt)) + warn;
         if (cols >= 26 + barW + 30) out.push('    ' + tui.pad(w.label, 26) + bar(w.usedPercent, ctx.c, barW) + tail);
         else out.push('    ' + tui.truncate(w.label, cols - 6), '    ' + bar(w.usedPercent, ctx.c, Math.max(8, Math.min(30, cols - 26))) + tail);
       }
@@ -285,6 +286,20 @@ const COMMANDS = [
     }
     ctx.print(['', '  ' + c.bold('Plan') + c.gray(' · ' + pk.length + ' packages'), ...pk.map((p, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
     if (await sure(ctx, 'Build this plan?', 'Build it', pk.length + ' packages, built and reviewed', 'green')) return ctx.exec('approve');
+  } },
+  { name: 'queue', args: '[task|run|clear]', group: 'Task', desc: 'Line up tasks to run one after another, waiting for resets', run: async (ctx, arg) => {
+    const q = require('./queue'), c = ctx.c, a = String(arg || '').trim();
+    if (/^clear$/i.test(a)) { q.clear(ctx.store, ctx.cwd); ctx.print([c.gray('  Queue cleared.')]); return; }
+    if (/^(run|start|go)$/i.test(a)) {
+      const n = await q.runAll({ store: ctx.store, cwd: ctx.cwd, engine: ctx.engine, exec: t => ctx.exec('run', t), say: l => ctx.print(l.map(x => c.gray('  ' + x))) });
+      ctx.print([c.gray('  Queue done: ' + n + ' task' + (n === 1 ? '' : 's') + ' ran.')]);
+      return;
+    }
+    if (a) { const it = q.add(ctx.store, ctx.cwd, a); ctx.print([it ? c.green('  ✔ Queued. ') + c.gray('/queue run starts it, or leave it for `dualcode queue`.') : c.yellow('  The queue holds up to ' + q.MAX + ' tasks.')]); return; }
+    const list = q.load(ctx.store, ctx.cwd).slice(-15);
+    if (!list.length) { ctx.print([c.gray('  The queue is empty. /queue <task> adds one.')]); return; }
+    const mark = { waiting: c.gray('○'), running: c.accent('◐'), done: c.green('✔'), blocked: c.yellow('!'), failed: c.red('✖') };
+    ctx.print(['', ...list.map(i => '  ' + (mark[i.status] || '·') + ' ' + tui.truncate(i.prompt.split('\n')[0], (ctx.cols?.() || 100) - 8)), '', c.gray('  /queue run · /queue clear'), '']);
   } },
   { name: 'mine', args: '<N>', group: 'Task', desc: "Take a package yourself: the team builds the rest", run: async (ctx, arg) => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, pk = v.job?.workflow?.packages || [];

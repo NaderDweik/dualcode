@@ -12,6 +12,7 @@ const { createDuel } = require('./duel');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord, excludeRunFiles } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
+const OUTAGE = /\b(overloaded|529|503|502|service unavailable|bad gateway|internal server error|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed)\b/i;
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {
@@ -331,6 +332,13 @@ function createEngine(deps) {
         exclude.add(p.account);
         log(home, { kind: 'notice', profile: p.id, text: p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in again.') + (auto ? ' Trying the next profile.' : '') });
         if (!auto) throw Error(p.label + (result.incompatible ? ' is not the official CLI.' : result.missing ? ' is not installed.' : ' needs to sign in. Use Connect on its account card.'));
+      } else if (OUTAGE.test(result.error || '') && !result.stalled) {
+        // The provider is down or overloaded: every profile on that account would fail the same way, so they all
+        // wait 5 minutes while the step (and the rest of the task) goes to another vendor.
+        exclude.add(p.account);
+        await global.update('cooldowns:v2', { ...cooldowns(), [p.account]: now() + 5 * 60000 });
+        log(home, { kind: 'notice', profile: p.id, text: p.label + ' looks down right now (' + (result.error || '').replace(/\s+/g, ' ').slice(0, 120) + ').' + (auto ? ' Its steps go to another account for 5 minutes.' : '') });
+        if (!auto || attempts >= cfg.maxAttempts) throw Error(p.label + ' is unavailable right now. Resume in a few minutes.');
       } else {
         exclude.add(p.id);
         log(home, { kind: 'error', profile: p.id, text: p.label + (result.stalled ? ' stalled. ' : ' stopped with an error. ') + (result.error || '').slice(0, 400) });
@@ -512,7 +520,7 @@ function createEngine(deps) {
     } else {
       if (previous && !previous.finished) { log(cwd, { kind: 'notice', text: 'A task is still open here. Resume it or close it first.' }); return; }
       if (!deps.noGit) excludeRunFiles(cwd).catch(() => {});
-      const request = await hooks.run('request', { message, cwd, cfg });
+      const request = await hooks.run('request', { message, cwd, cfg, global });
       if (request.errors?.length) { log(cwd, { kind: 'error', text: request.errors.join('\n') }); return; }
       const goal = String(message.prompt || '').trim();
       if (!goal || goal.length > 24000) { log(cwd, { kind: 'notice', text: 'Write a task of up to 24,000 characters.' }); return; }

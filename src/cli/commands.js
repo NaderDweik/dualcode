@@ -53,7 +53,10 @@ const SETTINGS = [
   { key: 'chatRole', label: 'Who answers', values: ['lead', 'supervisor', 'worker', 'reviewer'], note: 'The role that answers questions in auto mode' },
   { key: 'autoResume', label: 'Resume after limits', values: BOOL, note: 'Continue by itself when a usage limit resets' },
   { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },
-  { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' }
+  { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' },
+  { key: 'motion', label: 'Animation', values: ['full', 'reduced', 'off'], note: 'Team map, pulses, confetti · reduced keeps colour, drops movement' },
+  { key: 'weather', label: 'Live weather', values: BOOL, note: 'Rain, snow or fog over the sky scenes, from wttr.in every 30 minutes' },
+  { key: 'theme', label: 'Theme', values: ['auto', 'dark', 'light'], note: 'auto asks the terminal for its background colour' }
 ];
 const MODES = [
   ['auto', 'Questions get an answer, tasks go to the team'], ['team', 'Every message is planned, built and reviewed'],
@@ -261,6 +264,23 @@ const COMMANDS = [
       start = SETTINGS.indexOf(s);
     }
   } },
+  { name: 'vibe', args: '[scene|auto|off]', group: 'Session', desc: 'The scene above the input box: the sky, a holiday, or off', run: async (ctx, arg) => {
+    const vibes = require('./vibes'), c = ctx.c, now = ctx.conf.get('vibe') || 'auto', today = vibes.pick('auto', new Date());
+    const named = id => vibes.SCENES[id]?.name || id;
+    if (!arg) {
+      if (!interactive(ctx)) { ctx.print([c.gray('  Vibe: ' + (now === 'auto' ? 'auto (today ' + named(today.id) + ')' : named(now)) + '. /vibe <scene>, /vibe auto or /vibe off. Scenes: ' + vibes.LIST.map(s => s.id).join(', '))]); return; }
+      const rows = [
+        { label: 'Auto', note: 'Today: ' + named(today.id) + ' · follows the clock and the holidays', value: 'auto', current: now === 'auto' },
+        { label: 'Off', note: 'No scene, just the box', value: 'off', current: now === 'off' },
+        ...vibes.LIST.map(s => ({ group: s.sky ? 'The sky' : 'Holidays', label: s.name, note: vibes.greeting(vibes.pick(s.id, new Date())), value: s.id, current: now === s.id }))];
+      const got = await ask(ctx, { title: 'Vibe', verbs: { enter: 'choose' }, rows, labelMax: 24 });
+      if (!got) return;
+      arg = got.row.value;
+    }
+    if (arg !== 'auto' && arg !== 'off' && !vibes.SCENES[arg]) { ctx.print([c.yellow('  No scene called ' + arg + '. /vibe lists them.')]); return; }
+    ctx.save({ vibe: arg === 'auto' ? undefined : arg }); ctx.reload();
+    ctx.print([c.green('  ✓ ') + 'Vibe: ' + c.bold(arg === 'auto' ? 'auto' : arg === 'off' ? 'off' : named(arg)) + c.gray(arg === 'auto' ? ' · today ' + named(today.id) : '')]);
+  } },
   { name: 'eco', args: '[eco|balanced|max]', group: 'Session', desc: 'How much to spend on this session', run: async (ctx, arg) => {
     const now = ctx.cfg.eco;
     if (!ECO.some(([e]) => e === arg)) {
@@ -309,11 +329,137 @@ const COMMANDS = [
   } },
   { name: 'clear', group: 'Session', desc: 'Clear the screen and start a fresh conversation', run: async ctx => { await ctx.engine.forget(ctx.cwd); ctx.clearScreen(); } },
   { name: 'release-notes', group: 'DualCode', desc: "What's new in DualCode", run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/releases')]) },
+  { name: 'pet', args: '[name …|kind …|colour …|style …|on|off]', group: 'Fun', desc: 'Your pet: pet it, feed it, rename it, change its kind and colour', run: (ctx, arg) => petCommand(ctx, arg) },
+  { name: 'bit', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
+  { name: 'buddy', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
+  { name: 'feed', group: 'Fun', desc: 'Give your pet a treat', run: async ctx => {
+    const c = ctx.c, petMod = require('./pet');
+    ctx.state.pet = { mood: 'treat', at: Date.now(), say: petMod.line('feed') };
+    ctx.print([c.yellow('  ◦ ') + c.bold(ctx.catName()) + c.gray(' eats the treat.')]);
+  } },
+  { name: 'rubberduck', args: '[problem]', group: 'Fun', desc: 'Explain the problem to a rubber duck', run: (ctx, arg) => require('./eggs').rubberduck(ctx, arg) },
+  { name: 'coffee', group: 'Fun', desc: 'A coffee break for you and the team', run: ctx => require('./eggs').coffee(ctx) },
+  { name: 'groupchat', group: 'Fun', desc: 'Replay the last run as a team group chat', run: ctx => require('./groupchat').run(ctx) },
+  { name: 'boss', group: 'Fun', desc: 'Replay the last fix as a boss fight', run: ctx => require('./boss').run(ctx) },
+  { name: 'office', group: 'Fun', desc: 'Watch the last run as the team passing work between desks', run: ctx => require('./office').run(ctx) },
+  { name: 'replay', args: '[n|list|export]', group: 'Fun', desc: 'Replay the last run at 10×; /replay export writes an asciinema .cast', run: (ctx, arg) => require('./replay').run(ctx, arg) },
+  { name: 'race', args: '[task|reset]', group: 'Fun', desc: 'Two models build the same task in separate worktrees; the better build lands. Keeps a leaderboard', run: (ctx, arg) => require('./race').run(ctx, arg) },
+  { name: 'sound', args: '[on|off|test]', group: 'Fun', desc: 'Soft sound cues when a run finishes or gets blocked (off by default)', run: (ctx, arg) => require('./sound').run(ctx, arg) },
+  { name: 'map', args: '[folder]', group: 'Fun', desc: 'Your codebase as a galaxy; files the last run touched glow', run: (ctx, arg) => require('./map').run(ctx, arg) },
+  { name: 'gc', hidden: true, desc: 'Team group chat', run: ctx => require('./groupchat').run(ctx) },
+  { name: 'stats', group: 'Fun', desc: 'Your level, rank, streak and badges', run: async ctx => {
+    const p = require('./progress'), fx = require('./fx'), c = ctx.c, s = p.load(ctx.store), lv = p.levelOf(s.xp), into = p.into(s.xp), W = 28;
+    const bar = c.fx?.color ? fx.gradient(c.fx, '█'.repeat(Math.round(into * W)), [[140, 110, 255], [250, 210, 110]]) + c.gray('░'.repeat(W - Math.round(into * W))) : '[' + '#'.repeat(Math.round(into * W)).padEnd(W) + ']';
+    const out = ['', '  ' + c.bold(p.rankOf(s.xp)) + c.gray(' · level ' + lv + ' · ' + s.xp + ' XP'), '  ' + bar + c.gray(' ' + (p.levelAt(lv + 1) - s.xp) + ' XP to level ' + (lv + 1)),
+      (() => { const a = s.aura || 0, r = p.auraOf(a), col = p.auraColor(a, Date.now() / 1000); return '  ' + (c.fx?.color ? fx.paint(c.fx, col, '◉ ' + a.toLocaleString('en-US') + ' aura · ' + r.name) : '◉ ' + a + ' aura · ' + r.name) + c.gray(r.next ? ' · ' + (r.next - a).toLocaleString('en-US') + ' to the next rank' : ' · the top rank'); })(),
+      '  ' + c.gray((s.streak > 1 ? '🔥 ' + s.streak + '-day streak · ' : '') + 'best ' + s.best + ' · ' + s.tasks + ' tasks · ' + (s.chats + s.quick) + ' messages · ' + s.files + ' files'), '', '  ' + c.bold('Badges')];
+    for (const [id, name, how] of p.BADGES) out.push('  ' + (s.badges[id] ? c.yellow('✪ ') + name + c.gray(' · ' + s.badges[id]) : c.gray('○ ' + name + ' · ' + how)));
+    out.push('', c.gray('  /wrapped plays your year · /share saves a card'));
+    ctx.print(out);
+  } },
+  { name: 'wrapped', group: 'Fun', desc: 'Your year with DualCode, as a story', run: async ctx => {
+    const w = require('./wrapped'), s = require('./progress').load(ctx.store), c = ctx.c;
+    if (!s.lastDay) { ctx.print([c.gray('  Nothing to wrap yet. Ship a task first.')]); return; }
+    const name = process.env.DUALCODE_NAME || require('node:os').userInfo().username;
+    if (ctx.stdout?.isTTY && ctx.stdin?.isTTY) await w.play({ stdin: ctx.stdin, stdout: ctx.stdout, cap: c.fx }, w.slides(s, { name }));
+    else ctx.print(w.slides(s, { name }).map(x => '  ' + x.kicker + ': ' + x.big + ' ' + c.gray(x.sub)));
+    ctx.print([c.gray('  /share saves this as a card you can post.')]);
+  } },
+  { name: 'share', group: 'Fun', desc: 'Save your stats as an image to post', run: async ctx => {
+    const w = require('./wrapped'), s = require('./progress').load(ctx.store), c = ctx.c, os = require('node:os'), fs = require('node:fs');
+    const name = process.env.DUALCODE_NAME || os.userInfo().username, dir = path.join(os.homedir(), '.dualcode'), year = new Date().getFullYear();
+    fs.mkdirSync(dir, { recursive: true });
+    const svg = path.join(dir, 'wrapped-' + year + '.svg'), png = svg.replace(/\.svg$/, '.png');
+    fs.writeFileSync(svg, w.card(s, { name, year }));
+    const cp = require('node:child_process');
+    const made = [['rsvg-convert', ['-o', png, svg]], ['magick', ['-limit', 'memory', '1GiB', '-limit', 'map', '2GiB', svg, png]]].some(([cmd, args]) => { try { return cp.spawnSync(cmd, args, { stdio: 'ignore', timeout: 20000 }).status === 0; } catch { return false; } });
+    ctx.print([c.green('  ✓ ') + 'Saved ' + c.bold(made ? png : svg) + (made ? c.gray(' (and the .svg)') : c.gray(' · open it in a browser to export a PNG'))]);
+  } },
+  { name: 'birthday', args: '[MM-DD|off]', group: 'Fun', desc: 'Tell DualCode your birthday (it bakes a cake)', run: async (ctx, arg) => {
+    const c = ctx.c, now = ctx.conf.get('birthday');
+    if (!arg) { ctx.print([c.gray('  ' + (now ? 'Your birthday: ' + now + '. /birthday off forgets it.' : 'No birthday set. /birthday 05-03, for example.'))]); return; }
+    if (arg === 'off') { ctx.save({ birthday: undefined }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Forgotten.']); return; }
+    const m = /^(\d{1,2})[-/.](\d{1,2})$/.exec(arg);
+    if (!m || +m[1] < 1 || +m[1] > 12 || +m[2] < 1 || +m[2] > 31) { ctx.print([c.yellow('  Use month-day, for example /birthday 05-03.')]); return; }
+    const md = String(+m[1]).padStart(2, '0') + '-' + String(+m[2]).padStart(2, '0');
+    ctx.save({ birthday: md }); ctx.reload();
+    ctx.print([c.green('  ✓ ') + 'Saved ' + c.bold(md) + c.gray('. The team will remember. 🎂')]);
+  } },
   { name: 'bug', group: 'DualCode', desc: 'Report a problem', run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/issues/new')]) },
   { name: 'exit', group: 'DualCode', desc: 'Leave (Ctrl+D)', run: ctx => ctx.leave() },
   { name: 'quit', desc: 'Leave', hidden: true, run: ctx => ctx.leave() }
 ];
-const GROUPS = ['Providers', 'Work', 'Task', 'Session', 'DualCode'];
+const GROUPS = ['Providers', 'Work', 'Task', 'Session', 'Fun', 'DualCode'];
+// /pet: a menu with the pet live at the top. ←→ change its kind, colour and whether it shows; ⏎ pets, feeds or renames.
+async function petCommand(ctx, arg = '') {
+  const petMod = require('./pet'), vibes = require('./vibes'), c = ctx.c;
+  const get = () => petMod.settings(ctx.store, ctx.catName());
+  const put = patch => { try { ctx.store?.update?.('cli.pet', { ...get(), ...patch }); } catch {} };
+  const kinds = Object.keys(petMod.KINDS), colours = Object.keys(petMod.COLORS);
+  const [word, ...rest] = String(arg).trim().split(/\s+/), value = rest.join(' ').trim();
+  const done = msg => ctx.print([c.green('  ✓ ') + msg]);
+  if (word === 'name' && value) { put({ name: value.slice(0, 14) }); return done('Your pet is now called ' + c.bold(value.slice(0, 14))); }
+  if (word === 'kind' && kinds.includes(value)) { put({ kind: value }); return done('Your pet is now a ' + c.bold(petMod.KINDS[value].name.toLowerCase())); }
+  if ((word === 'colour' || word === 'color') && colours.includes(value)) { put({ color: value }); return done('Colour: ' + c.bold(value)); }
+  if (word === 'style' && ['pixel', 'ascii'].includes(value)) { put({ style: value }); return done('Style: ' + c.bold(value) + c.gray(value === 'pixel' ? ' · needs a colour terminal' : '')); }
+  if (word === 'on' || word === 'off') { put({ on: word === 'on' }); return done('Pet ' + (word === 'on' ? 'shown' : 'hidden') + c.gray(word === 'off' ? ' · /pet on brings it back' : '')); }
+  if (word) { ctx.print([c.yellow('  /pet name <name>, /pet kind <' + kinds.join('|') + '>, /pet colour <' + colours.join('|') + '>, /pet style <pixel|ascii>, /pet on or off.')]); return; }
+  const love = () => { ctx.state.pet = { mood: 'love', at: Date.now(), say: petMod.line('pet') }; ctx.print([c.magenta('  ♥ ') + c.bold(get().name) + c.gray(' loves that.')]); };
+  if (!interactive(ctx)) return love();
+  const t0 = Date.now();
+  // The preview: the pet as it is now (with the kind or colour being chosen), saying hello.
+  const preview = (row, eff, W) => {
+    const p = { ...get(), on: true };
+    if (row?.value === 'kind') p.kind = eff; if (row?.value === 'colour') p.color = eff; if (row?.value === 'style') p.style = eff;
+    const loop = (Date.now() - t0) % 9000, mood = row?.value === 'pet' ? 'love' : row?.value === 'feed' ? 'treat' : 'hello';
+    const say = row?.value === 'kind' ? "I'm a " + petMod.KINDS[p.kind].name.toLowerCase() + ' now!' : row?.value === 'colour' ? 'ooh, ' + p.color + '!' : row?.value === 'rename' ? 'call me anything' : "hi! I'm " + p.name;
+    const lines = vibes.render(null, Date.now(), W - 2, c.fx, { reduced: (c.fx?.motion ?? 2) < 2, pet: { ...p, mood, at: Date.now() - loop, say } });
+    return lines.length ? lines.map(l => ' ' + l) : ['  ' + p.name + ' the ' + petMod.KINDS[p.kind].name.toLowerCase()];
+  };
+  for (let start = 0;;) {
+    const p = get();
+    const rows = [
+      { label: 'Pet ' + p.name, note: 'give it some love', value: 'pet' },
+      { label: 'Feed', note: 'a treat', value: 'feed' },
+      { label: 'Kind', note: '←→ cat, dog, bunny, fox, bear, panda, frog, robot, ghost, blob', efforts: kinds, effort: p.kind, value: 'kind' },
+      { label: 'Colour', note: '←→ ten colours, rainbow included', efforts: colours, effort: p.color, value: 'colour' },
+      { label: 'Style', note: '←→ pixel art or classic text', efforts: ['ascii', 'pixel'], effort: p.style, value: 'style' },
+      { label: 'Rename', note: 'now ' + p.name, value: 'rename' },
+      { label: 'Show', note: 'at the right of the input box', efforts: ['on', 'off'], effort: p.on ? 'on' : 'off', value: 'show' }
+    ];
+    const got = await ask(ctx, { title: p.name + ' the ' + petMod.KINDS[p.kind].name.toLowerCase(), rows, start, preview, verbs: { value: 'change', enter: 'choose' },
+      onValue: (r, v) => put(r.value === 'kind' ? { kind: v } : r.value === 'colour' ? { color: v } : r.value === 'show' ? { on: v === 'on' } : r.value === 'style' ? { style: v } : {}),
+      hint: '←→ changes the kind, colour, style and show · saved for every project · /pet name Luna, /pet kind fox, /pet colour mint also work' });
+    if (!got) return;
+    const v = got.row.value;
+    if (v === 'pet') return love();
+    if (v === 'feed') return find('feed').run(ctx, '');
+    if (v === 'rename') { const name = await readName(ctx, p.name); if (name) { put({ name }); done('Your pet is now called ' + c.bold(name)); ctx.state.pet = { mood: 'cheer', at: Date.now(), say: name + '? I love it!' }; } return; }
+    put(v === 'kind' ? { kind: got.effort } : v === 'colour' ? { color: got.effort } : v === 'show' ? { on: got.effort === 'on' } : v === 'style' ? { style: got.effort } : {});
+    start = rows.findIndex(r => r.value === v);
+  }
+}
+// A one-line text input: type, ⌫, ⏎ to keep, esc to cancel.
+function readName(ctx, initial = '') {
+  const { stdin, stdout, c } = ctx;
+  return new Promise(resolve => {
+    let text = '';
+    const show = () => stdout.write('\r\x1b[2K  ' + c.accent('Name ') + c.gray('› ') + text + (text ? '' : c.gray(initial)) + '\x1b[' + (10 + [...text].length) + 'G');
+    const end = v => { stdin.off('data', on); if (stdin.isTTY) stdin.setRawMode(false); stdin.pause(); stdout.write('\r\x1b[2K'); resolve(v); };
+    const on = d => {
+      for (const ch of String(d)) {
+        if (ch === '\r' || ch === '\n') return end(text.trim().slice(0, 14) || null);
+        if (ch === '\x1b' || ch === '\x03') return end(null);
+        if (ch === '\x7f' || ch === '\b') text = [...text].slice(0, -1).join('');
+        else if (ch >= ' ' && [...text].length < 14) text += ch;
+      }
+      show();
+    };
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdin.setEncoding?.('utf8'); stdin.on('data', on); stdin.resume(); show();
+  });
+}
+
 const sorted = () => COMMANDS.filter(k => !k.hidden).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 
 // /resume: every conversation in this folder, newest first. Tasks come from the task history (one record per task),

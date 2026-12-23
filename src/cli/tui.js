@@ -106,10 +106,14 @@ function flow(items, cols, sep = ' · ', lead = '  ') {
   if (line) out.push(line);
   return out;
 }
-function card(rows, c, cols) {
-  const inner = frameWidth(cols) - 2;
-  const line = s => c.gray('│') + ' ' + pad(truncate(s, inner - 2), inner - 2) + ' ' + c.gray('│');
-  return [c.gray('╭' + '─'.repeat(inner) + '╮'), ...rows.map(line), c.gray('╰' + '─'.repeat(inner) + '╯')];
+// A rounded card. With colour, its frame runs through the wordmark's colours: blue, violet, coral.
+const CARD_STOPS = [[95, 175, 255], [175, 135, 255], [255, 135, 150]];
+function card(rows, c, cols, stops = CARD_STOPS) {
+  const inner = frameWidth(cols) - 2, cap = c.fx?.color ? c.fx : null, X = cap && require('./fx');
+  const edge = s => (cap ? X.gradient(cap, s, stops) : c.gray(s));
+  const L = cap ? X.paint(cap, stops[0], '│') : c.gray('│'), R = cap ? X.paint(cap, stops[stops.length - 1], '│') : c.gray('│');
+  const line = s => L + ' ' + pad(truncate(s, inner - 2), inner - 2) + ' ' + R;
+  return [edge('╭' + '─'.repeat(inner) + '╮'), ...rows.map(line), edge('╰' + '─'.repeat(inner) + '╯')];
 }
 
 // ——— the live team panel ———
@@ -128,34 +132,152 @@ const short = label => String(label || '').replace(/^Claude /, '');
 // state: { lead, step: Map(index → { profile, phase }) } from route entries; view from engine.view(cwd).
 // The live panel. sel: the package picked with ↑↓ or a click (-1: none); open: the one shown in full, with what its
 // agent is doing now. maxRows keeps it on screen. The returned rows carry pkRow: the package each row belongs to.
+// An agent's face: it blinks now and then, frowns in focus while it works, beams when its work passed, and looks
+// sorry when a review sent it back. Five cells wide.
+function face(a, F, k) {
+  const blink = (F.now + k * 1300) % 3700 < 140;
+  if (a.sad && F.now - a.sad < 4000) return blink ? '(-_-)' : '(;_;)';
+  if (a.running.length) return blink ? '(-_-)' : Math.floor(F.now / 900 + k) % 5 === 0 ? '(ó_ò)' : '(ò_ó)';
+  if (a.done) return blink ? '(^‿^)' : '(^‿^)';
+  return blink ? '(-‿-)' : '(•‿•)';
+}
+
+// The team map: the lead on top, a line to each agent below, and a pulse running down every line whose agent is at
+// work, in that provider's colour. Five rows; [] when there is no team yet or the window is too narrow.
+function teamMap(view, state, { F, X, c, cols, label }) {
+  const pk = view?.job?.workflow?.packages || [];
+  const agents = new Map();
+  pk.forEach((p, i) => {
+    const st = state.step.get(i);
+    if (!st) return;
+    for (const id of [st.builder, st.reviewer].filter(Boolean)) if (!agents.has(id)) agents.set(id, { id, running: [], done: 0, review: false });
+    const a = st.profile && agents.get(st.profile);
+    if (a && p.running) { a.running.push(i + 1); a.review = a.review || p.phase === 'review'; }
+    if ((p.status === 'done' || p.verified) && st.builder) agents.get(st.builder).done++;
+    const stamp = F.stamps?.get(i);
+    if (stamp?.kind === 'changes' && st.builder) agents.get(st.builder).sad = stamp.at;
+  });
+  if (!agents.size || !state.lead) return [];
+  const W = Math.max(24, cols - 4), most = Math.max(1, Math.floor(W / 22));
+  // In the order they joined, so an agent keeps its place (and its colour stays under its own name).
+  const list = [...agents.values()].slice(0, most);
+  const n = list.length, lx = Math.floor(W / 2), xs = list.map((_, k) => Math.round(((k + 0.5) * W) / n));
+  const dim = [62, 64, 76], grid = Array.from({ length: 5 }, () => Array.from({ length: W }, () => ({ ch: ' ', col: null })));
+  const put = (r, x, ch, col, bold) => { if (x >= 0 && x < W) grid[r][x] = { ch, col, bold }; };
+  const text = (r, mid, str, col, bold) => { const a = [...str]; a.forEach((ch, k) => put(r, mid - Math.floor(a.length / 2) + k, ch, col, bold)); };
+  const short = id => truncate(String(label(id) || id).replace(/^Claude /, ''), 15).replace(/\x1b\[0m$/, '');
+  const leadCol = F.tint(state.lead), planning = ['plan', 'final'].includes(view.job.workflow.phase);
+  text(0, lx, (planning ? STAR[Math.floor(F.now / 120) % STAR.length] : '◆') + ' ' + short(state.lead) + ' · lead', leadCol, true);
+  // The bar under the lead, and a drop to each agent.
+  const lo = Math.min(lx, xs[0]), hi = Math.max(lx, xs[n - 1]);
+  for (let x = lo; x <= hi; x++) put(1, x, '─', dim);
+  if (n === 1 && xs[0] === lx) put(1, lx, '│', dim);
+  else {
+    xs.forEach((x, k) => put(1, x, k === 0 && x <= lx ? '╭' : k === n - 1 && x >= lx ? '╮' : '┬', dim));
+    put(1, lx, xs.includes(lx) ? '┼' : '┴', dim);
+  }
+  list.forEach((a, k) => {
+    const x = xs[k], tint = F.tint(a.id), busy = a.running.length > 0, line = busy ? X.mix(dim, tint, 0.45) : dim;
+    // The busy agent's path lights up in its colour, and a pulse runs from the lead down to it.
+    const path = [];
+    const dir = x >= lx ? 1 : -1;
+    for (let p = lx; p !== x + dir; p += dir) path.push([1, p]);
+    path.push([2, x]);
+    if (busy) for (const [r, px] of path) if (grid[r][px].ch !== ' ' || r === 2) grid[r][px].col = line;
+    put(2, x, '│', line);
+    if (busy && F.cap.motion >= 2) {
+      const L = path.length, head = Math.floor((((F.now / 1100) + k * 0.37) % 1) * (L + 3));
+      for (let t = 0; t < 3; t++) { const q = path[head - t]; if (q) { const cell = grid[q[0]][q[1]]; grid[q[0]][q[1]] = { ch: t === 0 ? '●' : cell.ch, col: X.mix(tint, X.WHITE, t === 0 ? 0.55 : 0.25 - t * 0.1), bold: t === 0 }; } }
+    }
+    const icon = F.cap.motion >= 1 ? face(a, F, k) : busy ? FRAMES[Math.floor(F.now / 80 + k * 2) % FRAMES.length] : a.done ? '✓' : '○';
+    text(3, x, icon + ' ' + short(a.id), busy ? tint : a.done ? X.mix(tint, dim, 0.35) : X.mix(tint, dim, 0.6), busy);
+    const what = busy ? (a.review ? 'reviewing ' : 'building ') + a.running.join(' · ') : a.done ? a.done + ' done' : 'waiting';
+    text(4, x, truncate(what, 16).replace(/\x1b\[0m$/, ''), busy ? X.mix(tint, [200, 200, 210], 0.5) : dim);
+  });
+  // A handoff: the package flies from its builder to its reviewer along the drops' row.
+  for (const h of F.handoffs || []) {
+    const age = F.now - h.at, a = list.findIndex(x => x.id === h.from), b = list.findIndex(x => x.id === h.to);
+    if (age < 0 || age > 900 || a < 0 || b < 0 || a === b || F.cap.motion < 2) continue;
+    const p = X.ease.inOut(age / 900), x = xs[a] + (xs[b] - xs[a]) * p, dir = Math.sign(xs[b] - xs[a]);
+    const col = X.mix(F.tint(h.from), F.tint(h.to), p);
+    for (let j = 1; j <= 4; j++) put(2, Math.round(x - dir * j * 1.4), j === 1 ? '━' : '─', X.mix(col, dim, j / 5));
+    put(2, Math.round(x), '◆', X.mix(col, X.WHITE, 0.3), true);
+  }
+  return grid.map(row => {
+    let out = '', cur = null;
+    for (const cell of row) {
+      const key = cell.col ? cell.col.join(',') + (cell.bold ? 'b' : '') : '';
+      if (key !== cur) { out += (cur ? '\x1b[39;22m' : '') + (cell.col ? (cell.bold ? '\x1b[1m' : '') + X.code(F.cap, cell.col) : ''); cur = key; }
+      out += cell.ch;
+    }
+    return '  ' + (out + (cur ? '\x1b[39;22m' : '')).replace(/\s+$/, '');
+  });
+}
+
+// A title that glitches for a moment after an error: letters scramble and split into red and cyan.
+function glitch(text, F, X) {
+  const G = '▓▒░#%&$@!?/\\', seed = Math.floor(F.now / 45);
+  return [...text].map((ch, i) => {
+    const r = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453 % 1;
+    return Math.abs(r) < 0.35 ? X.paint(F.cap, Math.abs(r) < 0.17 ? [255, 70, 90] : [70, 230, 255], G[Math.floor(Math.abs(r) * 100) % G.length]) : X.paint(F.cap, [255, 120, 130], ch);
+  }).join('');
+}
+// The progress bar as a little train: a car for every finished package, in its builder's colour, the engine in front.
+function train(F, X, w) {
+  const x = Math.max(0, Math.min(w - 1, Math.round(F.train.x * (w - 1)))), cars = F.train.cars || [];
+  let out = '';
+  for (let i = 0; i < w; i++) {
+    const back = x - i;
+    if (i === x) out += X.paint(F.cap, X.mix(X.ACCENT, X.WHITE, 0.4), '▶');
+    else if (back > 0 && back <= cars.length) out += X.paint(F.cap, cars[cars.length - back], '▰');
+    else out += i < x ? X.paint(F.cap, X.mix([62, 64, 76], X.ACCENT, 0.5), '━') : X.paint(F.cap, [62, 64, 76], '┄');
+  }
+  return out;
+}
+
 const tui_plain = s => String(s).replace(/\x1b\[[0-9;]*m/g, '').trim();
-function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id, sel = -1, open = -1, maxRows = 0 }) {
-  const spin = star(tick, c);
+function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id, sel = -1, open = -1, maxRows = 0, fx = null }) {
+  // fx: the motion layer ({ cap, now, tint(id) → rgb, beats, doneAt, feed, gauges }); without it the panel is plain.
+  const F = fx?.cap?.color ? fx : null, X = F && require('./fx');
+  const spin = F ? X.paint(F.cap, X.ACCENT, STAR[Math.floor(F.now / 120) % STAR.length]) : star(tick, c);
+  const glow = (text, rgb) => (F ? X.shimmer(F.cap, text, F.now, rgb || X.ACCENT) : shimmer(text, tick, c));
   const job = view?.job, w = job?.workflow;
   const t = c.gray(' (' + clock(elapsed) + (state.tokens ? ' · ↓ ' + compact(state.tokens) + ' tokens' : '') + ' · esc to interrupt)');
   const rows = [], pkRow = [];
   const add = (r, i = -1) => { rows.push(r); pkRow.push(i); };
   const done_ = out => { const r = out.map(x => truncate(x, cols - 1)); r.pkRow = pkRow; return r; };
-  if (!w) { add(spin + ' ' + shimmer('Thinking…', tick, c) + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + t); return done_(rows); }
+  if (!w) { add(spin + ' ' + glow('Thinking…', F && state.lead ? F.tint(state.lead) : null) + (state.lead ? c.gray(' · ' + label(state.lead)) : '') + t); return done_(rows); }
   const pk = w.packages || [];
   const verified = pk.filter(p => p.status === 'done' || p.verified).length;
   const live = pk.filter(p => p.running);
   const title = w.phase === 'plan' ? 'Planning' : w.phase === 'final' ? 'Final pass' : w.phase === 'approve' ? 'Plan ready' : live.length && live.every(p => p.phase === 'review') ? 'Reviewing' : 'Building';
   const who = (w.phase === 'plan' || w.phase === 'final') && state.lead ? c.gray(' · ' + label(state.lead)) : '';
-  add(spin + ' ' + shimmer(title + '…', tick, c) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
-  if (pk.length) add('  ' + progress(verified, pk.length, c, Math.min(40, cols - 6)));
-  const goalCols = Math.max(8, Math.min(120, cols - 34 - (sel >= 0 ? 8 : 0))); // a picked row also says "⏎ open"
+  add(spin + ' ' + (F && F.glitchAt && F.now - F.glitchAt < 480 && F.cap.motion >= 2 ? glitch(title + '…', F, X) : glow(title + '…', F && who ? F.tint(state.lead) : null)) + who + (pk.length ? c.gray(' · ' + verified + ' of ' + pk.length + ' done') : '') + t);
+  const gauges = F?.gauges?.length ? '   ' + F.gauges.map(g => c.gray(g.name + ' ') + X.gauge(F.cap, g.pct, 5, F.now)).join(c.gray(' · ')) : '';
+  if (pk.length) add('  ' + (F && F.train && pk.length >= 2 ? train(F, X, Math.min(40, cols - 6)) : progress(verified, pk.length, c, Math.min(40, cols - 6))) + (gauges && width(gauges) + Math.min(40, cols - 6) + 3 < cols ? gauges : ''));
+  // The team map: the lead joined to every builder and reviewer, a pulse running down each line that is at work.
+  if (F && open < 0 && maxRows && maxRows >= rows.length + 7 + pk.length + 2) { const m = teamMap(view, state, { F, X, c, cols, label }); if (m.length) { add(''); m.forEach(r => add(r)); add(''); } }
+  const goalCols = Math.max(8, Math.min(120, cols - 34 - (sel >= 0 ? 8 : 0) - (F && cols >= 70 ? 9 : 0))); // a picked row also says "⏎ open"
   // Room for the open package's detail: whatever the rows above, the package list and two spare lines leave.
   const room = maxRows ? Math.max(3, maxRows - rows.length - pk.length - 1) : 14;
   pk.forEach((p, i) => {
     const done = p.status === 'done' || p.verified, step = state.step.get(i);
-    const icon = done ? c.green('✓') : p.running ? c.accent(FRAMES[(tick + i * 3) % FRAMES.length]) : p.failures ? c.yellow('↻') : c.gray('○');
+    const tint = F && step?.profile ? F.tint(step.profile) : null, at = F?.doneAt?.get(i);
+    const icon = done ? (F ? X.pop(F.cap, at ? F.now - at : 1e9) : c.green('✓')) : p.running ? (tint ? X.paint(F.cap, tint, FRAMES[Math.floor(F.now / 80 + i * 3) % FRAMES.length]) : c.accent(FRAMES[(tick + i * 3) % FRAMES.length])) : p.failures ? c.yellow('↻') : c.gray('○');
     const doing = p.running ? (p.phase === 'review' ? 'reviewing' : 'building') : done ? 'done' : p.failures ? 'retrying' : 'waiting';
     const by = step?.profile ? short(label(step.profile)) : '';
     const goal = String(p.goal).replace(/`/g, '');
     const mark = i === sel ? c.accent('❯') : ' ';
     const text = i === sel ? c.bold(truncate(goal, goalCols)) : truncate(done ? c.gray(goal) : goal, goalCols);
-    add(mark + ' ' + icon + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + pad(text, goalCols) + '  ' + c.gray([by, doing].filter(Boolean).join(' · ')) + (i === sel && i !== open ? c.gray('  ⏎ open') : ''), i);
+    let whoDoes = tint && by ? X.paint(F.cap, tint, by) + c.gray(' · ' + doing) : c.gray([by, doing].filter(Boolean).join(' · '));
+    // A review's verdict lands like a stamp: APPROVED flashes white to green; CHANGES flashes red and shakes.
+    const sp = F?.stamps?.get(i), sAge = sp ? F.now - sp.at : 1e9;
+    if (sp && sAge < 1600) {
+      const ok = sp.kind === 'approved', k = X.ease.out(sAge / 260), bg = ok ? X.mix([235, 255, 240], [30, 120, 70], k) : X.mix([255, 235, 235], [150, 40, 50], k);
+      whoDoes = ' '.repeat(ok ? 0 : X.shakeAt(sAge)) + '\x1b[1m' + X.shade(F.cap, bg, X.paint(F.cap, k < 0.5 ? [20, 20, 30] : X.WHITE, ok ? ' ✓ APPROVED ' : ' ✗ CHANGES ')) + '\x1b[22m';
+    }
+    const beat = F && cols >= 70 && p.running && F.beats?.get(i)?.length ? ' ' + X.paint(F.cap, tint || X.ACCENT, X.sparkline(F.beats.get(i), 8)) : '';
+    add(mark + ' ' + icon + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + pad(text, goalCols) + '  ' + (beat ? pad(whoDoes, 22) + beat : whoDoes) + (i === sel && i !== open ? c.gray('  ⏎ open') : ''), i);
     if (i !== open) return;
     // The open package: its whole goal, who has it, and the latest of what its agent wrote or ran.
     const inner = Math.max(20, cols - 10), bar = c.accent('│ ');
@@ -168,6 +290,18 @@ function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id =>
     else detail.push(c.gray(p.running ? 'Starting…' : done ? 'Finished.' : 'Waits for its turn.'));
     for (const l of detail.slice(-room)) add('      ' + bar + l, i);
   });
+  // The newest lines the team wrote, glowing green as they land and fading as they age.
+  const room2 = maxRows ? maxRows - rows.length : 8;
+  if (F && F.feed?.length && open < 0 && room2 >= 4) {
+    const shown = F.feed.slice(-Math.min(5, room2 - 2)), out = [''];
+    let last = '';
+    for (const e of shown) {
+      if (e.file !== last && out.length < room2 - 1) { out.push('  ' + c.gray('✎ ' + tail(e.file, cols - 8))); last = e.file; }
+      const age = F.now - e.at, col = X.mix([170, 255, 190], [86, 128, 100], F.cap.motion < 2 ? 1 : age / 2600);
+      out.push('    ' + X.paint(F.cap, col, truncate('+ ' + e.text, cols - 6)));
+    }
+    out.slice(0, room2).forEach(r => add(r));
+  }
   // Too tall for the window: drop finished and waiting rows far from the picked one first, keeping the header.
   while (maxRows && rows.length > maxRows) {
     const far = pkRow.map((i, r) => ({ i, r })).filter(x => x.i >= 0 && x.i !== sel && x.i !== open && !pk[x.i].running);
@@ -185,4 +319,4 @@ function progress(done, total, c, w = 30) {
   return c.accent('━'.repeat(full)) + c.gray('━'.repeat(w - full));
 }
 
-module.exports = { tail, flow, compact, progress, shimmer, star, intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };
+module.exports = { teamMap, tail, flow, compact, progress, shimmer, star, intent, markdown, wrap, card, panel, truncate, width, visible, pad, clock, frameWidth };

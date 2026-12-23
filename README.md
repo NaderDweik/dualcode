@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/hero.png" alt="DualCode: every coding agent you pay for, working as one team" width="100%">
+  <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/terminal.png" alt="DualCode in a terminal: Claude Code, Codex and Antigravity as one team, and /race putting two models on the same task" width="100%">
 </p>
 
 <p align="center">
@@ -11,46 +11,22 @@
 
 # DualCode
 
-**You already pay for Claude Code, Codex or Antigravity. DualCode makes them work together.**
+**You already pay for Claude Code, Codex or Antigravity. DualCode makes them work together, right in your terminal.**
+
+```sh
+curl -fsSL https://naderdweik.com/dualcode/install.sh | bash     # macOS and Linux
+irm https://naderdweik.com/dualcode/install.ps1 | iex             # Windows PowerShell
+```
+
+Then `cd` into a project and type `dualcode`. One binary, nothing else to install.
 
 Type what you want built. A lead model writes a plan and splits it into small packages. Cheaper models build those packages in parallel, a different model reviews each one against its own check, and the lead does a final pass. You get one report with every changed file, what it cost, and what is left for you.
 
-It runs inside **VS Code**, **Cursor**, **Windsurf** and **VSCodium**. Each CLI keeps its own sign-in. DualCode never asks for API keys and never reads credential files.
+It runs in **any terminal** and inside **VS Code**, **Cursor**, **Windsurf** and **VSCodium**. Each CLI keeps its own sign-in. DualCode never asks for API keys and never reads credential files.
 
-<p align="center"><img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/demo.gif" alt="DualCode planning, building in parallel, reviewing and reporting a task" width="380"></p>
+## In your terminal
 
-## Why a team, not one model
-
-- **Better results.** The model that writes the code is never the one that checks it. A review that fails goes back with notes, then up one tier, then to the lead.
-- **Less spend.** Easy packages go to the lightest model that can do them. Reviewers read the diff, not the whole repo. Steps get a short handoff, not a transcript.
-- **No dead ends.** DualCode reads the same usage your plan page shows. When one plan is full, the step moves to another account. When every plan is full, the task waits and resumes by itself at the reset.
-
-## See it
-
-<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/review.png" alt="Review every hunk before it lands, and steer a running task" width="100%">
-
-<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/team.png" alt="Pick any model and reasoning level for each role" width="100%">
-
-<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/plans.png" alt="Every subscription in one view; add accounts and providers in one click" width="100%">
-
-## Get started in a minute
-
-1. **Install DualCode.** Search **DualCode** in the Extensions view (publisher Nader Dweik). It is on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=naderdweik.dualcode) and on [Open VSX](https://open-vsx.org/extension/naderdweik/dualcode) for Cursor, Windsurf and VSCodium.
-2. **Have at least one coding CLI signed in**: Claude Code, Codex or Antigravity CLI. The Usage tab shows what it found, with **Install** and **Sign in** buttons for anything missing.
-3. **Click the DualCode icon** in the Activity Bar, describe the outcome you want, and press Enter.
-
-That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex and Antigravity. Change any of it on the Team tab.
-
-## In your terminal too
-
-The same team runs from any terminal, with no editor open: one command, one binary, nothing else to install.
-
-![DualCode in a terminal: the welcome card with every connected account, and /model listing the live models of Claude Code and Codex](docs/terminal.png)
-
-```sh
-curl -fsSL https://naderdweik.com/dualcode/install.sh | bash          # macOS and Linux
-irm https://naderdweik.com/dualcode/install.ps1 | iex                  # Windows PowerShell
-```
+The full team in one command, with no editor open. It looks and feels like Claude Code, with the whole team behind it.
 
 ```sh
 cd your-project
@@ -69,6 +45,12 @@ In a session, the same keys as Claude Code work:
 |---|---|
 | `/connect` | add Claude Code, Codex, Antigravity, Gemini, Qwen Code, Copilot, Cursor, OpenCode, Aider or Ollama: installs it if needed, signs in with the CLI's own login, picks its model. A second account of the same CLI runs side by side |
 | `/mcp` | MCP servers for the builders: checked live, added from a list of well-known servers or any command, per role |
+| `/vibe` | the animated scene above the input box: the sky by the hour or today's holiday (Christmas, Eid, Ramadan, Diwali, Lunar New Year, Día de Muertos, Hanukkah and more) |
+| `/stats` · `/wrapped` · `/share` | your level, streak and badges; your year as a story; a card to post |
+| `/pet` · `/feed` · `/birthday` | your pet beside the input box (10 kinds, 10 colours, your name for it), and a cake on your birthday |
+| `/office` · `/groupchat` · `/boss` | the last run as a pixel office, a team group chat, or a boss fight |
+| `/replay` · `/replay export` | the last run at 10×; save it as an asciinema `.cast` |
+| `/map` · `/race` · `/sound` | your codebase as a galaxy; two models race the same task; sound cues (off by default) |
 | `/permissions` | what Claude Code builders may run without asking; when a builder is refused a command, DualCode asks and continues once you allow it. **Full access** turns off every permission check for all CLIs, like `--dangerously-skip-permissions` |
 | `/model` | pick the chat model from every connected provider's live list (arrows or mouse, ←→ for effort) |
 | `/` | command menu: `/usage`, `/agents`, `/config`, `/doctor`, `/login`, `/memory`, `/review`, `/init`, `/undo`, `/export` and more. Each opens a menu you drive with ↑↓ and Enter or the mouse (`/help` lists them all) |
@@ -86,6 +68,38 @@ Small talk like "hi" is answered by the cheapest Claude model with no tools load
 It reads the team from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and from `~/.dualcode/settings.json`, so a team set up in the editor works unchanged. Ctrl-C stops after the current step is saved; `dualcode resume` picks it up. When every plan is full, it waits for the reset and continues by itself.
 
 A project's own `.vscode/settings.json` can tune a run (eco level, rules, parallelism) but cannot change which commands DualCode starts: profiles, MCP servers and allowed tools come from your user settings only.
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/terminal-office.png" alt="/office: every model at its desk, passing the work along as it happens" width="100%">
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/terminal-map.png" alt="/map: your codebase as a galaxy, with the files the last run touched lit up" width="100%">
+
+## Why a team, not one model
+
+- **Better results.** The model that writes the code is never the one that checks it. A review that fails goes back with notes, then up one tier, then to the lead.
+- **Less spend.** Easy packages go to the lightest model that can do them. Reviewers read the diff, not the whole repo. Steps get a short handoff, not a transcript.
+- **No dead ends.** DualCode reads the same usage your plan page shows. When one plan is full, the step moves to another account. When every plan is full, the task waits and resumes by itself at the reset.
+
+## In your editor
+
+The same team, as a panel in VS Code, Cursor, Windsurf and VSCodium.
+
+<p align="center"><img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/hero.png" alt="DualCode in the editor: every coding agent you pay for, working as one team" width="100%"></p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/demo.gif" alt="DualCode planning, building in parallel, reviewing and reporting a task" width="380"></p>
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/review.png" alt="Review every hunk before it lands, and steer a running task" width="100%">
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/team.png" alt="Pick any model and reasoning level for each role" width="100%">
+
+<img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/plans.png" alt="Every subscription in one view; add accounts and providers in one click" width="100%">
+
+### Get started in the editor
+
+1. **Install DualCode.** Search **DualCode** in the Extensions view (publisher Nader Dweik). It is on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=naderdweik.dualcode) and on [Open VSX](https://open-vsx.org/extension/naderdweik/dualcode) for Cursor, Windsurf and VSCodium.
+2. **Have at least one coding CLI signed in**: Claude Code, Codex or Antigravity CLI. The Usage tab shows what it found, with **Install** and **Sign in** buttons for anything missing.
+3. **Click the DualCode icon** in the Activity Bar, describe the outcome you want, and press Enter.
+
+That's it. The default team is Opus (lead), Sonnet (supervisor and reviewer), Haiku (worker), Codex and Antigravity. Change any of it on the Team tab.
 
 ## What you get
 

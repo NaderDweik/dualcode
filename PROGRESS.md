@@ -1,3 +1,28 @@
+# DualCode 1.2.0 — 9 features (GOAT run, 2026-12-23, built, tests 369/369, not released)
+
+Goal: Aura, group chat, boss fight, pixel pet, The Office, /replay + .cast, /map, sound, /race. Then docs, tests, 1.2.0. No commit/push/publish.
+
+| # | Package | Done-check | State |
+|---|---------|------------|-------|
+| 1 | Aura | record() returns aura/auraGained/auraRank; "+N aura" pop after a run; prompt border tinted by aura rank; tests | done |
+| 2 | Group chat `/groupchat` `/gc` | last run's route/review events become a chat thread with per-provider voices; tests | done |
+| 3 | Boss fight | test-fix runs show boss HP bar = packages; approvals hit, rejects strike back; loot at end; tests | done |
+| 4 | Pixel engine + pixel pet | fx.pixels() half-block renderer; `/pet style pixel`; tests | done |
+| 5 | The Office `/office` | inline pixel office, desks per agent, last-run handoffs fly desk to desk, ends itself; tests | done |
+| 6 | `/replay` + `.cast` | runs saved to DUALCODE_HOME/replays; `/replay` plays at 10×; `/replay export` writes asciinema v2; tests | done |
+| 7 | `/map` galaxy | git ls-files as star clusters by dir, last-run files glow; q exits; tests | done — includes untracked files, golden-spiral layout, `/map <folder>` zooms in |
+| 8 | Sound (opt-in) | generated WAV, played detached; setting `sound` off by default; tests | done — WAV synthesized in code (no assets), afplay/powershell/paplay/pw-play/aplay, detached, throttled 1.2 s |
+| 9 | `/race` | two models in separate git worktrees, side by side, pick winner, leaderboard; warns about tokens | done — reuses Best of two (`duel` passed through `run` to `engine.launch`); the reviewer or done-check picks the winner (a manual pick would stall the run); board in `cli.race`, `/race reset` |
+
+Decisions
+- Aura ranks: NPC 0, Main Character 1000, Aura Farmer 5000, Unbothered 15000, Infinite Aura 40000. Gains: task ok +100, fail −50, streak +50·streak (cap 500), badge +250, level up +500, jackpot +777.
+- Everything new is pure functions of time/state so tests don't need a TTY; motion respects the motion level.
+- No new runtime deps. Sound uses system players (paplay/aplay/afplay/PowerShell); silent if none.
+- Group chat: starts at the last user message; each agent greets once in its own voice; review approvals and warnings become ✓/✗ reaction chips on the bubble they judge; bubbles widen on narrow terminals so short lines never wrap.
+- Pixel pet: style defaults to ascii (works everywhere); pixel is opt-in via `/pet style pixel` or the picker, and falls back to ascii without colour.
+- Office: plays inline like the other scenes (an alt-screen would fight the TUI composer); desks fade in, each handoff flies on an eased arc, ends on a green/amber glow at your desk (~7 s); one still frame without TTY/motion.
+- Replay: every finished run (result or blocked) is saved to DUALCODE_HOME/replays as JSON, newest 30 kept; playback speeds up past 10× so a long run fits ~12 s, gaps clamped 60 ms–1.4 s; `.cast` keeps real timing with gaps capped at 2 s.
+
 # DualCode 1.0.0 (2026-12-22, released)
 
 - Add a subscription (+ in header, Usage card), Other provider (any CLI or custom command), Remove on extra accounts.

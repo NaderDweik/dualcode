@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.0
+
+The terminal app comes alive.
+
+- **The live panel moves.** A team map shows the lead and every builder and reviewer, each with a face (idle, busy, done, or sad after a failed review) and pulses along the lines; a diamond flies from builder to reviewer at each handoff. Each package gets a heartbeat sparkline and a pop when it is done; reviews land as an **✓ APPROVED** or **✗ CHANGES** stamp. Progress runs as a train in the builders' colours, plan gauges sit beside it and blink red at 90%. The lines each builder is writing stream in under the panel. Errors make the title glitch.
+- **A finish card** under every finished task: packages verified, files, time, tokens and plan use, in a gradient frame, with confetti in the team's colours. Images the task made are shown inline in kitty and iTerm2.
+- **A scene above the input box** (`/vibe`): the sky by the hour (sunrise, clouds, golden hour, the night sky with tonight's real moon and shooting stars) and the holidays of many cultures: Christmas, New Year, Ramadan, Eid al-Fitr, Eid al-Adha, Islamic New Year, Easter (both dates), Hanukkah, Lunar New Year, Nowruz, Diwali, Holi, Thanksgiving, Halloween, Día de Muertos, Mexican Independence Day, Cinco de Mayo, the 4th of July, Valentine's, St Patrick's, Earth Day, Pi Day and Programmers' Day. The greeting uses your name, and the wordmark and frames take the holiday's colours.
+- **A pet lives at the right of the input box.** It wanders, blinks, wags its tail, watches you type, sleeps when you're away and wears a hat for the season. When a task ships it jumps and talks in a speech bubble (its mouth moves with the words); when one fails it gets a little rain cloud. `/pet` opens a menu with your pet live at the top: pet it, feed it, rename it, and use ←→ to pick its kind (cat, dog, bunny, fox, bear, panda, frog, robot, ghost, blob), its colour (rainbow included) or hide it. `/pet name Luna`, `/pet kind fox` and `/pet colour mint` work too.
+- **Levels, streaks and badges.** XP for every task and message, seven ranks from Prompt Kid to Legend of the Terminal, a daily streak 🔥 in the status bar and 23 badges (Night Owl, Speedrun, Squad Goals, Friday Deployer…). `/stats` shows them.
+- **`/wrapped`**: your year as a full-screen story. **`/share`**: saves it as a card image to post.
+- **`/birthday MM-DD`**: on the day, the team bakes you a cake. DualCode has a birthday too.
+- **Live weather** (opt-in, `/config`): rain, snow, storms or fog over the sky scenes.
+- Easter eggs: try the Konami code, say thank you, ask for 42, `sudo` a task, deploy on a Friday afternoon, `/rubberduck`, `/coffee`. Some tasks hit the jackpot.
+- **Aura.** Every finished task earns aura, shown as a "+N aura" pop; the input box border takes the colour of your aura rank.
+- **`/groupchat`** (`/gc`): the last run retold as the team's group chat, each model in its own voice. **`/boss`**: the last fix as a boss fight, one HP bar per package; approvals hit, rejected reviews strike back.
+- **`/office`**: watch the last run as the team passing work desk to desk in a pixel office. The pet has a pixel style too (`/pet style pixel`).
+- **`/replay`**: every run is saved; play the last one back at 10×, or `/replay export` to write an asciinema `.cast` file to share.
+- **`/map`**: your codebase as a galaxy, folders as star clusters; files the last run touched glow. `/map src` zooms in.
+- **`/race <task>`**: two models build the same task in separate git worktrees, side by side; the better build lands and a leaderboard keeps score. Uses about twice the tokens.
+- **`/sound on`**: soft sound cues when a run finishes, gets blocked or fails. Off by default; no sound files, made in code.
+- Faster drawing: synchronized output and only changed lines are redrawn, so nothing flickers. A light theme for light terminals, picked automatically.
+- Settings: `motion` (full, reduced, off; also `NO_COLOR`, `DUALCODE_MOTION=0`), `theme` (auto, dark, light), `vibe`, `weather`, `birthday`.
+- Fixed: the welcome card listed providers that are installed but not signed in. They are now summed up in one line with `/connect`.
+- Fixed: agents in the team map could swap places while running. The map now has a blank row under it, so it doesn't run into the agent list.
+
 ## 1.1.8
 
 - **`/mcp`**, like Claude Code's: the MCP servers your builders can use. Each server is started and checked live, showing how many tools it has or why it failed. Add one from a list of well-known servers (Playwright, Chrome DevTools, Context7, filesystem, memory, sequential thinking, fetch) or any command, pick which roles use it, check it again, or remove it. Saved in `~/.dualcode/settings.json`.

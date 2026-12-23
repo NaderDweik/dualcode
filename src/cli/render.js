@@ -2,13 +2,17 @@
 // Turns engine log entries into terminal lines. Pure: no I/O, so it is tested directly.
 
 const ESC = '\x1b[';
+// A light terminal background gets deeper colours, so text keeps its contrast (set once the terminal answers).
+const THEME = { light: false };
+const setTheme = t => Object.assign(THEME, t);
 function palette(color) {
   const wrap = (open, close) => (color ? s => ESC + open + 'm' + s + ESC + close + 'm' : s => String(s));
+  const L = THEME.light;
   return {
-    bold: wrap('1', '22'), dim: wrap('2', '22'), italic: wrap('3', '23'), red: wrap('31', '39'), green: wrap('32', '39'), yellow: wrap('33', '39'),
-    blue: wrap('38;5;75', '39'), gray: wrap('90', '39'), cyan: wrap('36', '39'), magenta: wrap('38;5;177', '39'),
+    bold: wrap('1', '22'), dim: wrap('2', '22'), italic: wrap('3', '23'), red: wrap('31', '39'), green: wrap(L ? '38;5;28' : '32', '39'), yellow: wrap(L ? '38;5;136' : '33', '39'),
+    blue: wrap(L ? '38;5;26' : '38;5;75', '39'), gray: wrap(L ? '38;5;244' : '90', '39'), cyan: wrap(L ? '38;5;30' : '36', '39'), magenta: wrap(L ? '38;5;127' : '38;5;177', '39'),
     // DualCode's own colour (periwinkle), its bright highlight, and the soft band behind your messages.
-    accent: wrap('38;5;111', '39'), bright: wrap('1;38;5;231', '22;39'), band: wrap('48;5;236', '49')
+    accent: wrap(L ? '38;5;62' : '38;5;111', '39'), bright: wrap(L ? '1;38;5;17' : '1;38;5;231', '22;39'), band: wrap(L ? '48;5;254' : '48;5;236', '49')
   };
 }
 
@@ -81,7 +85,8 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
       const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', ...markdown(e.text || '', c, cols - 2, '  ')];
       if (e.firstLook) out.push('', ...markdown(c.bold('Look at first: ') + e.firstLook, c, cols - 2, '  '));
       if (e.deferred?.length) out.push('', '  ' + c.bold('Left for later'), ...e.deferred.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
-      out.push(...fileLines(e.files, c), '', ...costLines(e.cost, c));
+      // In a live session the finish card under the report shows the cost, so it is not repeated here.
+      out.push(...fileLines(e.files, c), '', ...(live && ok ? [] : costLines(e.cost, c)));
       return out;
     }
     case 'changes': return [...fileLines(e.files, c), ...costLines(e.cost, c)];
@@ -107,4 +112,4 @@ function statusLine(view, tick, elapsed, { color = true } = {}) {
   return c.blue(FRAMES[tick % FRAMES.length]) + ' ' + bits.join(c.gray(' · '));
 }
 
-module.exports = { renderEntry, statusLine, duration, palette };
+module.exports = { renderEntry, statusLine, duration, palette, setTheme, THEME };

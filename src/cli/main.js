@@ -140,6 +140,13 @@ async function main(argv, io = {}, deps = {}) {
     return s;
   };
   const cfg = settingsNow();
+  // ——— motion and colour (fx.js): what this terminal can show, and the `motion` / `theme` settings ———
+  const fx = require('./fx');
+  const cap = fx.caps({ env, stream: stderr, setting: conf.get('motion'), theme: conf.get('theme') || 'auto' });
+  if (!color) Object.assign(cap, { color: false, truecolor: false, motion: 0, images: null });
+  c.fx = cap;
+  const lightNow = on => { require('./render').setTheme({ light: on }); cap.light = on; Object.assign(c, palette(color), { fx: cap }); };
+  if (cap.light) lightNow(true);
   const dir = home(env), key = projectKey(cwd);
   const { createFileStore } = require('../filestore');
   const store = createFileStore(path.join(dir, 'projects', key + '.json'));
@@ -152,12 +159,17 @@ async function main(argv, io = {}, deps = {}) {
   // ——— output ———
   const labels = new Map(cfg.profiles.map(p => [p.id, p.label]));
   const label = id => labels.get(id) || id;
+  // Each agent in its provider's colour.
+  const cliOf = new Map(cfg.profiles.map(p => [p.id, p.cli]));
+  const tint = id => fx.tintOf(cliOf.get(id));
+  const CLI_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', qwen: 'Qwen', lmstudio: 'LM Studio' };
   const live = !!stderr.isTTY && !flags.json;
   const cols = () => Math.max(20, (stdout.columns || stderr.columns || 100));
   // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
   // panelAt: the row of the block the cursor was left on (the last row, or the caret in the input box under the panel).
-  let panelRows = 0, panelAt = 0;
-  const clearStatus = () => { if (panelRows) { stderr.write('\r' + (panelAt ? '\x1b[' + panelAt + 'A' : '') + '\x1b[J'); panelRows = 0; panelAt = 0; } };
+  // lastRows: the block as last drawn, so the next frame rewrites only the lines that changed.
+  let panelRows = 0, panelAt = 0, lastRows = null;
+  const clearStatus = () => { lastRows = null; if (panelRows) { stderr.write('\r' + (panelAt ? '\x1b[' + panelAt + 'A' : '') + '\x1b[J'); panelRows = 0; panelAt = 0; } };
   // While a run is on screen the session can add an input box under the panel and pick a package to open.
   // footer() → { lines, caretRow, caretCol }; pkRows maps each block row to its package for clicks; top is the
   // block's first screen row (from the cursor-position reply), 0 when unknown.
@@ -176,21 +188,52 @@ async function main(argv, io = {}, deps = {}) {
   const team = { lead: '', step: new Map() };
   const seenErrors = [];
   const onEntry = entry => {
-    if (entry.kind === 'error') seenErrors.push(entry.text);
+    if (entry.kind === 'error') { seenErrors.push(entry.text); motion.glitchAt = Date.now(); }
     const tk = entry.cost?.tokens;
     if (tk) { totals.fresh += tk.read || 0; totals.cached += tk.cached || 0; totals.written += tk.written || 0; }
     if (entry.kind === 'route') {
       if (entry.phase === 'plan' || entry.phase === 'final' || entry.phase === 'direct') team.lead = entry.profile;
       else if (Number.isInteger(entry.index)) {
         const st = team.step.get(entry.index) || {};
+        if (entry.phase === 'review' && st.builder && st.builder !== entry.profile) motion.handoffs.push({ from: st.builder, to: entry.profile, at: Date.now() });
         team.step.set(entry.index, { ...st, profile: entry.profile, [entry.phase === 'review' ? 'reviewer' : 'builder']: entry.profile });
       }
     }
     if (entry.quick) return; // already on screen: quick replies stream in as they are written
     if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
+    if (live && (entry.kind === 'result' || entry.kind === 'blocked' || entry.kind === 'error') && !entry.quick) { try { require('./sound').play(entry.kind === 'result' ? 'done' : entry.kind, { store: global, dir }); } catch {} }
+    if (live && (entry.kind === 'result' || entry.kind === 'blocked')) setImmediate(() => { try { require('./replay').save(dir, engine.log(cwd)); } catch { /* a replay is a nice-to-have */ } });
     const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, live });
     if (live && print.live) print.live(draw); else print(draw());
+    if (entry.kind === 'result' && !entry.quick) fxRun.last = { entry, models: new Set([team.lead, ...[...team.step.values()].flatMap(st => [st.builder, st.reviewer])].filter(Boolean)).size };
+    if (live && entry.kind === 'result' && !entry.quick) { print(finishCard(entry)); showImages(entry.files); celebrate = true; }
+  };
+  // The finish card under a finished task: what shipped, what it touched, what it cost. Its border runs green to blue.
+  let celebrate = false;
+  const finishCard = e => {
+    const pk = engine.view(cwd).job?.workflow?.packages || [];
+    const ok = pk.filter(p => p.status === 'done' || p.verified).length, cost = e.cost || {}, tk = cost.tokens, files = e.files?.length || 0;
+    const head = c.bold(c.green('✔ ') + (pk.length ? 'Shipped · ' + ok + ' of ' + pk.length + ' package' + (pk.length === 1 ? '' : 's') + ' verified' : 'Done'));
+    const facts = [files ? files + ' file' + (files === 1 ? '' : 's') + ' changed' : 'no files changed', require('./render').duration(cost.durationMs),
+      tk ? '↓ ' + tui.compact(tk.read || 0) + ' read · ↑ ' + tui.compact(tk.written || 0) + ' written' : ''].filter(Boolean);
+    const plans = (cost.accounts || []).map(a => a.label + ' ' + a.deltas.map(d => (d.reset ? d.label + ' reset' : '+' + d.delta + '% ' + d.label)).join(', '));
+    const W = Math.min(tui.frameWidth(cols()) - 2, 74), inner = W - 4;
+    const body = [head, c.gray(facts.join(' · ')), ...(plans.length ? [c.gray(plans.join(' · '))] : [])];
+    const edge = t => (cap.color ? fx.gradient(cap, t, [fx.GREEN, fx.ACCENT]) : c.gray(t));
+    const side = right => (cap.color ? fx.paint(cap, right ? fx.ACCENT : fx.GREEN, '│') : c.gray('│'));
+    return ['', '  ' + edge('╭' + '─'.repeat(W - 2) + '╮'), ...body.map(t => '  ' + side() + ' ' + tui.pad(tui.truncate(t, inner), inner) + ' ' + side(true)), '  ' + edge('╰' + '─'.repeat(W - 2) + '╯')];
+  };
+  // Pictures the team made or changed (screenshots, icons), shown in terminals that draw images (kitty, Ghostty, iTerm2, WezTerm).
+  const showImages = files => {
+    if (!cap.images) return;
+    for (const f of (files || []).filter(x => x.status !== 'deleted' && /\.(png|jpe?g|gif|webp)$/i.test(x.path)).slice(0, 2)) {
+      try {
+        const bytes = fs.readFileSync(path.join(cwd, f.path));
+        const esc = bytes.length < 4e6 ? fx.image(cap, bytes, { cells: Math.min(60, cols() - 6), png: /\.png$/i.test(f.path) }) : '';
+        if (esc) { clearStatus(); stdout.write('\n  ' + esc + '\n' + c.gray('  ▣ ' + f.path) + '\n'); }
+      } catch {}
+    }
   };
   // The finished team, once, above the report: every package with who built it and who reviewed it.
   const teamSummary = () => {
@@ -241,22 +284,90 @@ async function main(argv, io = {}, deps = {}) {
   if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigterm); process.on('SIGHUP', onSigterm); }
 
   let tick = 0, began = Date.now();
+  // Motion state for the panel: each package's activity (its heartbeat), when it finished (its pop), the plan gauges,
+  // and the live edit stream.
+  const motion = { beats: new Map(), sig: new Map(), doneAt: new Map(), wasDone: new Map(), stamps: new Map(), fails: new Map(), lastBeat: 0, gauges: [], lastGauge: 0, watch: null, handoffs: [], glitchAt: 0, trainX: 0 };
+  const resetMotion = () => { for (const k of ['beats', 'sig', 'doneAt', 'wasDone', 'stamps', 'fails']) motion[k].clear(); motion.lastBeat = 0; motion.lastGauge = 0; motion.gauges = []; motion.handoffs = []; motion.glitchAt = 0; motion.trainX = 0; };
+  const sample = (view, now) => {
+    const pk = view.job?.workflow?.packages || [];
+    if (now - motion.lastBeat >= 400) {
+      motion.lastBeat = now;
+      pk.forEach((p, i) => {
+        const sig = String(p.tail || '') + String(p.report || ''), prev = motion.sig.get(i), b = motion.beats.get(i) || [];
+        b.push(prev === undefined || !p.running ? 0 : sig !== prev ? Math.min(9, 2 + Math.round(Math.abs(sig.length - prev.length) / 30)) : 0);
+        if (b.length > 16) b.shift();
+        motion.beats.set(i, b); motion.sig.set(i, sig);
+      });
+    }
+    pk.forEach((p, i) => {
+      const d = p.status === 'done' || !!p.verified;
+      if (d && motion.wasDone.get(i) === false) { motion.doneAt.set(i, now); if (team.step.get(i)?.reviewer) motion.stamps.set(i, { kind: 'approved', at: now }); }
+      motion.wasDone.set(i, d);
+      // A review that sent the work back: a red stamp, a sad face, and the title glitches.
+      const f = p.failures || 0;
+      if (motion.fails.has(i) && f > motion.fails.get(i)) { motion.stamps.set(i, { kind: 'changes', at: now }); motion.glitchAt = now; }
+      motion.fails.set(i, f);
+    });
+    // The train glides toward the share of finished packages.
+    const ok = pk.filter(p => p.status === 'done' || p.verified);
+    motion.trainX += ((pk.length ? ok.length / pk.length : 0) - motion.trainX) * 0.18;
+    motion.cars = pk.map((p, i) => (p.status === 'done' || p.verified ? tint(team.step.get(i)?.builder) : null)).filter(Boolean);
+    motion.handoffs = motion.handoffs.filter(h => now - h.at < 1000);
+    if (now - motion.lastGauge >= 1000) {
+      motion.lastGauge = now;
+      const used = new Set([team.lead, ...[...team.step.values()].flatMap(st => [st.builder, st.reviewer])].filter(Boolean)), seen = new Set(), out = [];
+      for (const p of cfg.profiles) {
+        if (!used.has(p.id) || seen.has(p.account)) continue;
+        seen.add(p.account);
+        const ws = (view.accounts?.[p.account]?.windows || []).filter(w => Number.isFinite(w.usedPercent));
+        if (ws.length) out.push({ name: CLI_NAME[p.cli] || p.cli, pct: Math.max(...ws.map(w => w.usedPercent)) });
+      }
+      motion.gauges = out.slice(0, 3);
+    }
+  };
   const drawLive = (advance = false) => {
     if (!engine.isRunning()) { clearStatus(); return; }
     const f = liveUI.footer ? liveUI.footer() : null;
     const height = Math.max(8, (stdout.rows || stderr.rows || 40) - 1 - (f ? f.lines.length : 0));
-    const p = tui.panel(engine.view(cwd), team, { tick: advance ? tick++ : tick, elapsed: Date.now() - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1 });
+    const view = engine.view(cwd), now = Date.now();
+    if (cap.color) sample(view, now);
+    const fxs = cap.color ? { cap, now, tint, beats: motion.beats, doneAt: motion.doneAt, gauges: motion.gauges, feed: motion.watch?.feed || [], stamps: motion.stamps, handoffs: motion.handoffs, glitchAt: motion.glitchAt, train: { x: motion.trainX, cars: motion.cars || [] } } : null;
+    const p = tui.panel(view, team, { tick: advance ? tick++ : tick, elapsed: now - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1, fx: fxs });
     const rows = ['', ...p];
     liveUI.pkRows = [-1, ...(p.pkRow || [])];
-    clearStatus();
     let at = rows.length - 1;
     if (f) { at = rows.length + f.caretRow; rows.push(...f.lines); }
     const up = rows.length - 1 - at;
-    stderr.write(rows.join('\n') + (up ? '\x1b[' + up + 'A' : '') + (f ? '\r' + (f.caretCol ? '\x1b[' + f.caretCol + 'C' : '') : '') + (liveUI.mouse ? require('./mouse').ASK_POSITION : ''));
-    panelRows = rows.length; panelAt = at;
+    // Only the lines that changed are rewritten, inside synchronized output, so frames never flicker or tear.
+    let out;
+    if (lastRows && panelRows) {
+      out = '\r' + (panelAt ? '\x1b[' + panelAt + 'A' : '');
+      rows.forEach((r, i) => { if (i) out += '\n'; if (lastRows[i] !== r) out += '\r\x1b[2K' + r; });
+      if (lastRows.length > rows.length) out += '\n\r\x1b[J\x1b[1A';
+    } else { clearStatus(); out = rows.join('\n'); }
+    stderr.write(fx.SYNC_ON + out + (up ? '\x1b[' + up + 'A' : '') + (f ? '\r' + (f.caretCol ? '\x1b[' + f.caretCol + 'C' : '') : '') + fx.SYNC_OFF + (liveUI.mouse ? require('./mouse').ASK_POSITION : ''));
+    panelRows = rows.length; panelAt = at; lastRows = rows;
   };
   liveUI.redraw = () => drawLive(false);
-  const timer = live ? setInterval(() => drawLive(true), 100) : null;
+  const timer = live ? setInterval(() => drawLive(true), cap.motion >= 2 ? 66 : 100) : null;
+  // After a finished task: a short burst of confetti under the finish card, in the colours of the team that built it.
+  const fxRun = {
+    cap, last: null, jackpot: false,
+    async after() {
+      if (!celebrate) return;
+      celebrate = false;
+      if (cap.motion < 2 || !stderr.isTTY) return;
+      const cost = fxRun.last?.entry?.cost || {};
+      // A fix-it run that ends in a result becomes a boss fight instead of confetti.
+      const boss = require('./boss');
+      let fight = null;
+      try { fight = boss.fight(engine.log(cwd), cfg.profiles); } catch {}
+      if (fight?.won) { await fx.play(stderr, boss.bossFrames(cap, Math.min(tui.frameWidth(cols()), 90), fight), { fps: 30, keep: true }); return; }
+      if (require('./eggs').jackpot({ ms: cost.durationMs, tokens: cost.tokens })) { fxRun.jackpot = true; await fx.play(stderr, require('./eggs').slotFrames(cap, Math.min(tui.frameWidth(cols()), 80)), { fps: 30, keep: true }); return; }
+      const colours = [...new Set([team.lead, ...[...team.step.values()].map(st => st.builder)].filter(Boolean))].map(tint).concat([fx.GREEN, fx.ACCENT]);
+      await fx.play(stderr, fx.confetti(cap, { rows: 6, cols: Math.min(tui.frameWidth(cols()) - 2, 74) + 2, colours, seed: Date.now() % 997 }), { fps: 30 });
+    }
+  };
 
   const finish = code => {
     if (timer) clearInterval(timer);
@@ -269,7 +380,7 @@ async function main(argv, io = {}, deps = {}) {
 
   // One command: run, chat, resume, approve, undo, close or status. Returns the exit code.
   async function exec(what, text = '') {
-    stopping = false; seenErrors.length = 0; began = Date.now(); team.lead = ''; team.step.clear();
+    stopping = false; seenErrors.length = 0; began = Date.now(); team.lead = ''; team.step.clear(); resetMotion(); celebrate = false; fxRun.last = null;
     const locks = what !== 'status';
     if (locks && !takeLock(lockFile)) { print([c.yellow('! ' + BUSY)]); return 3; }
     store.reload?.(); global.reload?.();
@@ -278,12 +389,13 @@ async function main(argv, io = {}, deps = {}) {
       if (what === 'undo') { await engine.undo(cwd); return 0; }
       if (what === 'close') { await engine.close(cwd); return 0; }
       if (!cfg.profiles.some(p => p.enabled)) { print([c.red('✖ No coding CLI is set up. Install Claude Code, Codex or Antigravity CLI, sign in, and run dualcode status.')]); return 2; }
+      if (live && cap.color && what !== 'chat') { motion.watch?.stop(); motion.watch = require('./livediff').watch(cwd); }
       if (what === 'run' || what === 'chat') {
         totals.messages++;
         const want = what === 'chat' && overrides.pick ? CHAT_MODEL : overrides.lead || flags.lead;
         const preference = want && settingsNow().profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
-        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference });
+        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}) });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
       else if (what === 'approve') await engine.approve(cwd);
 
@@ -316,7 +428,7 @@ async function main(argv, io = {}, deps = {}) {
     } catch (e) {
       print([c.red('✖ ' + (e.message || e))]);
       return 1;
-    } finally { clearStatus(); if (locks) release(); }
+    } finally { clearStatus(); motion.watch?.stop(); motion.watch = null; if (locks) release(); }
   }
 
   // Small talk: one lean call to the cheapest Claude model, streamed as it is written. null when none can take it.
@@ -328,7 +440,8 @@ async function main(argv, io = {}, deps = {}) {
     if (!profile) return null;
     let frame = 0, started = false, col = 0, shown = '';
     const W = tui.frameWidth(cols()) - 1;
-    const spin = live ? setInterval(() => { if (!started) { stderr.write('\r\x1b[2K' + tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)); } }, 80) : null;
+    const think = () => (cap.color ? fx.paint(cap, fx.ACCENT, '·✢✳✶✻✽✽✻✶✳✢'[Math.floor(Date.now() / 120) % 12]) + ' ' + fx.shimmer(cap, 'Thinking…', Date.now()) : tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c));
+    const spin = live ? setInterval(() => { if (!started) stderr.write('\r\x1b[2K' + think()); }, cap.motion >= 2 ? 50 : 80) : null;
     const write = chunk => {
       const out = s2 => { shown += s2; stdout.write(s2); };
       if (!started) { started = true; if (live) stderr.write('\r\x1b[2K'); out('\n' + c.accent('●') + ' '); col = 2; }
@@ -373,7 +486,11 @@ async function main(argv, io = {}, deps = {}) {
       reload: () => { conf = loadConfig(cwd, { env, dualcodeHome: home(env) }); return settingsNow(); },
       conf: () => conf
     };
-    if (cmd === 'session') return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI }));
+    if (cmd === 'session') {
+      // A light terminal background gets deeper colours. Asked once at start; terminals that do not answer stay dark.
+      if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
+      return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
     if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
@@ -407,20 +524,45 @@ const LOGO = [
   ['▙▄▘', '▝▄▘', '▌ ▌', '▙▄▖', '', '▝▄▘', '▝▄▘', '▙▄▘', '▙▄▖']
 ];
 const LOGO_TINTS = [75, 75, 111, 111, 147, 141, 177, 176, 211, 210];
-function logo(c) {
-  return LOGO.map(row => {
+// t < 1: a frame of the opening, where each glyph resolves out of static, left to right, under a passing light.
+function logo(c, t = 1, stops = null) {
+  const fx = stops ? require('./fx') : null;
+  return LOGO.map((row, r) => {
     const line = row.join(' ');
     if (c.accent('x') === 'x') return line;
-    return [...line].map((ch, i) => (ch === ' ' ? ch : '\x1b[38;5;' + LOGO_TINTS[Math.min(LOGO_TINTS.length - 1, Math.floor((i / line.length) * LOGO_TINTS.length))] + 'm' + ch)).join('') + '\x1b[39m';
+    const n = line.length;
+    return [...line].map((ch, i) => {
+      if (ch === ' ') return ch;
+      const at = (i / n) * (stops ? stops.length - 1 : 0), k = Math.min(stops ? stops.length - 2 : 0, Math.floor(at));
+      const tint = fx ? fx.code(c.fx, fx.mix(stops[k], stops[k + 1] || stops[k], at - k)) : '\x1b[38;5;' + LOGO_TINTS[Math.min(LOGO_TINTS.length - 1, Math.floor((i / n) * LOGO_TINTS.length))] + 'm';
+      if (t >= 1) return tint + ch;
+      const h = ((i * 37 + r * 101) % 97) / 97, local = (t - ((i / n) * 0.5 + h * 0.25)) / 0.22;
+      if (local <= 0) return ' ';
+      if (local < 1) return '\x1b[38;5;' + (local < 0.5 ? 60 : 104) + 'm' + '░▒▓▚▞▙▟'[Math.floor(h * 7 + t * 40) % 7];
+      return (Math.abs(i / n - (t * 1.5 - 0.25)) < 0.07 ? '\x1b[38;5;231m' : tint) + ch;
+    }).join('') + '\x1b[39m';
   });
 }
 
-function banner({ cfg, cwd, engine, c, cols, store, pick }) {
+// The welcome card's greeting for a scene: "❄ Merry Christmas, Nader", "☾ Good evening, Nader".
+function greet(scene, sc) {
+  let name = '';
+  try { const u = process.env.DUALCODE_NAME || os.userInfo().username; if (/^[a-z]{2,20}$/i.test(u) && !/^(root|user|admin|runner|ubuntu)$/i.test(u)) name = u[0].toUpperCase() + u.slice(1); } catch {}
+  const h = new Date().getHours();
+  const text = sc.sky ? { dawn: '✺ Good morning', day: '✺ Good afternoon', dusk: '◓ Good evening', night: h < 5 ? '☾ Up late' : '☾ Good evening' }[scene.id] : require('./vibes').greeting(scene).split(' · ')[0];
+  return text + (name ? ', ' + name : '');
+}
+
+function banner({ cfg, cwd, engine, c, cols, store, pick, logoT = 1, scene = null }) {
   const { CLI_INFO } = require('../profiles');
   const models = require('../models');
-  const accounts = new Map(), counts = new Map();
+  const accounts = new Map(), counts = new Map(), states = engine.view(cwd).accounts || {}, signedOut = new Set(), state = new Map();
   for (const p of cfg.profiles.filter(x => x.enabled && x.id !== CHAT_MODEL)) {
     const name = accountName(p, CLI_INFO);
+    // Only signed-in providers are listed: one that is installed but signed out gets a quiet line under the list.
+    if (states[p.account]?.connected === false) { if (!accounts.has(name)) signedOut.add(name); continue; }
+    signedOut.delete(name);
+    state.set(name, states[p.account]?.connected);
     if (!accounts.has(name)) accounts.set(name, []);
     // A profile without a model runs the CLI's own default: show that model's name, not the profile id.
     accounts.get(name).push(p.model || (p.cli === 'codex' && models.codexDefault(p.configDir || '')?.model) || p.id);
@@ -434,19 +576,24 @@ function banner({ cfg, cwd, engine, c, cols, store, pick }) {
   if (where === homeDir || where.startsWith(homeDir + path.sep)) where = '~' + where.slice(homeDir.length);
   // Four layouts: the block wordmark from 42 columns, a one-line title below that; text wraps or shortens to fit.
   const inner = tui.frameWidth(cols) - 4, rows = [];
-  if (inner >= 44) { const l = logo(c); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
-  else if (inner >= 35) { const l = logo(c); rows.push(...l, c.gray('v' + pkg.version), ''); }
+  // On a holiday the wordmark and the greeting wear its colours (vibes.js).
+  const vibes = require('./vibes'), sc = scene && vibes.SCENES[scene.id], stops = sc && !sc.sky && c.fx?.color ? sc.colors : null;
+  if (inner >= 44) { const l = logo(c, logoT, stops); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
+  else if (inner >= 35) { const l = logo(c, logoT, stops); rows.push(...l, c.gray('v' + pkg.version), ''); }
   else rows.push(c.accent('✻ ') + c.bold('DualCode') + c.gray(' v' + pkg.version), '');
   rows.push(inner >= 52 ? c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team') : c.bold('Welcome to DualCode'));
   rows.push(c.gray(tui.tail((inner >= 30 ? 'cwd: ' : '') + where, inner)), '');
+  const hello = sc ? greet(scene, sc) : '';
+  if (hello) rows.push(c.fx?.color ? '\x1b[1m' + require('./fx').gradient(c.fx, hello, sc.colors) + '\x1b[22m' : c.bold(hello), '');
   for (const [name, list] of accounts) {
     const more = counts.get(name) > new Set(list).size ? ' · ' + counts.get(name) + ' models' : '';
-    rows.push(c.green('● ') + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
+    rows.push((state.get(name) === true ? c.green('● ') : c.gray('● ')) + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
   }
+  if (signedOut.size) rows.push(c.gray('○ ' + [...signedOut].join(', ') + (inner >= 60 ? ' installed, not signed in · /connect' : ' · /connect')));
   rows.push('', c.gray('chat model: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(inner >= 60 ? '  · /model to change' : ''));
   if (!accounts.size) rows.push(c.yellow('No coding CLI connected yet.'), c.accent('/connect') + c.gray(inner >= 50 ? ' adds Claude Code, Codex, Qwen, Antigravity…' : ' adds one'));
   else rows.push(c.accent('/connect') + c.gray(inner >= 66 ? ' to add Claude Code, Codex, Qwen, Antigravity… with your own plan' : inner >= 36 ? ' to add a provider' : ''));
-  const out = ['', ...tui.card(rows, c, cols)];
+  const out = ['', ...tui.card(rows, c, cols, stops || undefined)];
   const W = tui.frameWidth(cols);
   const tip = W >= 50 ? tui.wrap('Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it', W - 2, '  ', '  ').map(l => c.gray(l)) : [];
   const keys = [[c.accent('/'), 'commands'], [c.accent('/connect'), 'providers'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
@@ -468,18 +615,81 @@ const MODE_TEXT = {
 };
 const modeLines = (m, c) => { const [name, what, col] = MODE_TEXT[m]; const n = c[col](name); return [n + c.gray(' · ' + what + ' · shift+tab to switch'), n + c.gray(' · ' + what), n + c.gray(' · shift+tab'), n]; };
 const MODE_LINE = Object.fromEntries(Object.keys(MODE_TEXT).map(m => [m, c => modeLines(m, c)[1]]));
+// Tips shown under an answer now and then, like Claude Code's. The pet's comes first, once, then they rotate.
+const TIPS = [
+  ['/pet', 'or /bit · rename your pet, make it a fox or a robot, paint it rainbow'],
+  ['shift+tab', 'switches mode: auto · team · plan · chat'],
+  ['@file', 'adds a file to your message · drag one in from your file manager'],
+  ['# rule', 'saves a project rule every agent reads'],
+  ['/vibe', 'picks the scene above the input box · the holidays come by themselves'],
+  ['/stats', 'shows your level, streak and badges · /wrapped plays your year'],
+  ['/undo', 'restores the files the last task changed'],
+  ['/resume', 'picks up an earlier task or question'],
+  ['esc', 'interrupts a run · type while it runs to steer the team'],
+  ['/model', 'picks who answers your questions'],
+  ['/eco', 'spends less on this session'],
+  ['/mcp', 'gives the builders tools like Playwright or Context7'],
+  ['/feed', 'gives your pet a treat'],
+  ['/birthday', 'MM-DD · the team bakes you a cake on the day'],
+  ['/share', 'saves your stats as a card to post']
+];
 const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "/connect" to add a provider', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
 
-async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI = null }) {
+async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI = null, fxRun = null }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
-  let armed = false, leaving = false, turn = 0;
+  let armed = false, leaving = false, turn = 0, shakeNext = false;
   // The chat model from /model, remembered across sessions while its account is still set up.
   const saved = global?.get?.('cli.chatModel', null);
   if (saved && cfg.profiles.some(p => p.enabled && p.account === saved.account)) state.pick = saved;
   const history = [], recent = [], cols = () => Math.max(20, stdout.columns || 100);
-  const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick })) : print(banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick })));
+  // The vibe: the scene for today (a holiday, else the hour), from the `vibe` setting. Looked up again each minute.
+  const vibes = require('./vibes');
+  let vibeAt = { at: 0, key: null, scene: null };
+  const setting = k => settingsIO.conf?.()?.get(k);
+  const sceneNow = () => {
+    if (state.god) return { id: 'god' };
+    const key = setting('vibe') || 'auto', n = Date.now();
+    if (n - vibeAt.at > 60000 || vibeAt.key !== key) vibeAt = { at: n, key, scene: vibes.pick(key, new Date(), { birthday: setting('birthday') }) };
+    return vibeAt.scene;
+  };
+  const petMod = require('./pet');
+  const catName = () => petMod.settings(global, vibes.catName(process.env.DUALCODE_NAME || require('node:os').userInfo().username)).name;
+  const petNow = () => petMod.settings(global, catName());
+  let promptAt = Date.now();
+  const vibeLines = (now, W, o = {}) => {
+    if (!c.fx?.color || (stdout.rows || 0) < 20 || W < 40) return [];
+    const p = petNow();
+    return vibes.render(sceneNow(), now, tui.frameWidth(W), c.fx, {
+      reduced: c.fx.motion < 2, typing: o.typing || 0, pet: p.on ? { ...p, ...(state.pet || {}), idle: now - promptAt } : null,
+      weather: setting('weather') === true ? require('./weather').now(global) : null
+    });
+  };
+  // The pet says hello on the first session of the day.
+  if (global?.get?.('cli.petHello') !== new Date().toDateString()) { try { global?.update?.('cli.petHello', new Date().toDateString()); } catch {} state.pet = { mood: 'hello', at: Date.now() + 600, say: petMod.line('hello', catName()) }; }
+  const showBanner = () => (print.live ? print.live(() => banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick, scene: sceneNow() })) : print(banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick, scene: sceneNow() })));
   showBanner();
+  // The opening: on the first session of the day the wordmark resolves out of static (about half a second).
+  await (async () => {
+    const cap = c.fx, fx = require('./fx');
+    if (!cap || cap.motion < 2 || !stdout.isTTY || io.readEntry) return;
+    const today = new Date().toDateString();
+    if (global?.get?.('cli.introDay') === today && !process.env.DUALCODE_INTRO) return;
+    const frame = t => banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick, logoT: t, scene: sceneNow() });
+    const L = frame(1).length;
+    if ((stdout.rows || 0) < L + 2 || tui.frameWidth(cols()) - 4 < 35) return;
+    try { global?.update?.('cli.introDay', today); } catch {}
+    stdout.write('\x1b[?25l');
+    for (let k = 0, N = 18; k <= N; k++) {
+      stdout.write(fx.SYNC_ON + '\x1b[' + (L - 2) + 'A\r' + frame(fx.ease.inOut(k / N)).slice(2, 5).map(l => '\x1b[2K' + l).join('\n') + '\x1b[' + (L - 4) + 'B\r' + fx.SYNC_OFF);
+      await new Promise(res => setTimeout(res, 32));
+    }
+    stdout.write('\x1b[?25h');
+  })();
+  if (!global?.get?.('cli.petIntro') && petNow().on && c.fx?.color) {
+    try { global?.update?.('cli.petIntro', new Date().toISOString()); } catch {}
+    print([...tui.wrap(c.yellow('✦ New: ') + 'meet ' + c.bold(catName()) + c.gray(', your pet, at the right of the input box. ') + c.accent('/pet') + c.gray(' (or /bit) renames it, makes it a fox or a robot, or changes its colour.'), tui.frameWidth(cols()) - 4, '  ', '         '), '']);
+  }
   engine.refreshUsage?.(false)?.catch?.(() => {});
 
   // Usage on the right of the status bar: the busiest window of each signed-in account, long and short forms.
@@ -494,7 +704,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       const pct = Math.round(Math.max(...ws.map(w => w.usedPercent)));
       const col = pct >= 90 ? c.red : pct >= 70 ? c.yellow : c.gray;
       const name = accountName(p, CLI_INFO).replace(/^Claude Code/, 'Claude');
-      parts.push([c.gray(name + ' ') + col(pct + '%'), col(pct + '%')]);
+      parts.push([c.gray(name + ' ') + (c.fx?.color ? require('./fx').gauge(c.fx, pct, 5) : col(pct + '%')), col(pct + '%')]);
     }
     return parts.length ? [parts.map(p => p[0]).join(c.gray(' · ')), parts.map(p => p[1]).join(c.gray(' · '))] : [''];
   };
@@ -612,12 +822,38 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     // Blocked: allowing continues the task. Finished anyway: allowing only helps the next task.
     if (await require('./permissions').offer(ctx, v.job.denied, { resume: !!v.canResume }) && v.canResume) await ctx.exec('resume');
   };
+  // XP, streak and badges after each message; the level-up, badges and streak are celebrated under the answer.
+  const progress = require('./progress'), eggs = require('./eggs');
+  const usedAccounts = () => [...new Set([state.pick?.account, ...(engine.view(cwd).profiles || []).filter(p => p.enabled && engine.view(cwd).accounts?.[p.account]?.connected).map(p => accountName(p, require('../profiles').CLI_INFO))].filter(Boolean))].slice(0, 6);
+  let lastGain = null;
+  const levelUp = async (e, quiet = false) => {
+    let g; try { g = progress.record(global, e); } catch { return; }
+    lastGain = g;
+    const show = async f => { if (c.fx?.color) await eggs.show({ stdin, stdout, print }, f); };
+    const W = tui.frameWidth(cols());
+    for (const [i, b] of g.badges.entries()) { const f = eggs.badgeFrames(c.fx, W, b); await show(i ? [f[f.length - 1]] : f); }
+    if (g.levelUp) await show(eggs.levelUpFrames(c.fx, W, { level: g.level, rank: g.rank, rankUp: g.rankUp }));
+    if (g.auraGained && !quiet) await show(eggs.auraFrames(c.fx, W, { gained: g.auraGained, total: g.aura, name: g.auraRank, rankUp: g.auraRankUp }));
+    if (g.streakUp && !quiet) print([c.gray('  ') + c.yellow('🔥 ' + g.streak + '-day streak') + c.gray(' · +' + Math.min(50, g.streak * 5) + ' XP')]);
+    else if (!quiet && g.gained && c.fx?.color) print([c.gray('  +' + g.gained + ' XP · ' + g.rank)]);
+  };
   const run = async (what, text, opts = {}) => {
-    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead, pick: state.pick });
+    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead, pick: state.pick, duel: !!opts.duel });
     const t0 = Date.now();
     const code = await whileRunning(() => exec(what, text));
+    await fxRun?.after();
     totals.ms += Date.now() - t0;
     if (what === 'chat') totals.chats++; else if (what === 'run') totals.tasks++;
+    if (what === 'run' || what === 'chat') {
+      const last = fxRun?.last, cost = last?.entry?.cost || {};
+      await levelUp({ kind: what === 'run' ? 'task' : 'chat', ok: code === 0, files: last?.entry?.files?.length || 0, ms: cost.durationMs || Date.now() - t0, tokens: (cost.tokens?.read || 0) + (cost.tokens?.cached || 0), models: last?.models || 0, accounts: usedAccounts(), holiday: !!vibes.holiday(new Date()), jackpot: !!fxRun?.jackpot });
+      if (fxRun) fxRun.jackpot = false;
+      if (what === 'run') {
+        const files = last?.entry?.files?.length || 0, ok = code === 0, g = lastGain;
+        const say = !ok ? petMod.line('fail') : g?.levelUp ? 'LEVEL ' + g.level + '! ' + g.rank + ' era ✦' : g?.badges?.length ? 'new badge: ' + g.badges[0][1] + '!' : petMod.line('ship', files ? files + ' file' + (files === 1 ? '' : 's') : 'all done');
+        state.pet = { mood: ok ? (g?.levelUp ? 'level' : 'cheer') : 'sad', at: Date.now() + 150, say };
+      }
+    }
     if (text && (what === 'chat' || what === 'run')) { recent.push({ role: 'user', text }); const a = lastAnswer(); if (a) recent.push({ role: 'assistant', text: a.slice(0, 400) }); }
     print(['']);
     if (what === 'run') await afterRun();
@@ -629,13 +865,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       const t0 = Date.now();
       const r = await whileRunning(signal => quick(text, recent, signal, state.pick), { input: false });
       totals.ms += Date.now() - t0;
-      if (r) { totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
+      if (r) { await levelUp({ kind: 'quick', ms: Date.now() - t0 }, true); totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
     }
     await run(route === 'task' || route === 'run' ? 'run' : 'chat', text);
   };
 
   const ctx = {
-    recent,
+    recent, catName, home: home((io && io.env) || process.env),
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
@@ -647,16 +883,32 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     clearScreen: () => { print.reset ? print.reset() : stdout.write('\x1b[2J\x1b[3J\x1b[H'); showBanner(); }
   };
 
+  let tagAt = 0, tagText = '';
+  const progressTag = () => { if (Date.now() - tagAt > 5000) { tagAt = Date.now(); try { tagText = progress.tag(progress.load(global)); } catch { tagText = ''; } } return tagText; };
+  // A tip under every 4th answer: the next one in TIPS, remembered across sessions.
+  let answered = 0;
+  const tip = () => {
+    if (++answered % 4 !== 2) return;
+    const i = (global?.get?.('cli.tipAt', 0) || 0) % TIPS.length, [k, d] = TIPS[i];
+    try { global?.update?.('cli.tipAt', i + 1); } catch {}
+    print([c.gray('  ✦ Tip: ') + c.accent(k) + c.gray(' ' + d), '']);
+  };
+  // ↑↑↓↓←→←→BA anywhere at the prompt: god mode for the rest of the session.
+  const konami = eggs.konami();
+  let godNew = false;
+  const onKonami = d => { if (!state.god && konami.feed(d)) { state.god = true; godNew = true; } };
+  // A listener alone would start stdin flowing; keep it paused so it only hears what the input box reads.
+  if (stdin.on && stdin.isTTY) { const paused = stdin.isPaused?.() ?? true; stdin.on('data', onKonami); if (paused) stdin.pause(); }
   const readOne = io.readEntry
     ? () => io.readEntry({ stdin, stdout, c }, c.accent('❯ '), history)
     : () => editor.prompt({
-      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000,
+      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, scene: vibeLines, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
       decorate: m => ({
         prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c), right: (() => {
+        status: (settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag()))), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
           return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));
         })()
@@ -677,7 +929,9 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
 
   for (;;) {
     if (leaving) { print([c.gray('  Bye.')]); return 0; }
+    promptAt = Date.now();
     const got = queued.length ? { line: queued.shift() } : await readOne();
+    if (godNew) { godNew = false; await eggs.show({ stdin, stdout, print }, eggs.godFrames(c.fx, tui.frameWidth(cols()))); await levelUp({ kind: 'konami' }, true); }
     if (got.eof) { print([c.gray('  Bye.')]); return 0; }
     if (got.interrupt) {
       if (got.had) { armed = false; continue; }
@@ -700,10 +954,20 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       if (rule) { const file = commands.remember(cwd, rule); echo(rule, '#'); print([c.green('  ✓ ') + c.gray('Saved to ' + path.relative(cwd, file) + '. Every agent reads it on the next task.'), '']); }
       continue;
     }
-    if (!text.startsWith('/')) { echo(text); await say(text); continue; }
+    if (!text.startsWith('/')) {
+      echo(text);
+      const egg = eggs.react(text);
+      if (egg) {
+        const W = tui.frameWidth(cols()), f = { calm: eggs.calmFrames, thanks: eggs.heartsFrames, 42: eggs.answerFrames }[egg.kind];
+        if (f && c.fx?.color) await eggs.show({ stdin, stdout, print }, f(c.fx, W)); else print(egg.lines.map(l => c.gray('  ' + l)));
+        if (egg.kind === 'thanks') state.pet = { mood: 'love', at: Date.now(), say: 'aww. thank YOU ♥' };
+        if (!egg.run) { print(['']); continue; }
+      }
+      await say(egg?.text || text); tip(); continue;
+    }
     const word = text.split(/\s+/)[0].slice(1), rest = text.slice(word.length + 1).trim();
     const cmd = commands.find(word) || ({ q: 'exit', '?': 'help', task: 'team' }[word] && commands.find({ q: 'exit', '?': 'help', task: 'team' }[word]));
-    if (!cmd) { print([c.yellow('  Unknown command /' + word + '. /help lists them.')]); continue; }
+    if (!cmd) { print([c.yellow('  Unknown command /' + word + '. /help lists them.')]); shakeNext = true; continue; }
     echo(text);
     try { await cmd.run(ctx, rest); } catch (e) { print([c.red('  ✖ ' + (e.message || e))]); }
   }

@@ -1,8 +1,8 @@
 {
   "name": "dualcode",
   "displayName": "DualCode",
-  "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
-  "version": "1.1.8",
+  "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team, in your terminal or your editor: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
+  "version": "1.2.0",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {
@@ -625,6 +625,33 @@
           "default": 1,
           "minimum": 1,
           "description": "How often plan usage is re-read while the panel is open."
+        },
+        "dualcode.motion": {
+          "type": "string",
+          "enum": ["full", "reduced", "off"],
+          "default": "full",
+          "markdownDescription": "Terminal app: animation. `full` shows the team map with pulses, heartbeats, the live edit stream and confetti; `reduced` keeps the colours and drops movement; `off` draws plain frames. Also off with `NO_COLOR`, in CI, or with `DUALCODE_MOTION=off`."
+        },
+        "dualcode.vibe": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "Terminal app: the animated scene above the input box. `auto` follows the clock (morning, afternoon, golden hour, the night sky with the real moon) and the holidays (Christmas, Eid, Ramadan, Diwali, Lunar New Year, Día de Muertos, Hanukkah and more), `off` hides it, or a scene id to keep one: `christmas`, `newyear`, `ramadan`, `eid`, `adha`, `hijri`, `easter`, `halloween`, `muertos`, `mexico`, `cinco`, `july4`, `thanksgiving`, `valentine`, `stpatrick`, `lunar`, `diwali`, `holi`, `hanukkah`, `nowruz`, `earth`, `pi`, `programmers`, `dawn`, `day`, `dusk`, `night`. Pick one with `/vibe`."
+        },
+        "dualcode.weather": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Terminal app: rain, snow, storms or fog over the sky scenes, from your local weather (one request to wttr.in every 30 minutes). Off by default."
+        },
+        "dualcode.birthday": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Terminal app: your birthday as `MM-DD`. On the day, the scene above the input box bakes you a cake. Set it with `/birthday`."
+        },
+        "dualcode.theme": {
+          "type": "string",
+          "enum": ["auto", "dark", "light"],
+          "default": "auto",
+          "markdownDescription": "Terminal app: colours for a dark or light background. `auto` asks the terminal for its background colour when a session starts."
         },
         "dualcode.fullAccess": {
           "type": "boolean",

@@ -161,10 +161,10 @@ function layout(text, caret, inner, prefix) {
 }
 
 // The composer's lines and the caret position inside them (row index, column).
-function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '' }) {
+function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null }) {
   const W = tui.frameWidth(cols), inner = W - 4;
   const m = model.m;
-  const color = c[accent] || c.blue;
+  const color = border || c[accent] || c.blue;
   const { rows, caret } = layout(m.text, m.caret, inner, prompt);
   const lines = [color('╭' + '─'.repeat(W - 2) + '╮')];
   rows.forEach((r, i) => {
@@ -201,24 +201,50 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
 // Runs one prompt on a TTY. opts.decorate(model) gives { prompt, accent, status, right, hint, placeholder } per redraw.
 // Resolves with the press() result that ended it: { submit }, { interrupt }, { eof }; { mode } and { clear } call
 // opts.onMode / opts.onClear and keep reading.
-function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false }) {
+function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false, shake = false, scene = null, aura = 0 }) {
   return new Promise(resolve => {
     const { m, press } = createModel({ history, suggest });
     let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '', items = [], boxTop = 0, mouseOn = false;
+    // Motion (fx.js): an idle, empty box breathes slowly in DualCode's colour; after a wrong command it shakes "no".
+    const cap = c.fx, fx = cap?.motion >= 2 ? require('./fx') : null, opened = Date.now();
+    let lastKey = Date.now(), lastD = null, drawnLines = null;
     const parse = { paste: null };
     const cols = () => Math.max(20, stdout.columns || 100);
     // Moves from the caret back to the composer's first row and clears everything below.
     const wipe = () => { if (drawn.rows) stdout.write((drawn.caretRow ? '\x1b[' + drawn.caretRow + 'A' : '') + '\r\x1b[J'); };
-    function draw(force = true) {
-      const d = decorate(m);
-      const r = render({ m }, { c, cols: cols(), ...d });
+    function draw(force = true, reuse = false) {
+      const d = reuse && lastD ? lastD : decorate(m);
+      lastD = d;
+      const t = Date.now(), age = t - opened, wobble = fx && shake ? fx.shakeAt(age) : 0;
+      let border = null;
+      if (fx && shake && age < 340) border = s => fx.paint(cap, fx.mix(fx.RED, [96, 98, 112], age / 340), s);
+      else if (fx && (d.accent || 'gray') === 'gray' && !m.text && !m.list.length && t - lastKey > 700) {
+        // Breathes from a quiet slate to full periwinkle, with a touch of violet at the peak.
+        const k = fx.breath(t - lastKey - 700, 3400), base = cap.light ? [176, 178, 192] : [70, 74, 92];
+        // From Main Character up, the box breathes in your aura colour (Infinite Aura drifts through the rainbow).
+        const own = aura >= 1000 ? require('./progress').auraColor(aura, t / 1000) : null;
+        const peak = own ? (cap.light ? fx.mix(own, [40, 40, 60], 0.35) : own) : cap.light ? [80, 90, 210] : fx.mix(fx.ACCENT, [190, 150, 255], 0.35);
+        border = s => fx.paint(cap, fx.mix(base, peak, 0.15 + 0.85 * k), s);
+      }
+      const r = render({ m }, { c, cols: cols(), ...d, border });
+      // The vibe strip (vibes.js) sits on top of the box.
+      const sc = scene ? scene(t, cols(), { typing: m.text ? lastKey : 0 }) : [];
+      if (sc.length) { r.lines = [...sc, ...r.lines]; r.caretRow += sc.length; r.items = r.items.map(it => ({ ...it, line: it.line + sc.length })); }
+      const off = Math.min(wobble, Math.max(0, cols() - 1 - tui.frameWidth(cols())));
+      if (off) { r.lines = r.lines.map(l => ' '.repeat(off) + l); r.caretCol += off; }
       const frame = r.lines.join('\n') + '|' + r.caretRow + ':' + r.caretCol;
       if (!force && frame === lastFrame) return;
       lastFrame = frame;
-      wipe();
-      stdout.write(r.lines.join('\n'));
+      stdout.write('\x1b[?2026h');
+      // Same height as before: rewrite only the lines that changed (the scene moves every frame, the box rarely does).
+      if (drawnLines && drawn.rows === r.lines.length) {
+        let out = (drawn.caretRow ? '\x1b[' + drawn.caretRow + 'A' : '') + '\r';
+        r.lines.forEach((l, i) => { if (i) out += '\n'; if (drawnLines[i] !== l) out += '\r\x1b[2K' + l; });
+        stdout.write(out);
+      } else { wipe(); stdout.write(r.lines.join('\n')); }
+      drawnLines = r.lines;
       const up = r.lines.length - 1 - r.caretRow;
-      stdout.write((up ? '\x1b[' + up + 'A' : '') + '\r' + (r.caretCol ? '\x1b[' + r.caretCol + 'C' : ''));
+      stdout.write((up ? '\x1b[' + up + 'A' : '') + '\r' + (r.caretCol ? '\x1b[' + r.caretCol + 'C' : '') + '\x1b[?2026l');
       drawn = { rows: r.lines.length, caretRow: r.caretRow };
       items = r.items;
       // The mouse is tracked only while a list is open, so selecting text in the terminal works the rest of the time.
@@ -238,10 +264,13 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     };
     // Redraws now and then so the status bar picks up new usage numbers.
     const tick = ticker ? setInterval(() => { if (!done) draw(false); }, ticker) : null;
+    // The animation clock: ~12 frames a second, reusing the last status (no new usage reads), drawn only when it changed.
+    const anim = fx ? setInterval(() => { if (!done) draw(false, true); }, 80) : null;
     const finish = result => {
       if (done) return;
       done = true;
       if (tick) clearInterval(tick);
+      if (anim) clearInterval(anim);
       clearTimeout(holdTimer); clearTimeout(resizeTimer);
       wipe();
       drawn = { rows: 0, caretRow: 0 };
@@ -266,6 +295,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     function onData(data) {
       data = held + String(data); held = '';
       const mp = mouse.parse(data);
+      if (mp.rest) lastKey = Date.now();
       if (mp.position) boxTop = mp.position.row - drawn.caretRow;
       for (const e of mp.mouse) {
         const act = onMouse(e);

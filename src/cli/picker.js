@@ -16,13 +16,24 @@ const { keys } = require('./editor');
 // rows: [{ group?, label, note?, efforts?: [], effort?, current?, value }]. Resolves { row, effort } or null.
 // verbs: words for the key hint, { value: 'effort', enter: 'pick' }. A row may set tone ('red', 'green', …) for its label.
 // start: the row to begin on. onValue(row, value): called as ←→ changes a row's value (for menus that save at once).
-function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, start, onValue, labelMax = 0 }) {
+// preview(row, effort): lines shown under the title, drawn again 12 times a second (a live preview of the chosen row).
+function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, start, onValue, labelMax = 0, preview = null }) {
   const vWord = verbs.value || 'effort', eWord = verbs.enter || 'pick', hasValues = rows.some(r => r.efforts?.length > 1);
   return new Promise(resolve => {
     let sel = Number.isInteger(start) ? start : Math.max(0, rows.findIndex(r => r.current)), query = '', drawn = 0, done = false;
     // Where the picker sits on screen (from the cursor-position reply) and which list row each line shows.
     let top = 0, lineMap = [], effortCol = [];
     const twice = mouse.clicker();
+    // Motion (fx.js): the chosen row sits on a soft band that fades in as you move, and the row under the mouse lights up.
+    const cap = c.fx, fx = cap?.color ? require('./fx') : null;
+    let hover = -1, shownSel = null, selAt = 0, animT = null;
+    const BASE = cap?.light ? [246, 247, 251] : [28, 29, 38], SEL = cap?.light ? [220, 226, 252] : [46, 52, 88], HOV = cap?.light ? [236, 238, 247] : [36, 38, 52];
+    const banded = (text, i, W) => {
+      if (!fx) return text;
+      if (i === sel) return fx.shade(cap, cap.motion >= 2 ? fx.mix(BASE, SEL, fx.ease.out((Date.now() - selAt) / 150)) : SEL, tui.pad(text, W - 1));
+      if (i === hover) return fx.shade(cap, HOV, tui.pad(text, W - 1));
+      return text;
+    };
     const effortOf = new Map(rows.map(r => [r, r.effort || r.efforts?.[0] || '']));
     const cols = () => Math.max(20, stdout.columns || 100);
     const visible = () => {
@@ -37,6 +48,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
       const map = [], eff = [];
       const out = ['', tui.truncate(' ' + head + ' '.repeat(Math.max(2, W - 1 - tui.width(head) - tui.width(keys))) + c.gray(keys), W)];
       out.push(c.gray(' ' + '─'.repeat(W - 2)));
+      if (preview) { const r = visible()[sel]; try { out.push(...preview(r, r ? effortOf.get(r) : '', W), c.gray(' ' + '─'.repeat(W - 2))); } catch {} }
       const labelW = Math.min(labelMax ? Math.max(20, Math.min(labelMax, W - 30)) : W >= 90 ? 34 : 26, Math.max(10, ...list.map(r => tui.width(r.label) + 2)));
       // Show a window of rows around the selection when the list is taller than the screen.
       const room = Math.max(4, (maxRows || (stdout.rows || 30)) - 8);
@@ -50,7 +62,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
         const rightW = effTxt ? tui.width(effTxt) + 2 : 0;
         const noteW = W - 1 - tui.width(left) - rightW;
         const note = r.note && noteW >= 16 ? c.gray(tui.truncate(r.note, noteW - 1)) : '';
-        lines.push({ text: left + note + ' '.repeat(Math.max(1, W - 1 - tui.width(left) - tui.width(note) - tui.width(effTxt))) + effTxt, i, eff: effTxt ? W - tui.width(effTxt) : 0 });
+        lines.push({ text: banded(left + note + ' '.repeat(Math.max(1, W - 1 - tui.width(left) - tui.width(note) - tui.width(effTxt))) + effTxt, i, W), i, eff: effTxt ? W - tui.width(effTxt) : 0 });
       });
       if (!list.length) lines.push({ text: c.gray('   Nothing matches "' + query + '".'), i: -1 });
       const at = Math.max(0, lines.findIndex(l => l.i === sel));
@@ -67,17 +79,22 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
       if (hint) out.push(c.gray(' ' + '─'.repeat(W - 2)), ...tui.wrap(hint, W - 2, ' ', ' ').map(l => c.gray(l)));
       return out;
     }
-    function draw() {
+    function draw(tick = false) {
+      if (fx && sel !== shownSel) {
+        shownSel = sel; selAt = Date.now();
+        if (cap.motion >= 2 && !animT) animT = setInterval(() => { if (done || Date.now() - selAt > 170) { clearInterval(animT); animT = null; } if (!done) draw(); }, 30);
+      }
       const out = render();
-      stdout.write((drawn ? '\x1b[' + drawn + 'A\r' : '\r') + '\x1b[J' + out.join('\n') + '\n' + mouse.ASK_POSITION);
+      stdout.write('\x1b[?2026h' + (drawn ? '\x1b[' + drawn + 'A\r' : '\r') + '\x1b[J' + out.join('\n') + '\n' + '\x1b[?2026l' + (animT || tick ? '' : mouse.ASK_POSITION));
       drawn = out.length;
     }
+    const previewT = preview && cap?.motion >= 2 ? setInterval(() => { if (!done) draw(true); }, 80) : null;
     let rt = null;
     const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { stdout.write('\x1b[2J\x1b[H'); drawn = 0; draw(); }, 60); };
     const finish = result => {
       if (done) return;
       done = true;
-      clearTimeout(rt);
+      clearTimeout(rt); if (animT) { clearInterval(animT); animT = null; } if (previewT) clearInterval(previewT);
       stdout.write((drawn ? '\x1b[' + drawn + 'A\r' : '\r') + '\x1b[J');
       stdin.off('data', onData); stdout.off?.('resize', onResize);
       stdout.write('\x1b[?25h' + mouse.OFF);
@@ -95,6 +112,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
     function onMouse(e) {
       const list = visible();
       if (e.button === 'up' || e.button === 'down') { if (!e.press) return false; sel = Math.max(0, Math.min(list.length - 1, sel + (e.button === 'up' ? -1 : 1))); return true; }
+      if (e.button === 'move') { const h = top ? lineMap[e.y - top] : -1, next = typeof h === 'number' ? h : -1; if (next === hover) return false; hover = next; return true; }
       if (e.button !== 'left' || !e.press || !top) return false;
       const line = e.y - top, at = lineMap[line];
       if (at === 'up') { sel = Math.max(0, sel - 5); return true; }
@@ -135,7 +153,7 @@ function pick({ stdin, stdout, c, title, rows, hint = '', maxRows, verbs = {}, s
       else if (s && !s.startsWith('\x1b') && !/[\x00-\x1f]/.test(s)) { query += s; sel = 0; }
     }
     if (stdin.isTTY) stdin.setRawMode(true);
-    stdout.write('\x1b[?25l' + mouse.ON);
+    stdout.write('\x1b[?25l' + mouse.ON + (fx && cap.motion >= 1 ? mouse.MOVE_ON : ''));
     stdin.setEncoding?.('utf8');
     stdin.on('data', onData);
     stdout.on?.('resize', onResize);

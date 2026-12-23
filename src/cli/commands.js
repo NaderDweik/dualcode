@@ -189,7 +189,71 @@ const COMMANDS = [
   } },
   { name: 'mcp', group: 'Providers', desc: 'Tools (MCP servers) the builders can use', run: ctx => require('./mcp').command(ctx) },
   { name: 'permissions', group: 'Providers', desc: 'What builders may run without asking', run: ctx => require('./permissions').command(ctx) },
-  { name: 'review', group: 'Work', desc: 'Review your uncommitted changes', run: ctx => ctx.exec('run', PRESETS.review) },
+  { name: 'review', args: '[PR]', group: 'Work', desc: 'Review your uncommitted changes, or a pull request (#12 or its URL)', run: async (ctx, arg) => {
+    const { reference, operations } = require('../shipping');
+    const ref = arg && reference(String(arg).trim(), 'pull', true);
+    if (!arg) return ctx.exec('run', PRESETS.review);
+    if (!ref) { ctx.print([ctx.c.yellow('  Give a pull request number or URL, like /review 12.')]); return; }
+    let m;
+    try { m = await operations().review(ctx.cwd, ref, ctx.cfg); } catch (e) { ctx.print([ctx.c.red('  ✖ ' + String(e.message).split('\n').slice(0, 3).join(' '))]); return; }
+    ctx.overrides.message = { workflow: m.workflow };
+    try { return await ctx.exec('run', m.prompt); } finally { delete ctx.overrides.message; }
+  } },
+  { name: 'commit', args: '[split|message]', group: 'Git', desc: 'Commit what the last task changed (split: one commit per package)', run: async (ctx, arg) => {
+    const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd));
+    if (!e) { ctx.print([c.gray('  The last task has no changes to commit.')]); return; }
+    const split = /^split$/i.test(String(arg || '').trim());
+    try {
+      if (split) {
+        const made = await g.commitGroups(ctx.cwd, g.groups(e, ctx.engine.view(ctx.cwd).job?.workflow));
+        ctx.print(['', ...made.map(m => '  ' + c.green('✔ ') + m), '']);
+        return;
+      }
+      const message = String(arg || '').trim() || e.shipping.message;
+      const out = await require('../shipping').operations().publish(ctx.cwd, e, { action: 'commit', message });
+      ctx.print(['', '  ' + c.green('✔ ') + String(out).split('\n')[0].trim(), '']);
+    } catch (err) { ctx.print([c.red('  ✖ ' + String(err.message).split('\n').slice(0, 3).join(' '))]); }
+  } },
+  { name: 'pr', args: '[title]', group: 'Git', desc: 'Open a draft pull request with the last task (needs gh)', run: async (ctx, arg) => {
+    const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd));
+    if (!e) { ctx.print([c.gray('  The last task has no changes to put in a pull request.')]); return; }
+    if (!e.shipping.draft) { ctx.print([c.gray('  Only team tasks can open a pull request. Use /commit for this one.')]); return; }
+    const [subject, ...rest] = String(e.shipping.message).split('\n');
+    const title = String(arg || '').trim() || subject;
+    const body = [String(e.text || '').slice(0, 6000), '', rest.join('\n').trim()].join('\n').trim();
+    if (await sure(ctx, 'Open a draft pull request?', 'Push branch dualcode/' + g.slug(title), title, 'yellow')) {
+      try {
+        const out = await require('../shipping').operations().publish(ctx.cwd, e, { action: 'draft', branch: 'dualcode/' + g.slug(title), message: e.shipping.message, title, body });
+        ctx.print(['', '  ' + c.green('✔ ') + String(out).trim().split('\n').pop(), '']);
+      } catch (err) { ctx.print([c.red('  ✖ ' + String(err.message).split('\n').slice(0, 3).join(' '))]); }
+    }
+  } },
+  { name: 'ci', args: '[base]', group: 'Git', desc: 'Cheap read-only review of this branch; fails on a blocking bug', run: async (ctx, arg) => {
+    const g = require('./git'), c = ctx.c;
+    const d = await g.branchDiff(ctx.cwd, String(arg || '').trim() || undefined).catch(() => null);
+    if (!d?.diff.trim()) { ctx.print([c.gray('  Nothing to review against ' + (d?.base || 'the base') + '.')]); return; }
+    const r = ctx.quick ? await ctx.quick(g.ciPrompt(d), [], undefined, null, 'ask') : null;
+    if (!r) return ctx.exec('run', g.ciPrompt(d));
+    const v = g.verdict(r.text);
+    ctx.print([v === 'fail' ? c.red('  ✖ Blocking problems found.') : v === 'pass' ? c.green('  ✔ Nothing blocking.') : c.yellow('  ! No clear verdict.')]);
+  } },
+  { name: 'hook', args: '[off]', group: 'Git', desc: 'Review every git push before it leaves (pre-push hook)', run: async (ctx, arg) => {
+    const c = ctx.c, off = /^(off|remove|uninstall)$/i.test(String(arg || '').trim());
+    try {
+      const r = await require('./git').installHook(ctx.cwd, { remove: off });
+      ctx.print(['  ' + (r.installed ? c.green('✔ Pre-push review on. ') + c.gray('Skip once: DUALCODE_SKIP=1 git push') : r.removed ? c.green('✔ Pre-push review off.') : r.exists ? c.yellow('! ' + r.file + ' exists and is not DualCode\'s. Left alone.') : c.gray('No DualCode hook to remove.'))]);
+    } catch (e) { ctx.print([c.red('  ✖ Not a git repository.')]); }
+  } },
+  { name: 'resolve', group: 'Git', desc: 'Resolve merge conflicts, keeping both sides', run: async ctx => {
+    const g = require('./git'), files = await g.conflicts(ctx.cwd).catch(() => []);
+    if (!files.length) { ctx.print([ctx.c.gray('  No merge conflicts.')]); return; }
+    return ctx.exec('run', g.resolvePrompt(files));
+  } },
+  { name: 'changelog', group: 'Git', desc: 'Draft a CHANGELOG entry from the commits since the last tag', run: async ctx => {
+    const p = await require('./git').changelogPrompt(ctx.cwd).catch(() => null);
+    if (!p) { ctx.print([ctx.c.gray('  No commits to write up.')]); return; }
+    return ctx.exec('run', p.prompt);
+  } },
   { name: 'explain', group: 'Work', desc: 'Explain this project', run: ctx => ctx.exec('chat', PRESETS.explain) },
   { name: 'fix-tests', group: 'Work', desc: 'Find and fix failing tests', run: ctx => ctx.exec('run', PRESETS.tests) },
   { name: 'init', group: 'Work', desc: 'Write .dualcode/RULES.md for this project', run: ctx => ctx.exec('run', PRESETS.init) },
@@ -419,7 +483,7 @@ const COMMANDS = [
   { name: 'exit', group: 'DualCode', desc: 'Leave (Ctrl+D)', run: ctx => ctx.leave() },
   { name: 'quit', desc: 'Leave', hidden: true, run: ctx => ctx.leave() }
 ];
-const GROUPS = ['Providers', 'Work', 'Task', 'Session', 'Fun', 'DualCode'];
+const GROUPS = ['Providers', 'Work', 'Git', 'Task', 'Session', 'Fun', 'DualCode'];
 // /pet: a menu with the pet live at the top. ←→ change its kind, colour and whether it shows; ⏎ pets, feeds or renames.
 async function petCommand(ctx, arg = '') {
   const petMod = require('./pet'), vibes = require('./vibes'), c = ctx.c;

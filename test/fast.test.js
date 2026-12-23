@@ -118,3 +118,28 @@ test('loop breaker: the same failing command three times restarts the step once 
   }
   assert.strictEqual(h2.length, 0, 'a changing error is progress, not a loop');
 });
+
+test('git: last shippable report, per-package groups, verdicts and the pre-push hook', async () => {
+  const g = require('../src/cli/git');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+  const e = { kind: 'result', shipping: { message: 'feat: x\n\n- a' }, files: [{ path: 'src/a.js' }, { path: 'src/b.js' }, { path: 'README.md' }] };
+  assert.strictEqual(g.lastShippable([{ kind: 'user', text: 'x' }, e]), e);
+  assert.strictEqual(g.lastShippable([e, { kind: 'user', text: 'next' }]), null);
+  const wf = { packages: [{ goal: 'Fix the parser.', files: ['src/a.js'] }, { goal: 'Add docs', files: ['src'] }] };
+  assert.deepStrictEqual(g.groups(e, wf), [
+    { subject: 'fix: fix the parser', files: ['src/a.js'] }, { subject: 'feat: add docs', files: ['src/b.js'] }, { subject: 'chore: remaining changes', files: ['README.md'] }]);
+  assert.strictEqual(g.verdict('bug at a.js:3\nVERDICT: FAIL'), 'fail');
+  assert.strictEqual(g.verdict('VERDICT: PASS (or FAIL)\n\nVERDICT: PASS'), 'pass');
+  assert.strictEqual(g.verdict('looks fine'), null);
+  assert.strictEqual(g.slug('Fix: the Parser!'), 'fix-the-parser');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-git-'));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  const r = await g.installHook(dir);
+  assert.ok(r.installed && fs.readFileSync(r.file, 'utf8').includes('exec dualcode ci'));
+  assert.ok((fs.statSync(r.file).mode & 0o111) !== 0);
+  assert.ok((await g.installHook(dir, { remove: true })).removed);
+  fs.writeFileSync(r.file, '#!/bin/sh\necho mine\n');
+  assert.ok((await g.installHook(dir)).exists, 'a hook someone else wrote is left alone');
+  assert.deepStrictEqual(await g.conflicts(dir), []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

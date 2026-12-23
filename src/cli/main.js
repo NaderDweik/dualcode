@@ -16,6 +16,7 @@ Usage
   dualcode --chat "<question>"  One quick answer, no plan or review
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
+  dualcode ci                Review this branch before a push (exit 1 on a blocking bug)
   dualcode status            Your CLIs, accounts and usage
   dualcode undo              Restore the files the last task changed
   dualcode close             Close the open task
@@ -37,7 +38,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -420,7 +421,7 @@ async function main(argv, io = {}, deps = {}) {
         const want = what === 'chat' && overrides.pick ? CHAT_MODEL : overrides.lead || flags.lead;
         const preference = want && settingsNow().profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
-        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}), ...(what === 'run' && (flags.team || overrides.team) ? { team: true } : {}) });
+        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}), ...(what === 'run' && (flags.team || overrides.team) ? { team: true } : {}), ...(what === 'run' && overrides.message ? overrides.message : {}) });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
       // A token budget for this task (--budget 100k, /budget): the task stops at the next saved step once it is spent.
       const budget = what === 'chat' ? 0 : overrides.budget || flags.budget || tokensOf(cfg.taskBudget);
@@ -529,6 +530,16 @@ async function main(argv, io = {}, deps = {}) {
       // A light terminal background gets deeper colours. Asked once at start; terminals that do not answer stay dark.
       if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
+    // `dualcode ci`: a cheap read-only review of the branch (CI and the pre-push hook). Exit 1 only on a blocking bug.
+    if (cmd === 'ci') {
+      const g = require('./git'), d = await g.branchDiff(cwd).catch(() => null);
+      if (!d?.diff.trim()) { print([c.gray('Nothing to review against ' + (d?.base || 'the base') + '.')]); return finish(0); }
+      const r = await quick(g.ciPrompt(d), [], undefined, null, 'ask');
+      if (!r) { print([c.yellow('! No Claude Code sign-in for the review. Skipped.')]); return finish(0); }
+      const v = g.verdict(r.text);
+      print([v === 'fail' ? c.red('✖ Blocking problems found. Fix them, or push with DUALCODE_SKIP=1.') : c.green('✔ ' + (v === 'pass' ? 'Nothing blocking.' : 'Reviewed; no clear verdict, not blocking.'))]);
+      return finish(v === 'fail' ? 1 : 0);
     }
     if (cmd === 'run' && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
     if (cmd === 'run' && !flags.team && leanAsk(task, flags.chat ? 'chat' : tui.intent(task)) && await quick(task, [], undefined, null, 'ask')) return finish(0);
@@ -922,7 +933,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const withUpdate = lines => { if (!newer.v) return lines; const n = c.green('↑ ' + newer.v + ' is out') + c.gray(' · ') + c.accent('/update'); return lines.map(l => n + c.gray(' · ') + l).concat(lines, [n]); };
   if (process.env.DUALCODE_SELF && !process.env.DUALCODE_NO_UPDATE_CHECK) require('./update').check({ current: pkg.version, store: global }).then(v => { newer.v = v || ''; }, () => {});
   const ctx = {
-    recent, catName, newer, overrides: overrides || {}, home: home((io && io.env) || process.env),
+    recent, catName, newer, quick, overrides: overrides || {}, home: home((io && io.env) || process.env),
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },

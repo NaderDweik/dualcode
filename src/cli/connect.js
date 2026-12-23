@@ -24,7 +24,7 @@ const ORDER = ['claude', 'codex', 'antigravity', 'gemini', 'qwen', 'copilot', 'c
 
 // After another CLI had the terminal: mouse reporting off, keyboard protocols back to normal, cursor shown, main screen.
 const RESET = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[<u\x1b[>4;0m\x1b[?25h\x1b[0m';
-const handOff = (ctx, bin, args, opts) => { const r = deps(ctx).spawn(bin, args, opts); try { ctx.stdout?.write?.(RESET + '\n'); } catch {} return r; };
+const handOff = (ctx, bin, args, opts) => { const r = require('./screen').around(() => deps(ctx).spawn(bin, args, opts)); try { ctx.stdout?.write?.(RESET + '\n'); } catch {} return r; };
 const deps = ctx => {
   const profiles = require('../profiles');
   return { ...profiles, findCli: ctx.findCli || profiles.findCli, spawn: ctx.spawn || cp.spawnSync, pick: ctx.pick || require('./picker').pick };

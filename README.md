@@ -75,6 +75,18 @@ In a session, the same keys as Claude Code work:
 | `dualcode ci` · `/hook` | review the branch against its base and exit 1 on a FAIL verdict, for CI or a pre-push hook (`/hook` installs it; `DUALCODE_SKIP=1` skips it once) |
 | `/card` · `/badge` | a markdown summary of the last task for a PR or a chat; the "Built with DualCode" README badge |
 
+### Full screen: select to copy, scroll back, click to open
+
+DualCode draws the whole window itself, like Claude Code:
+
+- **Drag** over any text (your messages, answers, diffs) and it is copied when you let go. Double-click copies a word or path, triple-click a line.
+- **Wheel** or **Shift+PgUp/PgDn** scrolls back; Esc or any key jumps to the bottom.
+- **Ctrl+V** pastes (a screenshot becomes an `@` file), **middle-click** pastes the selection, **right-click** copies or pastes.
+- **Click** a link, URL or file path to open it.
+- When you quit, the conversation is printed into your terminal's scrollback.
+
+`dualcode --classic` (or `"screen": "classic"`) keeps the inline mode.
+
 ### You stay in control
 
 | | |

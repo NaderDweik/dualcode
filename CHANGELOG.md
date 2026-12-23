@@ -4,6 +4,16 @@
 
 Spend less, trust the report, and run DualCode from anywhere.
 
+**Full screen, like Claude Code**
+- DualCode now draws the whole terminal window itself. **Drag to select and it is copied when you let go.** Double-click copies a word or file path, triple-click a line.
+- **Scroll back** with the wheel or Shift+PgUp/PgDn. A bar shows how many lines are below; Esc or any key jumps back.
+- **Middle-click** pastes the selection, **right-click** copies the selection or pastes the clipboard, **Ctrl+V** pastes text or a screenshot (saved as an `@` file).
+- **Click** a link, URL or file path to open it (in VS Code or Cursor at the line when they are installed).
+- Clicks still reach the menus and the agent panel, and a resize re-wraps the conversation.
+- When you quit, the whole conversation is printed into your terminal, so it stays in your scrollback.
+- `!` commands print their output (in colour) into the conversation; editors and other full-screen programs get the normal screen while they run.
+- `--classic` or `"screen": "classic"` keeps the old inline mode. Shift+drag still gives the terminal's own selection.
+
 **Spend less**
 - **Fast path**: a small, clear task skips the plan and the final pass. A one-line fix went from about 360k tokens to about 60k.
 - **Lean answers**: questions get a read-only model with only Read, Grep and Glob loaded, about 12k tokens instead of 57k.

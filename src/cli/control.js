@@ -52,7 +52,7 @@ function editInEditor(packages, { env = process.env, spawn = spawnSync } = {}) {
   try {
     fs.writeFileSync(file, toText(packages));
     const ed = env.VISUAL || env.EDITOR || (process.platform === 'win32' ? 'notepad' : 'vi');
-    const r = spawn(ed, [file], { stdio: 'inherit', shell: /\s/.test(ed) });
+    const r = require('./screen').around(() => spawn(ed, [file], { stdio: 'inherit', shell: /\s/.test(ed) }));
     if (r.error || r.status) return { error: 'The editor ' + ed + ' did not finish cleanly.' };
     const text = fs.readFileSync(file, 'utf8');
     return { edits: text === toText(packages) ? null : fromText(text, packages) };

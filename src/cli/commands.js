@@ -236,7 +236,7 @@ const COMMANDS = [
     }
     const ed = process.env.VISUAL || process.env.EDITOR;
     if (!ed) { ctx.print([c.gray('  Set $EDITOR (or install the code command) to open files from here.'), ...files.map(f => '  ' + f)]); return; }
-    cp.spawnSync(ed, abs, { stdio: 'inherit', shell: process.platform === 'win32' });
+    require('./screen').around(() => cp.spawnSync(ed, abs, { stdio: 'inherit', shell: process.platform === 'win32' }));
   } },
   { name: 'copy', args: '[N]', group: 'Session', desc: 'Copy the last answer (or the Nth from the end) to the clipboard', run: (ctx, arg) => {
     const c = ctx.c, n = Math.max(1, Number(arg) || 1);
@@ -790,7 +790,7 @@ const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
   ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.
@@ -815,7 +815,7 @@ function openEditor(ctx, file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (!fs.existsSync(file)) fs.writeFileSync(file, '# Project rules for DualCode\n\n');
   const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === 'win32' ? 'notepad' : 'nano');
-  const r = cp.spawnSync(editor, [file], { stdio: 'inherit', shell: process.platform === 'win32' });
+  const r = require('./screen').around(() => cp.spawnSync(editor, [file], { stdio: 'inherit', shell: process.platform === 'win32' }));
   if (r.error) ctx.print([ctx.c.yellow('  Could not open ' + editor + '. The rules are in ' + file)]);
 }
 

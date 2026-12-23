@@ -88,6 +88,8 @@ All default to on unless marked.
 | `stopOn` | (empty) paths to ask about before editing |
 | `prices` | (empty) your own per-million-token prices for the savings line, e.g. `{"sonnet": [3, 15, 0.3, 3.75]}` |
 | `screenReader` | (off) plain output: no redraws, no animation. Also `--screen-reader` |
+| `screen` | `full` (default) draws the whole window: drag to copy, wheel to scroll back, click links. `classic` keeps the inline mode. Also `--classic` |
+| `runMouse` | (on in full screen) click agents in the live panel. `false` turns it off |
 | `warmCli` | warm the coding CLIs when a session opens, so the first message starts faster |
 
 ## MCP server: `dualcode mcp`

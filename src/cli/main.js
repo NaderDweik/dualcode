@@ -37,6 +37,7 @@ Options
   --approve-plan      Show the plan and ask before building
   --budget <tokens>   Stop the task once it has used this many tokens (100k, 1.5m)
   --screen-reader     Plain output for screen readers: no redraws, no animation
+  --classic           Inline mode: no full screen (drag-to-copy and scrollback are then the terminal's)
   -v, --verbose       Also print tool calls and commands
   --json              Print log entries as JSON lines
   --no-color          Plain text
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     else if (a === '--eco') { flags.eco = value(); if (!['max', 'balanced', 'eco'].includes(flags.eco)) throw new Error('--eco is max, balanced or eco.'); }
     else if (a === '--lead') flags.lead = value();
     else if (a === '--screen-reader') flags.screenReader = true;
+    else if (a === '--classic') flags.classic = true;
     else if (a === '--cast') flags.cast = value();
     else if (a === '--since') { flags.since = Date.parse(value()); if (Number.isNaN(flags.since)) throw new Error('--since takes a date, like 2026-12-01.'); }
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
@@ -555,6 +557,13 @@ async function main(argv, io = {}, deps = {}) {
           if (bin) try { require('node:child_process').spawn(bin, ['--version'], { stdio: 'ignore', detached: false }).on('error', () => {}).unref(); } catch {}
         }
       }
+      // Full screen (screen.js): DualCode draws the whole window, so selecting copies, the wheel scrolls back and
+      // links open on click. --classic or "screen": "classic" keeps the inline mode.
+      const scr = require('./screen');
+      if (live && !io.readEntry && stdout === process.stdout && scr.wanted({ stdin, stdout, env, flags, setting: conf.get('screen') })) {
+        scr.start({ stdin, stdout, stderr, env, cwd });
+        Object.assign(cap, { images: null, links: true });
+      }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
     }
     // `dualcode audit [--since date] [--json]`: the task history of this folder.
@@ -946,7 +955,10 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (ui) {
       // The mouse stays with the terminal during a run so you can select and copy text (and scroll back).
       // "runMouse": true hands it to DualCode instead, for clicking agents; ↑↓ and ⏎ pick agents either way.
-      const grab = conf.get('runMouse') === true;
+      const scr = require('./screen').current();
+      const runMouse = settingsIO.conf?.()?.get?.('runMouse');
+      const grab = scr ? runMouse !== false : runMouse === true;
+      scr?.setWheelToApp(false);
       Object.assign(ui, { sel: -1, open: -1, top: 0, mouse: grab });
       ui.footer = () => {
         const n = packages().length, team = !!engine.live?.(cwd)?.workflow;
@@ -962,7 +974,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     stdout.on?.('resize', onResize);
     try { return await fn(ctl.signal); } finally {
       clearTimeout(rt); clearTimeout(heldTimer); stdout.off?.('resize', onResize);
-      if (ui) { ui.footer = null; ui.mouse = false; ui.sel = -1; ui.open = -1; ui.top = 0; stdout.write(mouse.OFF + '\x1b[?2004l'); }
+      if (ui) { ui.footer = null; ui.mouse = false; ui.sel = -1; ui.open = -1; ui.top = 0; stdout.write(mouse.OFF + '\x1b[?2004l'); require('./screen').current()?.setWheelToApp(true); }
       if (raw) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); }
     }
   };
@@ -1110,7 +1122,16 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (text.startsWith('!')) {
       const cmd = text.slice(1).trim();
       echo(cmd, '!');
-      if (cmd) { const r = require('node:child_process').spawnSync(process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : 'sh'), [process.platform === 'win32' ? '/c' : '-c', cmd], { cwd, stdio: 'inherit' }); if (r.status) print([c.gray('  exit ' + r.status)]); }
+      // Full screen: the output is printed into the conversation (in colour), like the rest; programs that need
+      // the terminal itself (editors, pagers, ssh …) get the normal screen while they run.
+      const interactive = /^(?:sudo\s+)?(?:vi|vim|nvim|nano|emacs|micro|hx|less|more|man|top|htop|btop|ssh|tmux|screen|fzf|python3?|node|irb|psql|mysql|sqlite3)(?:\s|$)/.test(cmd);
+      const inline = require('./screen').active() && !interactive;
+      if (cmd && inline) {
+        const r = require('node:child_process').spawnSync(process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : 'sh'), [process.platform === 'win32' ? '/c' : '-c', cmd], { cwd, stdio: ['inherit', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: '1', CLICOLOR_FORCE: '1' }, maxBuffer: 32 << 20 });
+        const out = (String(r.stdout || '') + String(r.stderr || '')).replace(/\r?\n$/, '');
+        if (out) print(out.split(/\r?\n/).map(l => '  ' + l));
+        if (r.status) print([c.gray('  exit ' + r.status)]);
+      } else if (cmd) { const r = require('./screen').around(() => require('node:child_process').spawnSync(process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : 'sh'), [process.platform === 'win32' ? '/c' : '-c', cmd], { cwd, stdio: 'inherit' })); if (r.status) print([c.gray('  exit ' + r.status)]); }
       print(['']); continue;
     }
     if (text.startsWith('#')) {

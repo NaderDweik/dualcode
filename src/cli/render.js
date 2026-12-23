@@ -145,6 +145,9 @@ function statusLine(view, tick, elapsed, { color = true } = {}) {
     if (w.packages.length) bits.push(verified + ' of ' + w.packages.length + ' verified');
   } else bits.push('Working');
   bits.push(duration(elapsed) || '0s');
+  // The live meter: tokens this task has used so far, all models together.
+  const used = Object.values(view?.job?.cost?.tokens || {}).reduce((a, t) => a + (t.input || 0) + (t.output || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0), 0);
+  if (used) bits.push(require('./tui').compact(used) + ' tokens');
   return c.blue(FRAMES[tick % FRAMES.length]) + ' ' + bits.join(c.gray(' · '));
 }
 

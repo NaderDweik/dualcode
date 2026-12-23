@@ -272,12 +272,56 @@ const COMMANDS = [
     if (!w?.packages?.length) { ctx.print([c.gray('  No plan yet.')]); return; }
     ctx.print(['', ...w.packages.map((p, i) => '  ' + (p.status === 'done' ? c.green('✓') : p.running ? c.blue('◐') : c.gray('○')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
   } },
-  { name: 'approve', group: 'Task', desc: 'Build the plan that is waiting', run: async ctx => {
+  { name: 'approve', args: '[1,3]', group: 'Task', desc: 'Build the plan that is waiting, or only some packages', run: async (ctx, arg) => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c;
     if (!v.job?.awaitingApproval) { ctx.print([c.gray('  No plan is waiting. /plan <task> makes one.')]); return; }
     const pk = v.job.workflow?.packages || [];
+    if (String(arg || '').trim()) {
+      const ctl = require('./control'), idx = ctl.pickList(arg, pk.length);
+      if (!idx?.length) { ctx.print([c.yellow('  Name packages by number, like /approve 1,3 or /approve 2-4.')]); return; }
+      ctx.print(['', '  ' + c.bold('Building ' + idx.length + ' of ' + pk.length), ...idx.map(i => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + pk[i].goal), '']);
+      ctx.overrides.edits = ctl.keep(pk, idx);
+      return ctx.exec('approve');
+    }
     ctx.print(['', '  ' + c.bold('Plan') + c.gray(' · ' + pk.length + ' packages'), ...pk.map((p, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
     if (await sure(ctx, 'Build this plan?', 'Build it', pk.length + ' packages, built and reviewed', 'green')) return ctx.exec('approve');
+  } },
+  { name: 'mine', args: '<N>', group: 'Task', desc: "Take a package yourself: the team builds the rest", run: async (ctx, arg) => {
+    const v = ctx.engine.view(ctx.cwd), c = ctx.c, pk = v.job?.workflow?.packages || [];
+    if (!v.job?.awaitingApproval) { ctx.print([c.gray('  This works on a plan that waits for approval (/plan <task>).')]); return; }
+    const ctl = require('./control'), take = ctl.pickList(arg, pk.length);
+    if (!take?.length) { ctx.print([c.yellow('  Say which package, like /mine 2.')]); return; }
+    const rest = pk.map((_, i) => i).filter(i => !take.includes(i));
+    ctx.print(['', '  ' + c.bold('Yours'), ...take.flatMap(i => ['  ' + c.accent(String(i + 1).padStart(2)) + '  ' + pk[i].goal, c.gray('      files: ' + pk[i].files), c.gray('      done when: ' + pk[i].check)]), '']);
+    if (!rest.length) { ctx.print([c.gray('  That is the whole plan. /close it when you are done.')]); return; }
+    ctx.overrides.edits = ctl.keep(pk, rest);
+    return ctx.exec('approve');
+  } },
+  { name: 'edit', group: 'Task', desc: 'Edit the waiting plan in your $EDITOR, then build it', run: async ctx => {
+    const v = ctx.engine.view(ctx.cwd), c = ctx.c, pk = v.job?.workflow?.packages || [];
+    if (!v.job?.awaitingApproval) { ctx.print([c.gray('  No plan is waiting. /plan <task> makes one.')]); return; }
+    const r = await (ctx.suspend ? ctx.suspend(() => require('./control').editInEditor(pk)) : require('./control').editInEditor(pk));
+    if (r.error) { ctx.print([c.red('  ✖ ' + r.error)]); return; }
+    if (!r.edits) { ctx.print([c.gray('  No change. /approve builds the plan as it is.')]); return; }
+    ctx.print(['', '  ' + c.bold('Edited plan') + c.gray(' · ' + r.edits.length + ' packages'), ...r.edits.map((e, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + e.goal), '']);
+    if (await sure(ctx, 'Build the edited plan?', 'Build it', r.edits.length + ' packages', 'green')) { ctx.overrides.edits = r.edits; return ctx.exec('approve'); }
+  } },
+  { name: 'why', group: 'Task', desc: 'Why each step went to the model it did', run: ctx => {
+    const c = ctx.c, lab = id => ctx.cfg.profiles?.find(p => p.id === id)?.label || id;
+    const rows = require('./control').why(ctx.engine.log(ctx.cwd), lab);
+    if (!rows.length) { ctx.print([c.gray('  No team steps yet in this task.')]); return; }
+    ctx.print(['', ...rows.map(r => '  ' + require('./tui').pad(r.step, 11) + c.bold(r.who) + c.gray('  ' + r.reason)), '']);
+  } },
+  { name: 'pause', group: 'Task', desc: 'Stop the running task; /resume continues from the last finished step', run: async ctx => {
+    if (!ctx.engine.isRunning?.()) { ctx.print([ctx.c.gray('  Nothing is running.')]); return; }
+    ctx.engine.stop();
+    ctx.print([ctx.c.gray('  Pausing. /resume continues; finished steps are kept.')]);
+  } },
+  { name: 'tmux', group: 'Session', desc: 'Watch this run live in a tmux pane beside you', run: ctx => {
+    const c = ctx.c;
+    if (!process.env.TMUX) { ctx.print([c.gray('  Run DualCode inside tmux, or run ') + c.accent('dualcode watch') + c.gray(' in another terminal.')]); return; }
+    const r = require('node:child_process').spawnSync('tmux', ['split-window', '-h', '-d', '-c', ctx.cwd, process.execPath + ' ' + JSON.stringify(require.main?.filename || 'dualcode') + ' watch'], { stdio: 'ignore' });
+    ctx.print([r.status ? c.red('  ✖ tmux could not open a pane.') : c.green('  ✔ Watching in the pane on the right.')]);
   } },
   { name: 'resume', args: '[search]', group: 'Task', desc: 'Pick a conversation to continue', run: async (ctx, arg) => {
     const c = ctx.c, list = conversations(ctx);

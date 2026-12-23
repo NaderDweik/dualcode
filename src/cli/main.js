@@ -16,6 +16,7 @@ Usage
   dualcode --chat "<question>"  One quick answer, no plan or review
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
+  dualcode watch             Follow the run in this folder from another terminal
   dualcode ci                Review this branch before a push (exit 1 on a blocking bug)
   dualcode status            Your CLIs, accounts and usage
   dualcode undo              Restore the files the last task changed
@@ -38,7 +39,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -433,7 +434,7 @@ async function main(argv, io = {}, deps = {}) {
         print([c.yellow('! Budget reached: ' + tui.compact(used) + ' of ' + tui.compact(budget) + ' tokens. Stopping after the current step is saved; resume continues.')]);
         engine.stop();
       }, 1000);
-      else if (what === 'approve') await engine.approve(cwd);
+      else if (what === 'approve') { const edits = overrides.edits; delete overrides.edits; await engine.approve(cwd, edits); }
 
       // Waiting for capacity: the engine resumes by itself at the reset; stay open until it does.
       for (;;) {
@@ -530,6 +531,24 @@ async function main(argv, io = {}, deps = {}) {
       // A light terminal background gets deeper colours. Asked once at start; terminals that do not answer stay dark.
       if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
+    // `dualcode watch`: follow the run in this folder from another terminal or tmux pane (read-only). Ctrl-C leaves.
+    if (cmd === 'watch') {
+      let seen = engine.log(cwd).length;
+      print([c.gray('Watching ' + cwd + ' · Ctrl-C to leave')]);
+      const seenMap = {};
+      await new Promise(resolve => {
+        const t = setInterval(() => {
+          store.reload?.();
+          const list = engine.log(cwd);
+          if (list.length < seen) seen = 0;
+          for (const e of list.slice(seen)) print(renderEntry(e, { color, label, cols: tui.frameWidth(cols()) + 1, seen: seenMap }));
+          seen = list.length;
+        }, 700);
+        process.once('SIGINT', () => { clearInterval(t); resolve(); });
+        if (deps.watchOnce) { clearInterval(t); resolve(); }
+      });
+      return finish(0);
     }
     // `dualcode ci`: a cheap read-only review of the branch (CI and the pre-push hook). Exit 1 only on a blocking bug.
     if (cmd === 'ci') {

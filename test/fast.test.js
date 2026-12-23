@@ -216,3 +216,30 @@ test('prove: new tests that fail on the old code are proof; tests that pass ther
   assert.match(ctx.text, /Ask for a test that fails without the change/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('control: pick packages, the plan as text and back, why, stop rules', () => {
+  const ctl = require('../src/cli/control');
+  assert.deepStrictEqual(ctl.pickList('1,3', 4), [0, 2]);
+  assert.deepStrictEqual(ctl.pickList('2-4 9', 4), [1, 2, 3]);
+  assert.strictEqual(ctl.pickList('one', 4), null);
+  const pk = [{ goal: 'Parser', files: 'src/p.js', check: 'parses', exclude: 'UI' }, { goal: 'Docs', files: 'README.md', check: 'documented' }];
+  const t = ctl.toText(pk);
+  assert.strictEqual(ctl.fromText('# only comments\n', pk), null);
+  const edited = t.replace('## 1. Parser', '## 1. Parser, with errors').replace(/## 2\. Docs[\s\S]*$/, '## Tests\nfiles: test/\ncheck: npm test passes\n');
+  assert.deepStrictEqual(ctl.fromText(edited, pk), [
+    { from: 0, goal: 'Parser, with errors', files: 'src/p.js', check: 'parses', exclude: 'UI' },
+    { goal: 'Tests', files: 'test/', check: 'npm test passes', exclude: 'Nothing else.' }]);
+  assert.deepStrictEqual(ctl.keep(pk, [1]), [{ from: 1, goal: 'Docs', files: 'README.md', check: 'documented', exclude: 'Nothing else.' }]);
+  const rows = ctl.why([{ kind: 'route', phase: 'plan', profile: 'x', text: 'old' }, { kind: 'user', text: 'go' },
+    { kind: 'route', phase: 'work', index: 0, profile: 'h', text: 'first worker · 12% of Weekly · cheap' }], id => id.toUpperCase());
+  assert.deepStrictEqual(rows, [{ step: 'Build 1', who: 'H', reason: 'first worker · 12% of Weekly · cheap' }]);
+  assert.strictEqual(ctl.matches('db/migrations/001.sql', ['migrations/']), 'migrations/');
+  assert.strictEqual(ctl.matches('package-lock.json', ['*.lock', 'package-lock.json']), 'package-lock.json');
+  assert.strictEqual(ctl.matches('yarn.lock', ['*.lock']), '*.lock');
+  assert.strictEqual(ctl.matches('src/app.js', ['migrations/', '*.lock']), null);
+  const sr = require('../src/features/stoprules'), job = {}, halts = [], logs = [];
+  const ev = detail => sr.hooks.event({ type: 'tool', data: { name: 'Edit', detail }, cwd: '/r', home: '/r', job, cfg: { stopOn: ['migrations/'] }, log: e => logs.push(e), halt: p => halts.push(p) });
+  ev('/r/src/a.js'); ev('/r/db/migrations/1.sql'); ev('/r/db/migrations/1.sql');
+  assert.strictEqual(halts.length, 1, 'stops once; resume allows that path');
+  assert.match(logs[0].text, /db\/migrations\/1\.sql, which your stop rule "migrations\/" protects/);
+});

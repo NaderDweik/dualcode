@@ -178,7 +178,7 @@ test('session: tasks, chat mode, slash commands and leaving', async () => {
   assert.match(out.text, /Welcome to DualCode/);
   assert.match(out.text, /v\d+\.\d+\.\d+/);
   assert.match(out.text, /● Claude Code  haiku/);
-  assert.match(out.text, /\/approve\s+Build the plan that is waiting/);
+  assert.match(out.text, /\/approve \[1,3\]\s+Build the plan that is waiting/);
   assert.match(out.text, /\/usage\s+Plan usage for every account/);
   assert.match(out.text, /shift\+tab\s+switch mode/);
   assert.match(out.text, /╭─+╮/);

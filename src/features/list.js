@@ -26,6 +26,7 @@ module.exports = {
   'recipes': require('./recipes.js'),
   'review': require('./review.js'),
   'steer': require('./steer.js'),
+  'stoprules': require('./stoprules.js'),
   'timeline': require('./timeline.js'),
   'tokens': require('./tokens.js'),
   'toolservers': require('./toolservers.js'),

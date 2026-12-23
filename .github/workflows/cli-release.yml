@@ -69,6 +69,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Compress
+        working-directory: dist
+        # Raw binaries stay for older versions' `dualcode update`; new installs and updates take the .xz or .gz.
+        run: |
+          for f in dualcode-*; do
+            gzip -9 -k "$f"
+            case "$f" in *.exe) ;; *) xz -6 -T0 -k "$f" ;; esac
+          done
+          ls -la
       - name: Checksums
         working-directory: dist
         run: sha256sum dualcode-* > SHA256SUMS && cat SHA256SUMS

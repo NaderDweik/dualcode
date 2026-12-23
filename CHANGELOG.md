@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Smaller downloads for the terminal app: about 58 MB instead of 161 MB. Releases now carry `.xz` and `.gz` copies; the installers and `dualcode update` take the smallest one this machine can unpack, check its SHA-256, then unpack it. The raw binaries stay, so older versions still update.
+- The Windows installer no longer shows the PowerShell progress bar, which made the download many times slower.
+
 ## 1.2.0
 
 The terminal app comes alive.

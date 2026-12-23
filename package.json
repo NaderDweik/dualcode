@@ -2,7 +2,7 @@
   "name": "dualcode",
   "displayName": "DualCode",
   "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team, in your terminal or your editor: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {

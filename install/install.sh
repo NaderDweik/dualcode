@@ -36,13 +36,25 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 printf '%sDownloading DualCode for %s-%s…%s\n' "$gray" "$os" "$arch" "$reset"
-curl -fsSL "$base/$name" -o "$tmp/$name" || fail "No DualCode build for $os-$arch was found at $base. The terminal version may not be released yet."
-curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "Could not download SHA256SUMS to check the binary."
+curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "No DualCode build for $os-$arch was found at $base. The terminal version may not be released yet."
+# The smallest file this machine can unpack: .xz (about 60 MB), then .gz, then the raw binary (about 160 MB).
+file=""
+for ext in xz gz ""; do
+  f="$name${ext:+.$ext}"
+  case "$ext" in xz) command -v xz >/dev/null || continue ;; gz) command -v gzip >/dev/null || continue ;; esac
+  grep -q " \*\{0,1\}$f\$" "$tmp/SHA256SUMS" || continue
+  curl -fSL --progress-bar "$base/$f" -o "$tmp/$f" && { file="$f"; break; }
+done
+[ -n "$file" ] || fail "No DualCode build for $os-$arch was found at $base."
 
-want="$(awk -v f="$name" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")"
-if command -v sha256sum >/dev/null; then got="$(sha256sum "$tmp/$name" | awk '{print $1}')"
-else got="$(shasum -a 256 "$tmp/$name" | awk '{print $1}')"; fi
+want="$(awk -v f="$file" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")"
+if command -v sha256sum >/dev/null; then got="$(sha256sum "$tmp/$file" | awk '{print $1}')"
+else got="$(shasum -a 256 "$tmp/$file" | awk '{print $1}')"; fi
 [ -n "$want" ] && [ "$want" = "$got" ] || fail "The download does not match its checksum. Nothing was installed."
+case "$file" in
+  *.xz) xz -d "$tmp/$file" || fail "Could not unpack the download." ;;
+  *.gz) gzip -d "$tmp/$file" || fail "Could not unpack the download." ;;
+esac
 
 mkdir -p "$DIR"
 mv "$tmp/$name" "$DIR/dualcode"

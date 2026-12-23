@@ -148,6 +148,17 @@ test('update: picks the asset, checks the checksum, swaps the file', async () =>
   await assert.rejects(update({ current: '1.1.0', exe, platform: 'linux', arch: 'x64', fetch }), /checksum/);
   assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'old', 'a bad download changes nothing');
   assert.match((await update({ current: '9.0.0', exe, platform: 'linux', arch: 'x64', fetch })).message, /newest/);
+  // A compressed copy is preferred, checked as downloaded, then unpacked.
+  const { pick, unpack } = require('../src/cli/update');
+  const gz = require('node:zlib').gzipSync(body);
+  files['/rel'].assets.push({ name: 'dualcode-linux-x64.gz', browser_download_url: '/gz' }); files['/gz'] = gz;
+  files['/sums'] = require('node:crypto').createHash('sha256').update(gz).digest('hex') + '  dualcode-linux-x64.gz\n';
+  fs.writeFileSync(exe, 'old');
+  assert.strictEqual(pick(files['/rel'].assets, 'dualcode-linux-x64', false).ext, '.gz');
+  assert.strictEqual(pick([{ name: 'dualcode-linux-x64' }], 'dualcode-linux-x64', true).ext, '');
+  assert.ok((await update({ current: '1.1.0', exe, platform: 'linux', arch: 'x64', fetch })).updated);
+  assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'new binary');
+  assert.strictEqual(String(unpack(gz, '.gz')), 'new binary');
 });
 
 test('session: tasks, chat mode, slash commands and leaving', async () => {

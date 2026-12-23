@@ -396,3 +396,10 @@ test('platform: plugins, policy, lessons from reviews, monorepo hint, local firs
   assert.match(au.markdown(t), /## .* · done\n\n> fix it\n\n- \*\*work:\*\* cx/);
   fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(proj, { recursive: true, force: true });
 });
+
+test('the editor extension never needs src/cli (the vsix leaves it out)', () => {
+  const fs = require('node:fs'), path = require('node:path'), root = path.join(__dirname, '..');
+  const files = ['extension.js', ...fs.readdirSync(path.join(root, 'src'), { recursive: true }).filter(f => f.endsWith('.js') && !f.startsWith('cli')).map(f => path.join('src', f))];
+  const bad = files.filter(f => /require\(\s*['"](?:\.\.?\/)+(?:src\/)?cli\//.test(fs.readFileSync(path.join(root, f), 'utf8')));
+  assert.deepStrictEqual(bad, []);
+});

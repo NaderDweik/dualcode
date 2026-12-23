@@ -70,15 +70,7 @@ function why(entries = [], label = id => id) {
 }
 
 // Stop rules: paths a step may not edit without you (cfg.stopOn: ["migrations/", "*.lock", ".github/"]).
-function matches(file, rules = []) {
-  const f = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  return rules.find(r => {
-    const g = String(r).replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!g) return false;
-    if (g.endsWith('/')) return f.startsWith(g) || f.includes('/' + g);
-    if (g.includes('*')) return new RegExp('(^|/)' + g.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*') + '$').test(f);
-    return f === g || f.endsWith('/' + g);
-  }) || null;
-}
+// The path rules live with the stop-rules feature, which the editor extension loads too.
+const { matches } = require('../features/stoprules');
 
 module.exports = { pickList, keep, toText, fromText, editInEditor, why, matches };

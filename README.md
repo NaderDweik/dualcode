@@ -63,11 +63,68 @@ In a session, the same keys as Claude Code work:
 | Esc | close the agent view, then interrupt a running task (`/resume` picks a conversation to continue) |
 | `\` Enter, Alt+Enter | new line; pastes stay one message |
 
+### Git, review and CI from the terminal
+
+| | |
+|---|---|
+| `/diff` · `/open` | the last task's changes as coloured hunks; open those files in your editor |
+| `/commit` · `/commit split` | commit the last task, one commit per package with a message from its goal |
+| `/pr [title]` | push a `dualcode/…` branch and open a draft PR with the report as its body (asks first) |
+| `/review [PR]` | review the working tree or a GitHub PR |
+| `/resolve` · `/changelog` | settle merge conflicts; write release notes from the commits since the last tag |
+| `dualcode ci` · `/hook` | review the branch against its base and exit 1 on a FAIL verdict, for CI or a pre-push hook (`/hook` installs it; `DUALCODE_SKIP=1` skips it once) |
+| `/card` · `/badge` | a markdown summary of the last task for a PR or a chat; the "Built with DualCode" README badge |
+
+### You stay in control
+
+| | |
+|---|---|
+| `/approve 1,3` · `/edit` · `/mine 2` | build only some packages; edit the plan in `$EDITOR`; take a package yourself |
+| `/why <file>` | which package changed a file, and why |
+| `/pause` · `/resume` | stop the run now; continue later from the saved steps |
+| `/queue <task>` · `dualcode queue` | line up tasks; when every plan is full the queue waits for the next reset and carries on (leave it overnight) |
+| `--budget 400k` · `/budget` | stop a task once it has used that many tokens |
+| `stopOn` | paths the team must ask about before editing (`["migrations/", "*.lock"]`) |
+| `dualcode watch` · `/tmux` · `/tab` | follow a run from a second terminal or a tmux split; open another session |
+
+### Reports you can trust
+
+Every finished task ends with a confidence line: high, medium or low, and why. Behind it, with no extra model calls:
+
+- **Secrets and made-up imports** in the new lines are flagged to the reviewer and shown in red in the report.
+- **New tests are proved**: they run against the old code in a scratch worktree. Tests that pass there do not test the change, and the reviewer is told.
+- **Regression watch**: with two or more packages, the checks run again on the finished tree.
+- **Cross-vendor review**: a different vendor reviews the builder's work when one is connected.
+- **Track record**: each model's first-try pass rate per kind of work steers routing once it has 4 or more steps. **Lessons**: a review that sends work back is remembered for later build steps in the same project.
+- **Loop breaker**: a command that fails the same way three times restarts the step with a note instead of burning tokens.
+
+### Faster and cheaper
+
+- Small tasks skip the plan (fast path); questions get a lean read-only answer (about 12k tokens instead of 57k).
+- Checks run only the tests that touch the change (`node --test`, Jest, Vitest, pytest); the full suite runs once at the end.
+- The finish card shows what the task would have cost at API prices, and how much routing saved against running every step on Opus. `/stats` keeps the total.
+- `/usage` forecasts each window ("at this pace full in 9h, 2 days before it resets"); a task start warns when a plan is running ahead of pace.
+- An overloaded or unreachable provider is rested for 5 minutes while its steps go to another vendor.
+- `"localFirst": true` sends read-only steps (reviews) to Ollama or LM Studio first.
+- `dualcode bench` shows where the time goes on your machine.
+
+### More ways in
+
+```sh
+dualcode demo                      # a 30-second tour of a team task, no sign-in, no model calls
+dualcode demo --cast demo.cast     # the same tour as an asciinema recording
+dualcode dashboard                 # your numbers as a local web page
+dualcode audit --since 2026-12-01  # every task in this folder as markdown (--json for JSON lines)
+dualcode mcp                       # DualCode as an MCP server for Claude Desktop, Cursor, Zed or another agent
+```
+
+A Neovim plugin is in [`extras/nvim`](extras/nvim): `:DualCode` opens the session in a split, `:'<,'>DualCodeAsk` sends the selection. Plugins, team policies, the MCP server and the eval suite are described in [docs/PLATFORM.md](docs/PLATFORM.md).
+
 Small talk like "hi" is answered by the cheapest Claude model with no tools loaded (about 1k tokens). Questions get one model's answer; tasks go to the team.
 
 It reads the team from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and from `~/.dualcode/settings.json`, so a team set up in the editor works unchanged. Ctrl-C stops after the current step is saved; `dualcode resume` picks it up. When every plan is full, it waits for the reset and continues by itself.
 
-A project's own `.vscode/settings.json` can tune a run (eco level, rules, parallelism) but cannot change which commands DualCode starts: profiles, MCP servers and allowed tools come from your user settings only.
+A project's own `.vscode/settings.json` or `.dualcode/settings.json` can tune a run (eco level, rules, parallelism, `stopOn`) but cannot change which commands DualCode starts: profiles, MCP servers and allowed tools come from your user settings only.
 
 <img src="https://raw.githubusercontent.com/NaderDweik/dualcode/main/docs/showcase/terminal-office.png" alt="/office: every model at its desk, passing the work along as it happens" width="100%">
 

@@ -1,3 +1,32 @@
+# DualCode 1.3.0 — 87 product ideas (GOAT run, 2026-12-24, built, tests 390/390, not released)
+
+Goal: all 100 ideas except 38 59 74 75 76 80 83 84 86 87 88 89 99 (they need money, accounts or human work). Local commits only; nothing pushed or published.
+
+| Wave | What | State |
+|---|---|---|
+| W1 tokens | fast path, lean ask, budget, saved-you line, tokens by model, estimate, loop breaker, tidy reports | done |
+| W2 git | /commit split, /pr, /review PR, dualcode ci, pre-push /hook, /resolve, /changelog | done |
+| W3 trust | secrets + made-up imports, test proofs, regression watch, confidence, file reasons, cross-vendor, track record | done |
+| W4 control | /approve some, /edit plan, /mine, /why, /pause, stopOn, dualcode watch, /tmux, token meter | done |
+| W5 accounts | /queue + dualcode queue (waits for resets), sign-in preflight, pace warning, /usage forecast, outage fallback, .dualcode/settings.json | done |
+| W6 terminal | OSC 8 links, /diff, Ctrl+K palette, --screen-reader, /tab | done |
+| W7 speed | test impact, warm CLIs, dualcode bench | done |
+| W8 growth | dualcode mcp, demo + --cast, dashboard, /card, /badge, /open, Neovim plugin | done |
+| W9 platform | plugins, policy.json, lessons, monorepo, incremental repo map, localFirst, dualcode audit, npm run eval | done |
+
+Decisions
+- Skipped 11 (speculative execution) and 19 (streamed plan): both spend extra tokens, which works against the main goal of this release.
+- Skipped 6 (shared reads): the repo map and project memory already give every step the same context; nothing concrete left to build.
+- Project plugins run code, so they load only when `projectPlugins` is true in user settings (it is not a workspace-safe key).
+- policy.json only tightens settings, so it is read from any folder.
+- The outage fallback counts a status code only next to HTTP/status/code/error, so a stack trace with line 503 is not an outage.
+- Test impact falls back to the full command when a config file changed or no related test is found. The regression watch reruns the full suite after a narrowed check.
+- The eval suite was written but not run: it uses the user's plans.
+
+Left for the user: push, release, Marketplace upload, live try of `dualcode ci`, `dualcode mcp` in a real client, and `npm run eval`.
+
+---
+
 # DualCode 1.2.0 — 9 features (GOAT run, 2026-12-23, built, tests 369/369, not released)
 
 Goal: Aura, group chat, boss fight, pixel pet, The Office, /replay + .cast, /map, sound, /race. Then docs, tests, 1.2.0. No commit/push/publish.

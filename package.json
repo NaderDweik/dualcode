@@ -2,7 +2,7 @@
   "name": "dualcode",
   "displayName": "DualCode",
   "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team, in your terminal or your editor: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {
@@ -572,6 +572,89 @@
           "type": "boolean",
           "default": true,
           "description": "Run parallel packages in separate git worktrees and merge each result back, so workers never edit the same working tree at once."
+        },
+        "dualcode.fastPath": {
+          "type": "boolean",
+          "default": true,
+          "description": "Small, clear tasks skip the lead's plan and final pass: one package, a light builder and a review."
+        },
+        "dualcode.leanAsk": {
+          "type": "boolean",
+          "default": true,
+          "description": "Questions get a read-only answer with only Read, Grep and Glob loaded (about a fifth of the tokens)."
+        },
+        "dualcode.taskBudget": {
+          "type": "string",
+          "default": "",
+          "description": "Stop a task once it has used this many tokens, for example 400k or 1.5m. Empty means no limit."
+        },
+        "dualcode.loopBreak": {
+          "type": "boolean",
+          "default": true,
+          "description": "Restart a step with a note when a command fails the same way three times."
+        },
+        "dualcode.trustChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Flag secrets and imports of packages that are not installed in the new lines, for the reviewer and the report."
+        },
+        "dualcode.proveTests": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run new tests against the old code in a scratch worktree; tests that still pass there do not test the change."
+        },
+        "dualcode.regressionWatch": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a task had several packages, run the checks again on the finished tree."
+        },
+        "dualcode.crossReview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prefer a reviewer from a different vendor than the model that built the package."
+        },
+        "dualcode.trackRecord": {
+          "type": "boolean",
+          "default": true,
+          "description": "Steer routing by each model's first-try pass rate on each kind of work (after 4 steps)."
+        },
+        "dualcode.learnFromReviews": {
+          "type": "boolean",
+          "default": true,
+          "description": "Remember why reviews sent work back in this project and tell later build steps."
+        },
+        "dualcode.testImpact": {
+          "type": "boolean",
+          "default": true,
+          "description": "Checks after a build step run only the tests that touch the change; the full suite runs at the end."
+        },
+        "dualcode.pacing": {
+          "type": "boolean",
+          "default": true,
+          "description": "At task start, warn when a plan window is being used faster than it resets."
+        },
+        "dualcode.monorepo": {
+          "type": "boolean",
+          "default": true,
+          "description": "Tell the planner about workspace packages so each check stays scoped to one package."
+        },
+        "dualcode.localFirst": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send read-only steps such as reviews to a local model (Ollama, LM Studio) first."
+        },
+        "dualcode.stopOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Paths the team must ask about before editing: a folder (migrations/), a glob (*.lock) or a file."
+        },
+        "dualcode.projectPlugins": {
+          "type": "boolean",
+          "default": false,
+          "description": "Load plugins from a project's .dualcode/plugins folder. They run code, so turn this on only for projects you trust. Read from user settings only."
         },
         "dualcode.approvePlan": {
           "type": "boolean",

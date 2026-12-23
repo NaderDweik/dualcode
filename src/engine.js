@@ -12,7 +12,9 @@ const { createDuel } = require('./duel');
 const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord, excludeRunFiles } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
-const OUTAGE = /\b(overloaded|529|503|502|service unavailable|bad gateway|internal server error|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed)\b/i;
+// Provider trouble, not a problem with the task: overloaded, 5xx gateways, network drops. Status codes count only next to
+// a word that says so, so a stack trace mentioning line 503 is not an outage.
+const OUTAGE = /\b(?:overloaded(?:_error)?|service unavailable|bad gateway|internal server error|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed)\b|\b(?:HTTP|status|code|error)\W{0,3}(?:500|502|503|529)\b/i;
 const LOG_LIMIT = 300;
 
 function createEngine(deps) {

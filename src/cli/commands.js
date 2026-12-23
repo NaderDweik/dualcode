@@ -351,7 +351,7 @@ const COMMANDS = [
     const q = require('./queue'), c = ctx.c, a = String(arg || '').trim();
     if (/^clear$/i.test(a)) { q.clear(ctx.store, ctx.cwd); ctx.print([c.gray('  Queue cleared.')]); return; }
     if (/^(run|start|go)$/i.test(a)) {
-      const n = await q.runAll({ store: ctx.store, cwd: ctx.cwd, engine: ctx.engine, exec: t => ctx.exec('run', t), say: l => ctx.print(l.map(x => c.gray('  ' + x))) });
+      const n = await q.runAll({ store: ctx.store, cwd: ctx.cwd, engine: ctx.engine, exec: t => ctx.exec(tui.intent(t) === 'task' ? 'run' : 'chat', t), say: l => ctx.print(l.map(x => c.gray('  ' + x))) });
       ctx.print([c.gray('  Queue done: ' + n + ' task' + (n === 1 ? '' : 's') + ' ran.')]);
       return;
     }
@@ -395,12 +395,13 @@ const COMMANDS = [
   { name: 'tab', args: '[folder]', group: 'Session', desc: 'Open another DualCode session (tmux window or a new terminal tab)', run: (ctx, arg) => {
     const c = ctx.c, path = require('node:path'), dir = path.resolve(ctx.cwd, String(arg || '').trim() || '.');
     if (!require('node:fs').existsSync(dir)) { ctx.print([c.red('  ✖ No such folder: ' + dir)]); return; }
-    const me = process.execPath + (process.env.DUALCODE_SELF ? '' : ' ' + JSON.stringify(require.main?.filename || ''));
+    const argv = [process.execPath, require.main?.filename || path.join(__dirname, '..', '..', 'bin', 'dualcode.js')];
+    const sh = argv.map(x => "'" + x.replace(/'/g, "'\\''") + "'").join(' ');
     const cp = require('node:child_process');
-    const tries = process.env.TMUX ? [['tmux', ['new-window', '-c', dir, me]]]
-      : process.env.KITTY_WINDOW_ID ? [['kitty', ['@', 'launch', '--type=tab', '--cwd', dir, ...me.split(' ')]]]
-      : process.env.WT_SESSION ? [['wt.exe', ['-w', '0', 'nt', '-d', dir, ...me.split(' ')]]]
-      : process.env.VTE_VERSION ? [['gnome-terminal', ['--tab', '--working-directory=' + dir, '--', ...me.split(' ')]]] : [];
+    const tries = process.env.TMUX ? [['tmux', ['new-window', '-c', dir, sh]]]
+      : process.env.KITTY_WINDOW_ID ? [['kitty', ['@', 'launch', '--type=tab', '--cwd', dir, ...argv]]]
+      : process.env.WT_SESSION ? [['wt.exe', ['-w', '0', 'nt', '-d', dir, ...argv]]]
+      : process.env.VTE_VERSION ? [['gnome-terminal', ['--tab', '--working-directory=' + dir, '--', ...argv]]] : [];
     for (const [bin, args] of tries) { const r = cp.spawnSync(bin, args, { stdio: 'ignore' }); if (!r.error && !r.status) { ctx.print([c.green('  ✔ New session in ' + dir)]); return; } }
     ctx.print([c.gray('  Open a new terminal tab and run ') + c.accent('dualcode') + c.gray(' in ' + dir + '. Each folder keeps its own session.')]);
   } },

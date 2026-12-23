@@ -607,7 +607,7 @@ async function main(argv, io = {}, deps = {}) {
     // `dualcode queue`: run every queued task, waiting for resets in between (leave it running overnight).
     if (cmd === 'queue') {
       const q = require('./queue');
-      const n = await q.runAll({ store: global, cwd, engine, exec: t => exec('run', t), say: l => print(l.map(x => c.gray(x))) });
+      const n = await q.runAll({ store: global, cwd, engine, exec: t => exec(tui.intent(t) === 'task' ? 'run' : 'chat', t), say: l => print(l.map(x => c.gray(x))) });
       print([c.gray('Queue done: ' + n + ' task' + (n === 1 ? '' : 's') + ' ran.')]);
       return finish(0);
     }
@@ -1062,7 +1062,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const readOne = io.readEntry
     ? () => io.readEntry({ stdin, stdout, c }, c.accent('❯ '), history)
     : () => editor.prompt({
-      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, scene: vibeLines, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
+      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, palette: true, scene: vibeLines, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
       decorate: m => ({
         prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',

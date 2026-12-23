@@ -201,7 +201,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
 // Runs one prompt on a TTY. opts.decorate(model) gives { prompt, accent, status, right, hint, placeholder } per redraw.
 // Resolves with the press() result that ended it: { submit }, { interrupt }, { eof }; { mode } and { clear } call
 // opts.onMode / opts.onClear and keep reading.
-function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false, shake = false, scene = null, aura = 0 }) {
+function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false, palette = false, shake = false, scene = null, aura = 0 }) {
   return new Promise(resolve => {
     const { m, press } = createModel({ history, suggest });
     let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '', items = [], boxTop = 0, mouseOn = false;
@@ -321,6 +321,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
         if (!r) continue;
         if (r.mode) { onMode(); continue; }
         if (r.clear) { wipe(); drawn = { rows: 0, caretRow: 0 }; onClear(); continue; }
+        if (r.palette && (escCancels || !palette)) continue; // only the main prompt opens the palette
         return finish(r);
       }
       draw();

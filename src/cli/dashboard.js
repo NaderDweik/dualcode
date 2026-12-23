@@ -19,7 +19,7 @@ function data(store, now = Date.now()) {
   const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - start.getDay() - 7 * 15);
   for (let w = 0; w < 16; w++) {
     const col = [];
-    for (let d = 0; d < 7; d++) { const x = new Date(start); x.setDate(start.getDate() + w * 7 + d); const key = x.toISOString().slice(0, 10); col.push({ key, on: days.has(key), future: x.getTime() > now }); }
+    for (let d = 0; d < 7; d++) { const x = new Date(start); x.setDate(start.getDate() + w * 7 + d); const key = x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); col.push({ key, on: days.has(key), future: x.getTime() > now }); }
     weeks.push(col);
   }
   return { p, saved, byModel, weeks };

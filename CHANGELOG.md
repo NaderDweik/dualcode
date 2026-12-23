@@ -1,5 +1,62 @@
 # Changelog
 
+## 1.3.0
+
+Spend less, trust the report, and run DualCode from anywhere.
+
+**Spend less**
+- **Fast path**: a small, clear task skips the plan and the final pass. A one-line fix went from about 360k tokens to about 60k.
+- **Lean answers**: questions get a read-only model with only Read, Grep and Glob loaded, about 12k tokens instead of 57k.
+- **Token budget**: `--budget 400k`, `/budget` or the `taskBudget` setting stops a task at a limit.
+- **What it saved**: the finish card shows the task's cost at API prices and what it would have cost on Opus for every step. `/stats` keeps the total. Your own prices go in `prices`.
+- **Test impact**: checks run only the tests that touch the change (node --test, Jest, Vitest, pytest). The full suite still runs at the end.
+- **Loop breaker**: a command that fails the same way three times restarts the step with a note.
+- **Forecasts**: `/usage` says when each window will be full at this pace. A task start warns when a plan is running ahead, and when a team member is signed out.
+- **Outage fallback**: an overloaded or unreachable provider rests for 5 minutes while its steps go to another vendor.
+- **Local first** (`localFirst`, off by default): reviews go to Ollama or LM Studio first.
+- The coding CLIs are warmed when a session opens, so the first message starts faster. `dualcode bench` shows where the time goes.
+
+**Trust the report**
+- A **confidence line** ends every report: high, medium or low, and why.
+- **Secrets and made-up imports** in new lines are flagged to the reviewer and shown in red.
+- **New tests are proved** against the old code. Tests that pass there do not test the change.
+- **Regression watch**: with several packages, the checks run again on the finished tree.
+- **Cross-vendor review**: a different vendor reviews the builder's work.
+- **Track record**: each model's first-try pass rate per kind of work steers routing.
+- **Lessons**: when a review sends work back, the reason is remembered for later build steps in the same project.
+- Each changed file in the report says which package changed it. `/why <file>` explains one file.
+
+**Git and CI**
+- `/diff`, `/open`, `/commit` (or `/commit split`, one commit per package), `/pr` (a draft PR with the report), `/review [PR]`, `/resolve`, `/changelog`.
+- `dualcode ci` reviews a branch against its base and exits 1 on FAIL. `/hook` installs it as a pre-push hook.
+- `/card` copies a markdown summary of the task. `/badge` gives you the README badge.
+
+**Control**
+- `/approve 1,3` builds only some packages. `/edit` opens the plan in `$EDITOR`. `/mine 2` takes a package yourself. `/pause` stops the run.
+- `stopOn`: paths the team must ask about before editing.
+- `/queue <task>` and `dualcode queue` run tasks one after another and wait for plan resets in between.
+- `dualcode watch`, `/tmux` and `/tab` let you follow a run or open another session.
+
+**Terminal**
+- Paths in reports are clickable in terminals that support links (iTerm2, WezTerm, kitty, GNOME Terminal, Windows Terminal, Konsole).
+- Ctrl+K on an empty prompt opens every command, filtered as you type.
+- `--screen-reader` (or `screenReader`) prints plain lines with no redraws or animation.
+- A live token count appears in the status line.
+
+**New ways in**
+- `dualcode mcp` runs DualCode as an MCP server for Claude Desktop, Cursor, Zed or another agent.
+- `dualcode demo` is a 30-second tour of a team task with no sign-in. `--cast` saves it as an asciinema recording.
+- `dualcode dashboard` shows your numbers as a local web page. `dualcode audit` exports the task history as markdown or JSON lines.
+- A Neovim plugin is in `extras/nvim`.
+
+**Platform** (see docs/PLATFORM.md)
+- **Plugins** in `~/.dualcode/plugins`, using the same hook points as the built-in features. A project's own plugins load only if you turn them on in your user settings.
+- **Team policy**: a committed `.dualcode/policy.json` can only make DualCode stricter. It sets paths that need asking, a token cap, allowed CLIs, required checks and plan approval.
+- Per-folder settings can also live in `.dualcode/settings.json`.
+- **Monorepo**-aware plans, with package-scoped checks for npm, yarn, pnpm, Cargo and Go workspaces.
+- The repo map re-reads only the files that changed between commits.
+- `npm run eval`: small tasks with checks that decide pass or fail by themselves, to compare runs.
+
 ## 1.2.4
 
 - Fast downloads: each release is mirrored on Cloudflare in 20 MB parts. `/update`, `dualcode update` and the install scripts take the mirror first (in some places 50 times faster than GitHub), check the SHA-256 of the whole file, and fall back to GitHub if the mirror is missing or fails.

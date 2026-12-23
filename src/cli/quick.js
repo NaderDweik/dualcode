@@ -15,6 +15,7 @@ const ASK = 'You are DualCode, answering a question about the project in {cwd}. 
   'before you answer; never guess at code you have not read. Answer directly and briefly in plain words. Name files as path:line. ' +
   'Say how you know (read the code, or inferred). You cannot change files here: if the user wants a change, say they can ask for it as a task.';
 const ASK_TOOLS = 'Read,Grep,Glob';
+const { STYLES } = require('../playbook');
 const RANK = m => (/haiku/i.test(m) ? 0 : /sonnet/i.test(m) ? 1 : /opus/i.test(m) ? 3 : 2);
 
 // The cheapest signed-in Claude Code profile that is not resting after a plan limit.
@@ -24,14 +25,15 @@ function pickProfile(profiles, accounts = {}, kind = 'small') {
     .sort((a, b) => rank(a.model || a.id) - rank(b.model || b.id))[0] || null;
 }
 
-function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = () => {}, signal, spawn = cp.spawn }) {
+function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = () => {}, signal, spawn = cp.spawn, style = '', effort = '' }) {
   const { findCli, envFor } = require('../profiles');
   const bin = findCli(profile.command || 'claude');
   if (!bin) return Promise.resolve(null);
   const convo = recent.slice(-6).map(m => (m.role === 'user' ? 'User: ' : 'You: ') + m.text).join('\n');
   const prompt = (convo ? 'Earlier in this session:\n' + convo + '\n\nUser now: ' : '') + text;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-    '--model', profile.model || 'haiku', '--tools', kind === 'ask' ? ASK_TOOLS : '', '--system-prompt', (kind === 'ask' ? ASK : SYSTEM).replace('{cwd}', cwd),
+    '--model', profile.model || 'haiku', '--tools', kind === 'ask' ? ASK_TOOLS : '', '--system-prompt', (kind === 'ask' ? ASK + (STYLES[style] ? ' ' + STYLES[style] : '') : SYSTEM).replace('{cwd}', cwd),
+    ...(kind === 'ask' && ['high', 'xhigh', 'max', 'low'].includes(effort) ? ['--effort', effort] : []),
     ...(kind === 'ask' ? ['--allowedTools', ASK_TOOLS, '--permission-mode', 'default'] : []),
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disable-slash-commands', '--no-session-persistence'];
   return new Promise(resolve => {

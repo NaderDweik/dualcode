@@ -29,6 +29,8 @@ function buildSettings(get, { trusted = true } = {}) {
     isolateParallel: c.get('isolateParallel') !== false,
     approvePlan: !!c.get('approvePlan'),
     autoResume: c.get('autoResume') !== false,
+    answerStyle: ['concise', 'explanatory', 'learning'].includes(c.get('answerStyle')) ? c.get('answerStyle') : 'normal',
+    reuseSessions: c.get('reuseSessions') !== false,
     eco: c.get('eco') || 'balanced',
     runChecks: trusted && c.get('runChecks') !== false,
     mcpForRoles: c.get('mcpForRoles'),

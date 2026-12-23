@@ -579,3 +579,41 @@ test('disabled or unsupported checks keep the original work and review path', as
     assert.doesNotMatch(s.calls[2].prompt, /DualCode ran/);
   }
 });
+
+test('a package sent back by the review continues the builder\'s own session with a short fix prompt', async () => {
+  const s = scripted({
+    work: n => ok({ report: 'Built.' }, { touched: true, sessionId: 'build-' + n, contextTokens: 30000 }),
+    review: n => (n === 1 ? ok({ pass: false, evidence: 'The parser drops the last token.' }) : null)
+  });
+  const { engine } = setup({ run: s.run, cfg: { eco: 'max' } });
+  await engine.launch('/w', { type: 'run', prompt: 'Ship v2', mode: 'workflow', preference: 'auto' });
+  const works = s.calls.filter(c => c.phase === 'work');
+  const retry = works.find(c => c.session);
+  assert.ok(retry, 'one build continued a session');
+  assert.equal(retry.session, 'build-1');
+  assert.match(retry.prompt, /drops the last token/);
+  assert.ok(retry.prompt.length < 2500, 'the fix prompt is short: ' + retry.prompt.length);
+  assert.ok(engine.log('/w').some(e => e.kind === 'route' && /continues its own session/.test(e.text)));
+  assert.equal(engine.view('/w').job.workflow.phase, 'done');
+});
+
+test('a fix with reuseSessions off starts fresh with the full prompt', async () => {
+  const s = scripted({
+    work: n => ok({ report: 'Built.' }, { touched: true, sessionId: 'build-' + n }),
+    review: n => (n === 1 ? ok({ pass: false, evidence: 'Broken.' }) : null)
+  });
+  const { engine } = setup({ run: s.run, cfg: { eco: 'max', reuseSessions: false } });
+  await engine.launch('/w', { type: 'run', prompt: 'Ship v2', mode: 'workflow', preference: 'auto' });
+  assert.ok(s.calls.filter(c => c.phase === 'work').every(c => !c.session));
+});
+
+test('think hard / ultrathink raise the effort, snapped to the model', () => {
+  const think = require('../src/features/think');
+  assert.equal(think.wanted('please ultrathink about the cache'), 'max');
+  assert.equal(think.wanted('think hard about this bug'), 'high');
+  assert.equal(think.wanted('fix the navbar'), '');
+  const ctx = { job: { goal: 'ultrathink: why does the build fail' }, profile: { id: 'o', cli: 'claude', model: 'opus' } };
+  think.hooks.route(ctx);
+  assert.equal(ctx.profile.effort, 'max');
+  assert.match(ctx.note, /think harder/);
+});

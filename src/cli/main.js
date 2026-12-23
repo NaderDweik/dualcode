@@ -164,6 +164,7 @@ async function main(argv, io = {}, deps = {}) {
     if (flags.eco) s.eco = flags.eco;
     if (flags.approvePlan || overrides.approvePlan) s.approvePlan = true;
     if (overrides.eco) s.eco = overrides.eco;
+    if (overrides.style) s.answerStyle = overrides.style;
     // The model picked with /model, as a profile on the same account (same sign-in, usage and limits).
     const pk = overrides.pick, base = pk && (s.profiles.find(p => p.id === pk.base && p.account === pk.account) || s.profiles.find(p => p.account === pk.account && p.enabled));
     if (base) s.profiles = [...s.profiles, { ...base, id: CHAT_MODEL, label: pk.group + ' · ' + pk.label, model: pk.model || base.model, effort: pk.effort || '' }];
@@ -513,7 +514,7 @@ async function main(argv, io = {}, deps = {}) {
       }
     };
     let r = null;
-    try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, kind, onText: write }); }
+    try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, kind, onText: write, style: overrides.style || cfg.answerStyle, effort: require('../features/think').wanted(text) }); }
     finally { if (spin) { clearInterval(spin); if (!started) stderr.write('\r\x1b[2K'); } }
     if (!r) return null;
     if (!started) write(r.text);
@@ -796,6 +797,8 @@ const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "/connect" to add a pr
 async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI = null, fxRun = null }) {
   const editor = require('./editor'), commands = require('./commands');
   const state = { mode: flags.chat ? 'chat' : flags.team ? 'team' : flags.approvePlan ? 'plan' : 'auto', lead: '', eco: '' };
+  // /style lives in overrides so the quick answers (outside the session) see it too.
+  Object.defineProperty(state, 'style', { get: () => overrides.style || '', set: v => { overrides.style = v; }, enumerable: true });
   let armed = false, leaving = false, turn = 0, shakeNext = false;
   // The chat model from /model, remembered across sessions while its account is still set up.
   const saved = global?.get?.('cli.chatModel', null);
@@ -1002,7 +1005,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     else if (!quiet && g.gained && c.fx?.color) print([c.gray('  +' + g.gained + ' XP · ' + g.rank)]);
   };
   const run = async (what, text, opts = {}) => {
-    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, lead: state.lead, pick: state.pick, duel: !!opts.duel });
+    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, style: overrides.style, lead: state.lead, pick: state.pick, duel: !!opts.duel });
     const t0 = Date.now();
     const code = await whileRunning(() => exec(what, text));
     await fxRun?.after();

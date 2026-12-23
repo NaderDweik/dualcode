@@ -500,6 +500,17 @@ const COMMANDS = [
     ctx.save({ vibe: arg === 'auto' ? undefined : arg }); ctx.reload();
     ctx.print([c.green('  ✓ ') + 'Vibe: ' + c.bold(arg === 'auto' ? 'auto' : arg === 'off' ? 'off' : named(arg)) + c.gray(arg === 'auto' ? ' · today ' + named(today.id) : '')]);
   } },
+  { name: 'style', args: '[concise|normal|explanatory|learning]', group: 'Session', desc: 'How answers are written (like output styles)', run: async (ctx, arg) => {
+    const STY = [['concise', 'As short as the answer allows'], ['normal', 'Direct answers, the default'], ['explanatory', 'The answer and the why behind it'], ['learning', 'Teaches step by step, leaves small exercises']];
+    const now = ctx.state.style || ctx.cfg.answerStyle || 'normal';
+    if (!STY.some(([k]) => k === arg)) {
+      if (!interactive(ctx)) { ctx.print([ctx.c.gray('  Style is ' + now + '. /style concise, normal, explanatory or learning.')]); return; }
+      const got = await ask(ctx, { title: 'Answer style', verbs: { enter: 'choose' }, rows: STY.map(([k, d]) => ({ label: k, note: d, value: k, current: k === now })), hint: '"answerStyle" in settings keeps it' });
+      if (!got) return;
+      arg = got.row.value;
+    }
+    ctx.state.style = arg; ctx.print([ctx.c.green('  ✓ ') + 'Answers: ' + ctx.c.bold(arg) + ctx.c.gray(' for this session')]);
+  } },
   { name: 'eco', args: '[eco|balanced|max]', group: 'Session', desc: 'How much to spend on this session', run: async (ctx, arg) => {
     const now = ctx.cfg.eco;
     if (!ECO.some(([e]) => e === arg)) {

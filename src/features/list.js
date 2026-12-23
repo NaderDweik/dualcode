@@ -34,4 +34,5 @@ module.exports = {
   'tokens': require('./tokens.js'),
   'toolservers': require('./toolservers.js'),
   'tools': require('./tools.js'),
+  'think': require('./think.js'),
 };

@@ -21,7 +21,9 @@ function caps({ env = process.env, stream = process.stderr, setting = 'full', th
     : prog === 'iTerm.app' || prog === 'WezTerm' || env.LC_TERMINAL === 'iTerm2' ? 'iterm' : null;
   let light = theme === 'light';
   if (theme === 'auto' && env.COLORFGBG) { const bg = Number(String(env.COLORFGBG).split(';').pop()); light = bg === 7 || bg === 15; }
-  return { color, truecolor, depth: truecolor ? 24 : color ? 8 : 0, motion, images, light, theme };
+  // OSC 8 hyperlinks: terminals that open file:// links on click. VS Code's terminal already links path:line itself.
+  const links = color && !env.DUALCODE_NO_LINKS && prog !== 'vscode' && (['iTerm.app', 'WezTerm', 'ghostty', 'rio'].includes(prog) || !!env.KITTY_WINDOW_ID || !!env.WT_SESSION || Number(env.VTE_VERSION) >= 5000 || !!env.KONSOLE_VERSION);
+  return { color, truecolor, depth: truecolor ? 24 : color ? 8 : 0, motion, images, light, theme, links };
 }
 
 // ——— colour ———

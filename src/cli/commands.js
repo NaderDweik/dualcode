@@ -200,6 +200,21 @@ const COMMANDS = [
     ctx.overrides.message = { workflow: m.workflow };
     try { return await ctx.exec('run', m.prompt); } finally { delete ctx.overrides.message; }
   } },
+  { name: 'diff', args: '[file]', group: 'Git', desc: 'The changes the last task made, as coloured hunks', run: async (ctx, arg) => {
+    const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd)) || [...ctx.engine.log(ctx.cwd)].reverse().find(x => x.files?.length);
+    let files = (e?.files || []).map(f => f.path);
+    if (arg) files = files.filter(f => f === arg.trim() || f.endsWith('/' + arg.trim()));
+    if (!files.length) { ctx.print([c.gray(arg ? '  The last task did not change ' + arg + '.' : '  The last task changed no files.')]); return; }
+    const col = c.bold('x') !== 'x' ? '--color=always' : '--color=never', out = [];
+    for (const f of files.slice(0, 30)) {
+      const tracked = await g.git(ctx.cwd, ['ls-files', '--error-unmatch', '--', f]).then(() => true, () => false);
+      const d = tracked ? await g.git(ctx.cwd, ['diff', col, 'HEAD', '--', f]).catch(() => '')
+        : await new Promise(r => require('node:child_process').execFile('git', ['diff', col, '--no-index', '--', '/dev/null', f], { cwd: ctx.cwd, maxBuffer: 8 << 20 }, (_, o) => r(String(o || ''))));
+      out.push(...d.split('\n').filter(l => l !== ''));
+    }
+    const max = 600;
+    ctx.print(['', ...out.slice(0, max).map(l => '  ' + l), ...(out.length > max ? [c.gray('  … ' + (out.length - max) + ' more lines. /diff <file> shows one file.')] : []), '', c.gray('  /undo restores them all · /commit commits them'), '']);
+  } },
   { name: 'commit', args: '[split|message]', group: 'Git', desc: 'Commit what the last task changed (split: one commit per package)', run: async (ctx, arg) => {
     const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd));
     if (!e) { ctx.print([c.gray('  The last task has no changes to commit.')]); return; }
@@ -331,6 +346,18 @@ const COMMANDS = [
     if (!ctx.engine.isRunning?.()) { ctx.print([ctx.c.gray('  Nothing is running.')]); return; }
     ctx.engine.stop();
     ctx.print([ctx.c.gray('  Pausing. /resume continues; finished steps are kept.')]);
+  } },
+  { name: 'tab', args: '[folder]', group: 'Session', desc: 'Open another DualCode session (tmux window or a new terminal tab)', run: (ctx, arg) => {
+    const c = ctx.c, path = require('node:path'), dir = path.resolve(ctx.cwd, String(arg || '').trim() || '.');
+    if (!require('node:fs').existsSync(dir)) { ctx.print([c.red('  ✖ No such folder: ' + dir)]); return; }
+    const me = process.execPath + (process.env.DUALCODE_SELF ? '' : ' ' + JSON.stringify(require.main?.filename || ''));
+    const cp = require('node:child_process');
+    const tries = process.env.TMUX ? [['tmux', ['new-window', '-c', dir, me]]]
+      : process.env.KITTY_WINDOW_ID ? [['kitty', ['@', 'launch', '--type=tab', '--cwd', dir, ...me.split(' ')]]]
+      : process.env.WT_SESSION ? [['wt.exe', ['-w', '0', 'nt', '-d', dir, ...me.split(' ')]]]
+      : process.env.VTE_VERSION ? [['gnome-terminal', ['--tab', '--working-directory=' + dir, '--', ...me.split(' ')]]] : [];
+    for (const [bin, args] of tries) { const r = cp.spawnSync(bin, args, { stdio: 'ignore' }); if (!r.error && !r.status) { ctx.print([c.green('  ✔ New session in ' + dir)]); return; } }
+    ctx.print([c.gray('  Open a new terminal tab and run ') + c.accent('dualcode') + c.gray(' in ' + dir + '. Each folder keeps its own session.')]);
   } },
   { name: 'tmux', group: 'Session', desc: 'Watch this run live in a tmux pane beside you', run: ctx => {
     const c = ctx.c;
@@ -705,7 +732,7 @@ const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
   ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.

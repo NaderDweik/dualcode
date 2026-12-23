@@ -31,6 +31,7 @@ Options
   --team              Always run as a team task (plan, build, review)
   --approve-plan      Show the plan and ask before building
   --budget <tokens>   Stop the task once it has used this many tokens (100k, 1.5m)
+  --screen-reader     Plain output for screen readers: no redraws, no animation
   -v, --verbose       Also print tool calls and commands
   --json              Print log entries as JSON lines
   --no-color          Plain text
@@ -61,6 +62,7 @@ function parseArgs(argv) {
     else if (a === '-C' || a === '--cwd') flags.cwd = value();
     else if (a === '--eco') { flags.eco = value(); if (!['max', 'balanced', 'eco'].includes(flags.eco)) throw new Error('--eco is max, balanced or eco.'); }
     else if (a === '--lead') flags.lead = value();
+    else if (a === '--screen-reader') flags.screenReader = true;
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
     else rest.push(a);
   }
@@ -182,7 +184,10 @@ async function main(argv, io = {}, deps = {}) {
   const cliOf = new Map(cfg.profiles.map(p => [p.id, p.cli]));
   const tint = id => fx.tintOf(cliOf.get(id));
   const CLI_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', qwen: 'Qwen', lmstudio: 'LM Studio' };
-  const live = !!stderr.isTTY && !flags.json;
+  // Screen readers: plain lines in order, nothing redrawn in place, no motion (--screen-reader, "screenReader": true).
+  const screenReader = !!(flags.screenReader || conf.get('screenReader') || env.DUALCODE_SCREEN_READER);
+  if (screenReader) Object.assign(cap, { motion: 0, links: false });
+  const live = !!stderr.isTTY && !flags.json && !screenReader;
   const cols = () => Math.max(20, (stdout.columns || stderr.columns || 100));
   // The live panel is drawn on stderr below the log and redrawn in place; anything printed clears it first.
   // panelAt: the row of the block the cursor was left on (the last row, or the caret in the input box under the panel).
@@ -223,7 +228,7 @@ async function main(argv, io = {}, deps = {}) {
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
     if (live && (entry.kind === 'result' || entry.kind === 'blocked' || entry.kind === 'error') && !entry.quick) { try { require('./sound').play(entry.kind === 'result' ? 'done' : entry.kind, { store: global, dir }); } catch {} }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) setImmediate(() => { try { require('./replay').save(dir, engine.log(cwd)); } catch { /* a replay is a nice-to-have */ } });
-    const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, live, seen: renderSeen });
+    const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, links: cap.links ? cwd : '', live, seen: renderSeen });
     if (live && print.live) print.live(draw); else print(draw());
     if (entry.kind === 'result' && !entry.quick) fxRun.last = { entry, models: new Set([team.lead, ...[...team.step.values()].flatMap(st => [st.builder, st.reviewer])].filter(Boolean)).size };
     if (live && entry.kind === 'result' && !entry.quick) { print(finishCard(entry)); showImages(entry.files); celebrate = true; }
@@ -1022,6 +1027,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     const got = queued.length ? { line: queued.shift() } : await readOne();
     if (godNew) { godNew = false; await eggs.show({ stdin, stdout, print }, eggs.godFrames(c.fx, tui.frameWidth(cols()))); await levelUp({ kind: 'konami' }, true); }
     if (got.eof) { print([c.gray('  Bye.')]); return 0; }
+    if (got.palette) { queued.push('/help'); continue; } // ctrl+k: every command, type to filter
     if (got.interrupt) {
       if (got.had) { armed = false; continue; }
       if (armed) { print([c.gray('  Bye.')]); return 0; }

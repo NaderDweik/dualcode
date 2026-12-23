@@ -101,7 +101,7 @@ function createModel({ history = [], suggest = () => [] } = {}) {
       case 'home': m.caret = lineStart(); return null;
       case 'end': m.caret = lineEnd(); return null;
       case 'kill-start': set(m.text.slice(0, lineStart()) + m.text.slice(m.caret), lineStart()); return null;
-      case 'kill-end': set(m.text.slice(0, m.caret) + m.text.slice(lineEnd()), m.caret); return null;
+      case 'kill-end': if (!m.text) return { palette: true }; set(m.text.slice(0, m.caret) + m.text.slice(lineEnd()), m.caret); return null;
       case 'kill-word': { const before = m.text.slice(0, m.caret).replace(/\S+\s*$/, ''); set(before + m.text.slice(m.caret), before.length); return null; }
       case 'up': case 'down': {
         const dir = name === 'up' ? -1 : 1;

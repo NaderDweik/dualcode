@@ -2,7 +2,8 @@
 // Terminal drawing for the session: intent routing, markdown, the header card, the live team panel and the input box.
 // Pure string functions (no I/O) so they are tested directly; main.js does the writing.
 
-const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+// CSI styles and OSC strings (OSC 8 hyperlinks), which take no cells.
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const visible = s => String(s).replace(ANSI, '');
 // Display width: wide (CJK, emoji) characters take two cells.
 function width(s) {
@@ -17,8 +18,8 @@ function width(s) {
 function truncate(s, n) {
   if (width(s) <= n) return s;
   let out = '', w = 0;
-  for (const part of String(s).split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
-    if (/^\x1b\[/.test(part)) { out += part; continue; }
+  for (const part of String(s).split(/(\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/)) {
+    if (/^\x1b[\[\]]/.test(part)) { out += part; continue; }
     for (const ch of part) { const cw = width(ch); if (w + cw > n - 1) return out + '…\x1b[0m'; out += ch; w += cw; }
   }
   return out;

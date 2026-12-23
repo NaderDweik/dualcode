@@ -66,7 +66,24 @@ function dedupe(items) {
 // A long report in a live session shows its first lines; /report prints all of it.
 const FOLD = 14, FOLD_KEEP = 9;
 
-function renderEntry(e, { color = true, verbose = false, label = id => id, cols = 80, live = false, full = false, seen = null } = {}) {
+// path or path:line in a line of text → an OSC 8 link to the file, when the file exists under root.
+const PATHISH = /(^|[\s(`'"])((?:\.{0,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z0-9]{1,8})(?::(\d+))?(?=$|[\s),:;`'".])/g;
+function linkify(line, root) {
+  if (!root || line.includes('\x1b]8;')) return line;
+  const fs = require('node:fs'), path = require('node:path');
+  return line.replace(PATHISH, (all, pre, file, ln) => {
+    if (!file.includes('/') && !ln) return all;
+    const abs = path.resolve(root, file);
+    if (!abs.startsWith(path.resolve(root)) || !fs.existsSync(abs)) return all;
+    const url = 'file://' + encodeURI(abs) + (ln ? '#L' + ln : '');
+    return pre + '\x1b]8;;' + url + '\x07' + file + (ln ? ':' + ln : '') + '\x1b]8;;\x07';
+  });
+}
+function renderEntry(e, opts = {}) {
+  const out = renderPlain(e, opts);
+  return opts.links && ['result', 'blocked', 'agent', 'step', 'warn'].includes(e.kind) ? out.map(l => linkify(l, opts.links)) : out;
+}
+function renderPlain(e, { color = true, verbose = false, label = id => id, cols = 80, live = false, full = false, seen = null } = {}) {
   const c = palette(color);
   const { markdown } = require('./tui');
   switch (e.kind) {
@@ -151,4 +168,4 @@ function statusLine(view, tick, elapsed, { color = true } = {}) {
   return c.blue(FRAMES[tick % FRAMES.length]) + ' ' + bits.join(c.gray(' · '));
 }
 
-module.exports = { dedupe, renderEntry, statusLine, duration, palette, setTheme, THEME };
+module.exports = { dedupe, linkify, renderEntry, statusLine, duration, palette, setTheme, THEME };

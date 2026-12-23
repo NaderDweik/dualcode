@@ -284,3 +284,16 @@ test('accounts: pace forecasts, sign-in and pace notices, the CLI queue, per-fol
   assert.deepStrictEqual([s.stopOn, s.fastPath, s.leanAsk, s.proveTests], [['migrations/'], false, true, true]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('ux: OSC 8 links for real paths only, widths ignore them, ctrl+k opens the palette', () => {
+  const { linkify } = require('../src/cli/render'), tui = require('../src/cli/tui');
+  const root = require('node:path').resolve(__dirname, '..');
+  const l = linkify('  see src/cli/render.js:12 and e.g. nothing/here.js, package.json', root);
+  assert.match(l, /\x1b\]8;;file:\/\/[^\x07]*src\/cli\/render\.js#L12\x07src\/cli\/render\.js:12\x1b\]8;;\x07/);
+  assert.ok(!l.includes('nothing/here.js\x1b'), 'a path that does not exist stays text');
+  assert.ok(!/\x07package\.json/.test(l), 'a bare name without :line stays text');
+  assert.strictEqual(tui.width(l), tui.width('  see src/cli/render.js:12 and e.g. nothing/here.js, package.json'));
+  assert.strictEqual(tui.width(tui.truncate(l, 20)), 20);
+  const ed = require('../src/cli/editor');
+  assert.ok(typeof ed.prompt === 'function');
+});

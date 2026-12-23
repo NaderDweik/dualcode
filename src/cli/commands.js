@@ -6,6 +6,7 @@ const fs = require('node:fs'), path = require('node:path'), cp = require('node:c
 const tui = require('./tui');
 
 const PRESETS = {
+  security: 'Do a security review of my uncommitted changes (git diff, staged and new files). Look for injection (SQL, shell, path), auth and access-control mistakes, secrets in code, unsafe deserialization, SSRF, XSS, missing input checks and risky dependencies. Report only real, exploitable issues ranked by severity, each with file:line, how it is exploited and the fix. Say plainly if you find none. Do not change any files.',
   review: 'Review my uncommitted changes (git diff and new files). Report bugs, risky edits and missing tests, ranked by severity, with file:line. Do not change any files.',
   explain: 'Explain this project to a new developer: what it does, how it is structured, how to run and test it, and the three files to read first. Do not change any files.',
   init: 'Write .dualcode/RULES.md for this project: the commands to install, build, test and lint, the code style and conventions you can see in the code, the folder layout, and anything a new contributor must not break. Keep it under 80 lines, facts only, taken from the repository. Change no other file.',
@@ -506,6 +507,32 @@ const COMMANDS = [
     ctx.save({ vibe: arg === 'auto' ? undefined : arg }); ctx.reload();
     ctx.print([c.green('  ✓ ') + 'Vibe: ' + c.bold(arg === 'auto' ? 'auto' : arg === 'off' ? 'off' : named(arg)) + c.gray(arg === 'auto' ? ' · today ' + named(today.id) : '')]);
   } },
+  { name: 'add-dir', args: '<folder>', group: 'Session', desc: 'Let the team also read and edit another folder', run: (ctx, arg) => {
+    const fs = require('node:fs'), path = require('node:path'), c = ctx.c;
+    const now = ctx.overrides.addDirs || [];
+    if (!arg) { ctx.print([c.gray(now.length ? '  Also working in: ' + now.join(', ') : '  Only this folder. /add-dir ../shared adds another (Claude Code, Codex and Gemini see it).')]); return; }
+    const dir = path.resolve(ctx.cwd, String(arg).replace(/^~(?=\/|$)/, require('node:os').homedir()));
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { ctx.print([c.yellow('  No such folder: ' + dir)]); return; }
+    ctx.overrides.addDirs = [...new Set([...now, dir])];
+    ctx.print([c.green('  ✓ ') + 'The team can also work in ' + c.bold(dir) + c.gray(' for this session · "addDirs" in settings keeps it')]);
+  } },
+  { name: 'security-review', group: 'Work', desc: 'A security review of your uncommitted changes (reads only)', run: ctx => ctx.exec('chat', PRESETS.security) },
+  { name: 'pr-comments', args: '[PR]', group: 'Work', desc: 'The review comments on this branch\'s pull request (no tokens)', run: (ctx, arg) => {
+    const cp = require('node:child_process'), c = ctx.c;
+    const gh = a => cp.execFileSync('gh', a, { cwd: ctx.cwd, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
+    let pr;
+    try { pr = JSON.parse(gh(['pr', 'view', ...(arg ? [String(arg).replace(/^#/, '')] : []), '--json', 'number,title,url,comments,reviews'])); }
+    catch (e) { ctx.print([c.yellow('  ' + (/ENOENT/.test(e.message) ? 'This needs the GitHub CLI (gh).' : (String(e.stderr || e.message).split('\n')[0] || 'No pull request for this branch.')))]); return; }
+    let inline = [];
+    try { inline = JSON.parse(gh(['api', 'repos/{owner}/{repo}/pulls/' + pr.number + '/comments', '--paginate'])); } catch {}
+    const W = (ctx.cols?.() || 100) - 6, out = ['', '  ' + c.bold('#' + pr.number + ' ' + pr.title) + c.gray('  ' + pr.url)];
+    const body = (who, where, text) => { out.push('', '  ' + c.accent(who) + (where ? c.gray('  ' + where) : '')); for (const l of tui.wrap(String(text || '').trim(), W, '    ')) out.push(l); };
+    for (const r of pr.reviews || []) if (String(r.body || '').trim()) body(r.author?.login || '?', r.state?.toLowerCase().replace('_', ' '), r.body);
+    for (const x of inline) body(x.user?.login || '?', x.path + (x.line ? ':' + x.line : ''), x.body);
+    for (const x of pr.comments || []) body(x.author?.login || '?', 'comment', x.body);
+    if (out.length === 2) out.push(c.gray('  No comments yet.'));
+    ctx.print([...out, '', c.gray('  Ask the team to address them: "fix the review comments on #' + pr.number + '".'), '']);
+  } },
   { name: 'style', args: '[concise|normal|explanatory|learning]', group: 'Session', desc: 'How answers are written (like output styles)', run: async (ctx, arg) => {
     const STY = [['concise', 'As short as the answer allows'], ['normal', 'Direct answers, the default'], ['explanatory', 'The answer and the why behind it'], ['learning', 'Teaches step by step, leaves small exercises']];
     const now = ctx.state.style || ctx.cfg.answerStyle || 'normal';
@@ -807,7 +834,7 @@ const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
   ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+r', 'search what you sent'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.

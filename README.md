@@ -87,6 +87,18 @@ DualCode draws the whole window itself, like Claude Code:
 
 `dualcode --classic` (or `"screen": "classic"`) keeps the inline mode.
 
+### Comes back by itself
+
+When every plan is full, the task waits for the reset and continues on its own, even if you close DualCode: it asks your OS (systemd, launchd or Windows Task Scheduler) to run it at the reset, and notifies you when it is done. Open DualCode in the folder before then and the session takes it back.
+
+### Works like the tools you know
+
+- `dualcode -c` continues where you left off; `dualcode -r` picks a conversation.
+- `dualcode -p "task"` prints only the answer; `--output-format json` or `stream-json` for scripts and CI.
+- Your Claude Code setup carries over: commands in `.claude/commands/` are slash commands, subagents in `.claude/agents/` join the team, and hooks use the same format.
+- "think hard" or "ultrathink" in a message raises the effort; `/style` makes answers concise, explanatory or teaching.
+- **Ctrl+R** searches what you sent; `/add-dir`, `/security-review`, `/pr-comments` and a `"statusLine"` command, as in Claude Code.
+
 ### You stay in control
 
 | | |

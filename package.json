@@ -2,7 +2,7 @@
   "name": "dualcode",
   "displayName": "DualCode",
   "description": "Run Claude Code, Codex, Antigravity CLI and any coding CLI as one team, in your terminal or your editor: a lead plans, cheaper models build in parallel, another model reviews. Spreads work across your subscriptions and keeps going past limits.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": "naderdweik",
   "license": "MIT",
   "repository": {
@@ -682,6 +682,13 @@
           "enum": ["auto", "always", "off"],
           "default": "auto",
           "description": "Desktop notifications when a long task finishes or a plan is ready: auto (the terminal's own, else the system's), always (also the system's) or off."
+        },
+        "dualcode.addDirs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "scope": "application",
+          "default": [],
+          "description": "More folders the team may read and edit besides the workspace (Claude Code and Codex --add-dir, Gemini --include-directories). /add-dir adds one for a terminal session."
         },
         "dualcode.hooks": {
           "type": "object",

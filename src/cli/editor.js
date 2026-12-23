@@ -73,9 +73,33 @@ function createModel({ history = [], suggest = () => [] } = {}) {
     return true;
   }
   // Returns what the session should do: { submit }, { interrupt }, { eof }, { mode }, { clear }, or null to redraw.
+  // Ctrl+R: search what you sent before. Type to filter (newest first), Ctrl+R or ↑↓ to move, Enter or Tab puts it in
+  // the box, Esc puts back what you had. Any other key takes the match and goes on as usual.
+  function matches(q) {
+    const out = [], seen = new Set(), low = q.toLowerCase();
+    for (let i = m.history.length - 1; i >= 0 && out.length < 50; i--) {
+      const h = m.history[i];
+      if (seen.has(h) || (low && !h.toLowerCase().includes(low))) continue;
+      seen.add(h); out.push({ label: h.replace(/\s+/g, ' ').trim(), detail: '', insert: h, kind: 'history' });
+    }
+    return out;
+  }
+  const searchShow = () => { m.text = m.search.q; m.caret = m.search.q.length; m.list = matches(m.search.q); m.sel = 0; };
   function press(k, now = Date.now()) {
-    if (k.paste !== undefined) { insert(k.paste.replace(/\r\n?/g, '\n')); return null; }
     const name = k.name || (k.seq && SEQ[k.seq]) || (k.ch && CTRL[k.ch]) || null;
+    if (k.ch === '\x12' && !m.search) { m.search = { q: '', draft: m.text, caret: m.caret }; searchShow(); return null; }
+    if (m.search) {
+      const s = m.search, n = m.list.length;
+      if (k.ch === '\x12' || name === 'down') { if (n) m.sel = (m.sel + 1) % n; return null; }
+      if (name === 'up') { if (n) m.sel = (m.sel - 1 + n) % n; return null; }
+      if (name === 'escape' || name === 'ctrl-c' || k.ch === '\x07') { m.search = null; set(s.draft, s.caret); return null; }
+      if (name === 'backspace') { s.q = s.q.slice(0, -1); searchShow(); return null; }
+      if (k.paste !== undefined || (!name && k.ch && k.ch >= ' ')) { s.q += k.paste !== undefined ? k.paste.replace(/\s+/g, ' ') : k.ch; searchShow(); return null; }
+      const pick = m.list[m.sel];
+      m.search = null; m.listOpen = false; set(pick ? pick.insert : s.draft); m.listOpen = true;
+      if (name === 'enter' || name === 'tab') return null;
+    }
+    if (k.paste !== undefined) { insert(k.paste.replace(/\r\n?/g, '\n')); return null; }
     if (name !== 'escape') m.lastEsc = 0;
     if (!name) {
       if (k.ch && k.ch >= ' ') { m.listOpen = true; insert(k.ch); }
@@ -167,6 +191,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
   const W = tui.frameWidth(cols), inner = W - 4;
   const m = model.m;
   const color = border || c[accent] || c.blue;
+  if (m.search) { prompt = 'history ⌕ '; placeholder = 'type to search what you sent · ctrl+r next · enter to use · esc back'; }
   const { rows, caret } = layout(m.text, m.caret, inner, prompt);
   const lines = [color('╭' + '─'.repeat(W - 2) + '╮')];
   rows.forEach((r, i) => {
@@ -181,12 +206,13 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     const nameW = Math.min(W < 50 ? 14 : 28, Math.max(...m.list.map(x => tui.width(x.label))) + 2);
     for (const [i, item] of m.list.slice(top, top + 8).entries()) {
       const on = top + i === m.sel;
-      const label = tui.pad(item.label, nameW);
+      const label = item.kind === 'history' ? tui.truncate(item.label, W - 6) : tui.pad(item.label, nameW);
       items.push({ line: lines.length, index: top + i });
       lines.push(tui.truncate('  ' + (on ? c.blue('▸ ' + label) : '  ' + c.bold(label)) + c.gray(item.detail || ''), W));
     }
-    if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, tab to complete'));
-  } else if (hint) lines.push(tui.truncate('  ' + hint, W));
+    if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, ' + (m.search ? 'enter to use' : 'tab to complete')));
+  } else if (m.search) lines.push(c.gray('    Nothing you sent matches.'));
+  else if (hint) lines.push(tui.truncate('  ' + hint, W));
   else {
     // status and right come as alternatives, longest first: the widest pair that fits is used.
     // Usage matters more than the mode's description: try every mode line with the long usage, then the short.

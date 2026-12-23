@@ -196,6 +196,7 @@ async function main(argv, io = {}, deps = {}) {
     if (flags.approvePlan || overrides.approvePlan) s.approvePlan = true;
     if (overrides.eco) s.eco = overrides.eco;
     if (overrides.style) s.answerStyle = overrides.style;
+    if (overrides.addDirs?.length) s.addDirs = [...new Set([...(s.addDirs || []), ...overrides.addDirs])];
     // The model picked with /model, as a profile on the same account (same sign-in, usage and limits).
     const pk = overrides.pick, base = pk && (s.profiles.find(p => p.id === pk.base && p.account === pk.account) || s.profiles.find(p => p.account === pk.account && p.enabled));
     if (base) s.profiles = [...s.profiles, { ...base, id: CHAT_MODEL, label: pk.group + ' · ' + pk.label, model: pk.model || base.model, effort: pk.effort || '' }];
@@ -1120,6 +1121,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     await run(route === 'task' || route === 'run' ? 'run' : 'chat', text);
   };
 
+  // "statusLine": your own command's first line of output, in front of the status bar (see statusline.js).
+  const userStatus = require('./statusline').create({ setting: settingsIO.conf?.()?.get?.('statusLine'), cwd });
+  const withStatus = lines => {
+    if (!userStatus.command) return lines;
+    const t = userStatus.text({ model: { display_name: state.pick?.label || 'auto' }, mode: state.mode, version: pkg.version, cost: { total_tokens: totals.fresh + totals.cached + totals.written } });
+    return t ? [...lines.map(l => t + c.gray(' · ') + l), t] : lines;
+  };
   // A newer release, found in the background (cached for 6 hours): a note under the input until /update installs it.
   const newer = { v: '' };
   const withUpdate = lines => { if (!newer.v) return lines; const n = c.green('↑ ' + newer.v + ' is out') + c.gray(' · ') + c.accent('/update'); return lines.map(l => n + c.gray(' · ') + l).concat(lines, [n]); };
@@ -1162,7 +1170,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
-        status: withUpdate((settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag())))), right: (() => {
+        status: withStatus(withUpdate((settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag()))))), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
           return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));
         })()

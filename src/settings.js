@@ -31,6 +31,7 @@ function buildSettings(get, { trusted = true } = {}) {
     autoResume: c.get('autoResume') !== false,
     answerStyle: ['concise', 'explanatory', 'learning'].includes(c.get('answerStyle')) ? c.get('answerStyle') : 'normal',
     reuseSessions: c.get('reuseSessions') !== false,
+    addDirs: (Array.isArray(c.get('addDirs')) ? c.get('addDirs') : []).filter(d => typeof d === 'string' && d.trim() && !/[\0\n]/.test(d)).slice(0, 10),
     shellHooks: require('./features/shellhooks').clean(c.get('hooks')),
     notify: ['off', 'always'].includes(c.get('notify')) ? c.get('notify') : 'auto',
     eco: c.get('eco') || 'balanced',

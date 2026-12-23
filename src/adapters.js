@@ -46,7 +46,7 @@ const claude = {
     return ['-p', '--output-format', 'stream-json', '--verbose',
       // Full access (dualcode.fullAccess) is Claude Code's --dangerously-skip-permissions; plan and review steps stay read-only.
       '--permission-mode', readOnly ? 'plan' : p.fullAccess ? 'bypassPermissions' : 'acceptEdits', '--permission-prompts', 'none', ...mcpArgs(p, 'claude'),
-      ...(p.model ? ['--model', p.model] : []), ...(p.effort ? ['--effort', p.effort] : []),
+      ...(p.model ? ['--model', p.model] : []), ...(p.effort ? ['--effort', p.effort] : []), ...(p.addDirs || []).flatMap(d => ['--add-dir', d]),
       ...(p.disableMcp ? ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'] : []),
       // Commands Claude may run without a prompt during build steps (for example "Bash(npm test:*)").
       ...(!readOnly && !p.fullAccess && p.allowedTools?.length ? ['--allowedTools', ...p.allowedTools] : []),
@@ -103,7 +103,7 @@ const codex = {
   args(p, { session, readOnly }) {
     const model = p.model ? ['-m', p.model] : [];
     const effort = p.effort ? ['-c', 'model_reasoning_effort=' + p.effort] : [];
-    effort.push(...mcpArgs(p, 'codex'));
+    effort.push(...mcpArgs(p, 'codex'), ...(p.addDirs || []).flatMap(d => ['--add-dir', d]));
     // --sandbox belongs to `exec`; `exec resume` has no flag of its own, so it goes before the subcommand.
     // Headless runs have no one to approve an escalation; "never" keeps every command inside the sandbox
     // instead of Codex rejecting approval requests mid-turn (verified with codex-cli 0.179).
@@ -146,7 +146,7 @@ const gemini = {
   args(p, { readOnly }) {
     // Gemini resumes by list index, not id, so DualCode always starts fresh and passes its own handoff.
     return ['-o', 'stream-json', '--approval-mode', readOnly ? 'plan' : p.fullAccess ? 'yolo' : 'auto_edit', '--skip-trust',
-      ...(p.model ? ['-m', p.model] : []), '-p', 'Complete the task described above.'];
+      ...(p.model ? ['-m', p.model] : []), ...(p.addDirs?.length ? ['--include-directories', p.addDirs.join(',')] : []), '-p', 'Complete the task described above.'];
   },
   stdinPrompt: true,
   handle(e, r) {

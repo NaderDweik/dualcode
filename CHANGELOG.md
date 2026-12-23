@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.0
+
+More out of every model and fewer tokens doing it, tasks that come back by themselves, and the Claude Code and Codex features DualCode was missing.
+
+**Better answers, fewer tokens**
+- **A fix continues its own session.** When a review fails, the builder continues the session it built in with a short fix prompt (the findings and the failing check), not a full re-brief. It keeps everything it read, so the retry is faster and costs a fraction of the tokens. If that retry also fails, the next one starts fresh. `"reuseSessions": false` turns it off.
+- **"think hard", "think harder", "ultrathink"** in a message raise the model's effort for that task (high, xhigh, max), and "don't overthink" lowers it, on every CLI that has an effort dial. Quick answers follow it too.
+- **Answer styles.** `/style` picks how answers are written: concise, normal, explanatory (the answer and the why) or learning (step by step, with small exercises). `"answerStyle"` keeps one.
+
+**Comes back by itself**
+- **A task waiting for a plan reset continues even after you close DualCode.** When the session ends with a task waiting, DualCode asks the OS to run it at the reset: a systemd user timer on Linux, a launchd agent on macOS, a scheduled task on Windows (a small background waiter elsewhere). Opening DualCode in the folder first takes it back into the session.
+- **Startup tells you what is unfinished**, and `/resume` (or `dualcode -c`) continues it.
+- **Desktop notifications** when a long task finishes, a plan is ready or a comeback run is done. In a terminal, the terminal's own (Ptyxis, GNOME Terminal, iTerm2, WezTerm, Ghostty, kitty, Windows Terminal); otherwise the system's. `"notify": "off"` turns them off.
+
+**Claude Code and Codex parity**
+- `dualcode -c` continues the open task or the last conversation; `dualcode -r` picks one.
+- `dualcode -p "task"` prints only the answer, for scripts and CI. `--output-format json` prints one result object (answer, models, tokens, time); `stream-json` prints every step as it happens.
+- **Your own slash commands**: a Markdown file in `.dualcode/commands/` or `.claude/commands/` (or the same under your home) is a command. `$ARGUMENTS`, `$1`…`$9`, `description` and `argument-hint` frontmatter, subfolders as namespaces (`/git:pr`). Your Claude Code commands work as they are.
+- **Your subagents join the team**: `.claude/agents/*.md` and `.dualcode/agents/*.md` in the project become roles the lead can give packages to, with the file as their brief. `kind: check` makes one a check after every review.
+- **Hooks**, in Claude Code's format: `UserPromptSubmit` (exit 2 blocks, output adds context), `PostToolUse` with a matcher (exit 2 stops the task), `SubagentStop`, `Stop`. User settings only.
+- **Ctrl+R** searches what you sent before.
+- `/add-dir` lets the team also work in another folder (Claude Code and Codex `--add-dir`, Gemini `--include-directories`); `"addDirs"` keeps them.
+- `/security-review` reviews your uncommitted changes for real, exploitable issues. `/pr-comments` shows the review comments on the branch's pull request, with no tokens spent.
+- `"statusLine"`: your own command's output in the status bar, with the session as JSON on stdin.
+
 ## 1.3.0
 
 Spend less, trust the report, and run DualCode from anywhere.

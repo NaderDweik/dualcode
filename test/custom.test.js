@@ -60,3 +60,29 @@ test('shell hooks: Claude Code format, matcher, exit 2 blocks, stdout adds conte
   const block = { shellHooks: sh.clean({ UserPromptSubmit: [{ command: 'echo "not on main" >&2; exit 2' }] }) };
   await assert.rejects(sh.hooks.request({ cfg: block, cwd, message: { type: 'run', prompt: 'x' } }), /A hook blocked this: not on main/);
 });
+
+test('ctrl+r searches what you sent, newest first; esc puts the draft back', () => {
+  const { createModel, render } = require('../src/cli/editor');
+  const { m, press } = createModel({ history: ['fix the navbar', 'add tests', 'fix the footer', 'deploy'] });
+  for (const ch of 'draft') press({ ch });
+  press({ ch: '\x12' });
+  assert.ok(m.search);
+  for (const ch of 'fix') press({ ch });
+  assert.deepStrictEqual(m.list.map(x => x.insert), ['fix the footer', 'fix the navbar']);
+  const c = new Proxy({}, { get: () => s => s });
+  assert.match(render({ m }, { c, cols: 80 }).lines?.join?.('\n') || JSON.stringify(render({ m }, { c, cols: 80 })), /history ⌕ fix/);
+  press({ ch: '\x12' });
+  press({ name: 'enter' });
+  assert.strictEqual(m.text, 'fix the navbar');
+  assert.strictEqual(m.search, null);
+  press({ ch: '\x12' }); press({ ch: 'z' }); press({ name: 'escape' });
+  assert.strictEqual(m.text, 'fix the navbar');
+});
+
+test('statusLine: runs your command in the background with the session on stdin, shows its first line', async () => {
+  const sl = require('../src/cli/statusline').create({ setting: { type: 'command', command: 'read -r j; echo "$j" | grep -o \'"mode":"[a-z]*"\'; echo second' }, cwd: process.cwd(), every: 0 });
+  assert.strictEqual(sl.text({ mode: 'team' }), '');
+  await new Promise(r => setTimeout(r, 300));
+  assert.strictEqual(sl.text({ mode: 'team' }), '"mode":"team"');
+  assert.strictEqual(require('../src/cli/statusline').create({ setting: null, cwd: '.' }).text(), '');
+});

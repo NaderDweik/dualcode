@@ -278,7 +278,7 @@ function createEngine(deps) {
       if (step.index != null) runState.steps.set(step.index, handle);
       let result;
       try {
-        result = await run(p, prompt.text, {
+        result = await run(cfg.addDirs?.length ? { ...p, addDirs: cfg.addDirs } : p, prompt.text, {
           cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: own.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {

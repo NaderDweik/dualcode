@@ -89,6 +89,12 @@ All default to on unless marked.
 | `prices` | (empty) your own per-million-token prices for the savings line, e.g. `{"sonnet": [3, 15, 0.3, 3.75]}` |
 | `screenReader` | (off) plain output: no redraws, no animation. Also `--screen-reader` |
 | `screen` | `full` (default) draws the whole window: drag to copy, wheel to scroll back, click links. `classic` keeps the inline mode. Also `--classic` |
+| `answerStyle` | `normal`, `concise`, `explanatory` or `learning`. `/style` for one session |
+| `reuseSessions` | (on) a fix after a failed review continues the builder's session with a short prompt |
+| `notify` | `auto` (the terminal's notification, else the system's), `always`, `off` |
+| `addDirs` | (user settings only) more folders the team may work in. `/add-dir` for one session |
+| `hooks` | (user settings only) shell commands in Claude Code's hook format: `UserPromptSubmit`, `PostToolUse`, `SubagentStop`, `Stop` |
+| `statusLine` | (user settings only) a command whose first output line shows in the status bar; gets the session as JSON on stdin |
 | `runMouse` | (on in full screen) click agents in the live panel. `false` turns it off |
 | `warmCli` | warm the coding CLIs when a session opens, so the first message starts faster |
 

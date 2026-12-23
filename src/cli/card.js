@@ -1,17 +1,8 @@
 'use strict';
 // A short markdown card for the last task: paste it into a PR, an issue or a chat. Plus the README badge and the
 // clipboard helper both use.
-const cp = require('node:child_process');
 
-function copy(text) {
-  const tries = process.platform === 'darwin' ? [['pbcopy', []]] : process.platform === 'win32' ? [['clip.exe', []]]
-    : [['wl-copy', []], ['xclip', ['-selection', 'clipboard']], ['xsel', ['--clipboard', '--input']]];
-  if (process.platform === 'linux' && /microsoft/i.test(require('node:os').release())) tries.unshift(['clip.exe', []]);
-  for (const [bin, args] of tries) {
-    try { const r = cp.spawnSync(bin, args, { input: text, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3000 }); if (!r.error && r.status === 0) return true; } catch {}
-  }
-  return false;
-}
+const { copy } = require('./clipboard');
 
 // entries: the run log. Returns markdown, or '' when there is no finished task.
 function card(entries) {

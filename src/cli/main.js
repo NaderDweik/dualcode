@@ -944,7 +944,10 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     let rt = null;
     const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { repaint(); ui?.redraw(); }, 60); };
     if (ui) {
-      Object.assign(ui, { sel: -1, open: -1, top: 0, mouse: true });
+      // The mouse stays with the terminal during a run so you can select and copy text (and scroll back).
+      // "runMouse": true hands it to DualCode instead, for clicking agents; ↑↓ and ⏎ pick agents either way.
+      const grab = conf.get('runMouse') === true;
+      Object.assign(ui, { sel: -1, open: -1, top: 0, mouse: grab });
       ui.footer = () => {
         const n = packages().length, team = !!engine.live?.(cwd)?.workflow;
         const hint = ui.open >= 0 ? ['↑↓ other agents · ⏎ close · esc close', 'esc close'] : n ? ['↑↓ pick an agent · ⏎ open · type to message the team · esc interrupt', '↑↓ agents · esc interrupt', 'esc interrupt']
@@ -953,7 +956,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
           placeholder: ui.sel >= 0 ? 'Message package ' + (ui.sel + 1) + '…' : team ? 'Message the team…' : 'Queue a message…',
           status: hint.map(h => c.gray('  ' + h)), right: [''] });
       };
-      stdout.write('\x1b[?2004h' + mouse.ON);
+      stdout.write('\x1b[?2004h' + (grab ? mouse.ON : ''));
     }
     if (raw) { stdin.setRawMode(true); stdin.on('data', onKey); stdin.resume(); }
     stdout.on?.('resize', onResize);

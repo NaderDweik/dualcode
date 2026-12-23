@@ -403,3 +403,9 @@ test('the editor extension never needs src/cli (the vsix leaves it out)', () => 
   const bad = files.filter(f => /require\(\s*['"](?:\.\.?\/)+(?:src\/)?cli\//.test(fs.readFileSync(path.join(root, f), 'utf8')));
   assert.deepStrictEqual(bad, []);
 });
+
+test('ctrl+v pastes the clipboard as one paste', () => {
+  const { keys } = require('../src/cli/editor');
+  assert.deepStrictEqual([...keys('a\x16b', { paste: null, clipboard: () => 'line 1\nline 2' })], [{ ch: 'a' }, { paste: 'line 1\nline 2' }, { ch: 'b' }]);
+  assert.deepStrictEqual([...keys('\x16', { paste: null, clipboard: () => '' })], [], 'an empty clipboard pastes nothing');
+});

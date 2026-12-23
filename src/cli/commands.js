@@ -92,18 +92,22 @@ const COMMANDS = [
     ctx.print([ctx.c.gray('  Checking your plans…')]);
     await ctx.engine.refreshUsage(true);
     const out = [''], list = accountsView(ctx);
-    for (const a of list) {
+    for (const [n, a] of list.entries()) {
       const s = a.state;
+      if (n) out.push(''); // a blank line between accounts
       out.push('  ' + (s.connected ? ctx.c.green('●') : ctx.c.yellow('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
       if (!ws.length) out.push(ctx.c.gray('    No usage numbers from this CLI.'));
       // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
       const cols = ctx.cols?.() || 100, barW = Math.max(8, Math.min(30, cols - 40));
       for (const w of ws) {
-        const fc = require('../features/pacing').forecast(w), warn = fc && fc.fullIn !== null ? ctx.c.yellow(' · ' + require('../features/pacing').forecastText(w)) : '';
-        const tail = ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt)) + warn;
-        if (cols >= 26 + barW + 30) out.push('    ' + tui.pad(w.label, 26) + bar(w.usedPercent, ctx.c, barW) + tail);
+        const pace = require('../features/pacing'), fc = pace.forecast(w);
+        const tail = ' ' + tui.pad(Math.round(w.usedPercent) + '%', 5) + ctx.c.gray(until(w.resetsAt));
+        const wide = cols >= 26 + barW + 30;
+        if (wide) out.push('    ' + tui.pad(w.label, 26) + bar(w.usedPercent, ctx.c, barW) + tail);
         else out.push('    ' + tui.truncate(w.label, cols - 6), '    ' + bar(w.usedPercent, ctx.c, Math.max(8, Math.min(30, cols - 26))) + tail);
+        // Running ahead of the reset: its own line, under the bar, so it never wraps.
+        if (fc && fc.fullIn !== null) out.push('    ' + (wide ? ' '.repeat(26) : '') + ctx.c.yellow('↑ ' + tui.truncate(pace.forecastText(w), cols - (wide ? 34 : 8))));
       }
     }
     if (!list.length) out.push(ctx.c.yellow('  Nothing connected yet. /connect adds a provider.'));
@@ -233,6 +237,14 @@ const COMMANDS = [
     const ed = process.env.VISUAL || process.env.EDITOR;
     if (!ed) { ctx.print([c.gray('  Set $EDITOR (or install the code command) to open files from here.'), ...files.map(f => '  ' + f)]); return; }
     cp.spawnSync(ed, abs, { stdio: 'inherit', shell: process.platform === 'win32' });
+  } },
+  { name: 'copy', args: '[N]', group: 'Session', desc: 'Copy the last answer (or the Nth from the end) to the clipboard', run: (ctx, arg) => {
+    const c = ctx.c, n = Math.max(1, Number(arg) || 1);
+    const answers = ctx.engine.log(ctx.cwd).filter(e => (e.kind === 'agent' || e.kind === 'result' || e.kind === 'blocked') && e.text);
+    const e = answers[answers.length - n];
+    if (!e) { ctx.print([c.gray('  No answer to copy yet.')]); return; }
+    const ok = require('./clipboard').copy(e.text);
+    ctx.print([ok ? c.green('  ✔ Copied') + c.gray(' ' + e.text.length + ' characters') : c.yellow('  No clipboard tool found (install wl-clipboard or xclip).')]);
   } },
   { name: 'card', group: 'Task', desc: 'Copy a markdown summary of the last task, for a PR or a chat', run: ctx => {
     const k = require('./card'), md = k.card(ctx.engine.log(ctx.cwd)), c = ctx.c;
@@ -778,7 +790,7 @@ const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
   ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.

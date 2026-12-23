@@ -40,6 +40,8 @@ function* keys(data, state = { paste: null }) {
       if (next === undefined || next === '\x1b') { yield { name: 'escape' }; i += 1; continue; }
       yield { name: 'meta', ch: next }; i += 2; continue;
     }
+    // Ctrl+V pastes the clipboard (text, or an image as an @ file), like Ctrl+Shift+V but without the Shift.
+    if (ch === '\x16') { i += 1; const t = (state.clipboard || require('./clipboard').pasteText)(); if (t) yield { paste: t }; continue; }
     const cp = s.codePointAt(i), str = String.fromCodePoint(cp);
     i += str.length;
     yield { ch: str };

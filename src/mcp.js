@@ -30,9 +30,10 @@ function mcpArgs(p, cli) {
   // The lean-tools adapter switch owns the empty configuration when it has been set.
   if (!p.mcpServers || p.disableMcp) return [];
   const entries = Object.entries(p.mcpServers);
-  if (cli === 'claude') return [...(entries.length ? [] : ['--strict-mcp-config']), '--mcp-config', JSON.stringify({ mcpServers: p.mcpServers })];
+  // mcpStrict: only these servers, not the ones from the CLI's own setup.
+  if (cli === 'claude') return [...(entries.length && !p.mcpStrict ? [] : ['--strict-mcp-config']), '--mcp-config', JSON.stringify({ mcpServers: p.mcpServers })];
   if (!entries.length) return ['-c', 'mcp_servers={}'];
-  const args = [];
+  const args = p.mcpStrict ? ['-c', 'mcp_servers={}'] : [];
   for (const [name, s] of entries) {
     const set = (key, value) => args.push('-c', 'mcp_servers.' + name + '.' + key + '=' + JSON.stringify(value));
     set('command', s.command);

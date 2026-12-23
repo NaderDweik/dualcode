@@ -522,3 +522,52 @@ test('full access: every CLI gets its own skip-permissions switch for build step
   const off = buildSettings(k => ({ profiles: [{ id: 'c', cli: 'claude' }] })[k]);
   assert.ok(!off.fullAccess && ADAPTERS.claude.args(off.profiles[0], {}).join(' ').includes('--permission-mode acceptEdits'));
 });
+
+test('/mcp: add a well-known server (checked live, its tools allowed for Claude), change its roles, remove it', async () => {
+  const mcp = require('../src/cli/mcp');
+  const commands = require('../src/cli/commands');
+  const script = [
+    choose(r => r.value.popular), choose(r => r.label === 'playwright'),
+    choose(r => r.value.name === 'playwright'), choose(r => r.value === 'roles'), choose(r => r.value === 'supervisor'), choose(r => r.value === null),
+    choose(r => r.value === 'remove'), () => null];
+  const { ctx, printed, saved } = menuCtx(script, [{ id: 'haiku', cli: 'claude', model: 'haiku' }]);
+  const probed = [];
+  ctx.probe = async s => { probed.push(s); return { ok: true, tools: ['browser_navigate', 'browser_click'] }; };
+  await commands.find('mcp').run(ctx, '');
+  assert.deepStrictEqual(probed[0], { command: 'npx', args: ['-y', '@playwright/mcp@latest'], roles: ['lead', 'supervisor', 'worker', 'reviewer'] });
+  assert.ok(printed.some(l => /playwright.*works · 2 tools/.test(l)));
+  const out = saved();
+  assert.deepStrictEqual(out.mcpServers, {}, 'removed at the end');
+  assert.ok(!(out.claudeAllowedTools || []).includes('mcp__playwright'), 'its rule goes with it');
+  assert.deepStrictEqual(mcp.words('npx -y "@scope/pkg" "/my dir" x'), ['npx', '-y', '@scope/pkg', '/my dir', 'x']);
+});
+
+test('/mcp: adding a server allows its tools for Claude; a live check talks MCP over stdio', async () => {
+  const mcp = require('../src/cli/mcp');
+  const { ctx, saved } = menuCtx([choose(r => r.value.popular), choose(r => r.label === 'memory'), () => null], [{ id: 'haiku', cli: 'claude', model: 'haiku' }]);
+  ctx.probe = async () => ({ ok: true, tools: ['read_graph'] });
+  await require('../src/cli/commands').find('mcp').run(ctx, '');
+  assert.ok(saved().claudeAllowedTools.includes('mcp__memory'));
+  // A tiny MCP server: answers initialize and tools/list.
+  const dir = tmp(), file = path.join(dir, 'server.js');
+  fs.writeFileSync(file, `require('readline').createInterface({ input: process.stdin }).on('line', l => { const m = JSON.parse(l);
+    if (m.id === 1) console.log(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'fake' }, capabilities: {} } }));
+    if (m.id === 2) console.log(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'add' }, { name: 'echo' }] } })); });`);
+  const r = await mcp.probe({ command: process.execPath, args: [file] }, { cwd: dir, timeout: 10000 });
+  assert.deepStrictEqual(r.tools, ['add', 'echo']);
+  const missing = await mcp.probe({ command: 'dualcode-no-such-server' }, { timeout: 5000 });
+  assert.match(missing.error, /not installed or not on PATH/);
+});
+
+test('mcp: in eco mode a role keeps the servers /mcp gave it, alone; other roles lose MCP', () => {
+  const tools = require('../src/features/tools');
+  const servers = require('../src/features/toolservers');
+  const { mcpArgs } = require('../src/mcp');
+  const cfg = { eco: 'eco', mcpServers: { memory: { command: 'npx', args: ['-y', 'm'], roles: ['worker'] } } };
+  const run = role => { const ctx = { cfg, step: { role }, profile: { id: 'h', cli: 'claude' }, job: {} }; servers.hooks.route(ctx); tools.hooks.route(ctx); return ctx.profile; };
+  const worker = run('worker'), reviewer = run('reviewer');
+  assert.ok(worker.mcpStrict && !worker.disableMcp && worker.mcpServers.memory);
+  assert.deepStrictEqual(mcpArgs(worker, 'claude').slice(0, 2), ['--strict-mcp-config', '--mcp-config']);
+  assert.deepStrictEqual(mcpArgs(worker, 'codex').slice(0, 2), ['-c', 'mcp_servers={}'], 'codex: only these servers');
+  assert.ok(reviewer.disableMcp);
+});

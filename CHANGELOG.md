@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.8
+
+- **`/mcp`**, like Claude Code's: the MCP servers your builders can use. Each server is started and checked live, showing how many tools it has or why it failed. Add one from a list of well-known servers (Playwright, Chrome DevTools, Context7, filesystem, memory, sequential thinking, fetch) or any command, pick which roles use it, check it again, or remove it. Saved in `~/.dualcode/settings.json`.
+- A server added with `/mcp` is allowed for Claude Code builders (`mcp__<server>`), so headless runs can call its tools without being refused.
+- In eco mode a role keeps the servers you gave it in `/mcp`. Before, eco removed every MCP server from all roles except the lead.
+
 ## 1.1.7
 
 - **Full access**, like `--dangerously-skip-permissions`: builders never stop to ask. Turn it on in `/permissions`, `/config`, the "needed approval" question, or with `"fullAccess": true` in `~/.dualcode/settings.json` (`dualcode.fullAccess` in the editor). Each CLI gets its own switch: Claude Code `bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox` (no sandbox, so it can start dev servers and reach the network), Gemini and Qwen `yolo`, Antigravity `--dangerously-skip-permissions`. Plans and reviews stay read-only. A red "⚠ full access" in the status line shows it is on.

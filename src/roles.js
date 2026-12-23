@@ -33,7 +33,7 @@ function cleanCustomRoles(raw, problems = []) {
     if (!KINDS.includes(r.kind)) { problems.push('Ignored ' + where + ': type must be build or check.'); continue; }
     if (out.some(x => x.id === r.id)) { problems.push('Ignored a second custom role “' + r.id + '”.'); continue; }
     if (out.length >= MAX_CUSTOM) { problems.push('Ignored ' + where + ': at most ' + MAX_CUSTOM + ' custom roles.'); continue; }
-    out.push({ id: r.id, name, does, kind: r.kind, chain: store(entries(r.chain)) });
+    out.push({ id: r.id, name, does, kind: r.kind, chain: store(entries(r.chain)), ...(typeof r.brief === 'string' && r.brief.trim() ? { brief: r.brief.trim().slice(0, 1500) } : {}) });
   }
   return out;
 }

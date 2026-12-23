@@ -664,7 +664,30 @@
         "dualcode.autoResume": {
           "type": "boolean",
           "default": true,
-          "description": "When every account is at its limit, resume automatically at the earliest reset."
+          "description": "When every account is at its limit, resume automatically at the earliest reset. In the terminal, a task still waiting when you close DualCode continues through an OS timer (systemd, launchd or a scheduled task)."
+        },
+        "dualcode.answerStyle": {
+          "type": "string",
+          "enum": ["normal", "concise", "explanatory", "learning"],
+          "default": "normal",
+          "description": "How answers are written: normal, concise (as short as the answer allows), explanatory (the answer and the why) or learning (teaches step by step). /style changes it for one session."
+        },
+        "dualcode.reuseSessions": {
+          "type": "boolean",
+          "default": true,
+          "description": "After a failed review, the builder continues its own session with a short fix prompt instead of starting over (it keeps its context; far fewer tokens)."
+        },
+        "dualcode.notify": {
+          "type": "string",
+          "enum": ["auto", "always", "off"],
+          "default": "auto",
+          "description": "Desktop notifications when a long task finishes or a plan is ready: auto (the terminal's own, else the system's), always (also the system's) or off."
+        },
+        "dualcode.hooks": {
+          "type": "object",
+          "scope": "application",
+          "default": {},
+          "markdownDescription": "Your shell commands at points of a task, in Claude Code's hook format: `UserPromptSubmit`, `PostToolUse` (with `matcher`), `SubagentStop`, `Stop`. Each gets the event as JSON on stdin; exit 2 blocks or stops. User settings only."
         },
         "dualcode.runChecks": {
           "type": "boolean",

@@ -93,7 +93,8 @@ function stablePrefix({ role, projectRules, extraRules, playbook, custom, direct
   const card = direct ? ['Role: Answer the user directly in this workspace.'] : [
     isCheck ? ROLE_CARDS.reviewer.replace('Role: REVIEWER.', 'Role: ' + custom.name.toUpperCase() + ' (a check after the reviewer).') : ROLE_CARDS[role] || ROLE_CARDS.worker,
     custom ? (isCheck ? 'Your focus as ' + custom.name + ': ' + custom.does + ' Judge the package against this focus first; fail it only for real problems you can show.'
-      : 'Your specialty as ' + custom.name + ': ' + custom.does) : ''
+      : 'Your specialty as ' + custom.name + ': ' + custom.does) : '',
+    custom?.brief ? 'Your brief as ' + custom.name + ':\n' + custom.brief : ''
   ];
   return [
     direct ? ['Operating rules from DualCode (apply them quietly):', ...rulesText(playbook)].join('\n') : charter(playbook),

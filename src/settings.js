@@ -31,6 +31,8 @@ function buildSettings(get, { trusted = true } = {}) {
     autoResume: c.get('autoResume') !== false,
     answerStyle: ['concise', 'explanatory', 'learning'].includes(c.get('answerStyle')) ? c.get('answerStyle') : 'normal',
     reuseSessions: c.get('reuseSessions') !== false,
+    shellHooks: require('./features/shellhooks').clean(c.get('hooks')),
+    notify: ['off', 'always'].includes(c.get('notify')) ? c.get('notify') : 'auto',
     eco: c.get('eco') || 'balanced',
     runChecks: trusted && c.get('runChecks') !== false,
     mcpForRoles: c.get('mcpForRoles'),

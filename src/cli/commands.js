@@ -432,10 +432,16 @@ const COMMANDS = [
       return;
     }
     if (!list.length) { ctx.print([c.gray('  Nothing to resume yet. Your tasks and questions show up here.')]); return; }
-    const q = String(arg || '').toLowerCase();
+    // /resume last (dualcode -c): the open task, else the newest conversation, with no picker.
+    if (arg === 'last') {
+      if (v.canResume) return v.job?.awaitingApproval ? find('approve').run(ctx, '') : ctx.exec('resume');
+      if (!list[0]) { ctx.print([c.gray('  Nothing to continue yet.')]); return; }
+    }
+    const q = arg === 'last' ? '' : String(arg || '').toLowerCase();
+    const picked = arg === 'last' ? { row: { value: list[0] } } : null;
     const rows = list.filter(x => !q || x.title.toLowerCase().includes(q)).map(x => ({ group: x.open ? 'Open' : day(x.t), label: x.title, current: !!x.open,
       note: [x.status, ago(x.t), x.files ? x.files + ' file' + (x.files === 1 ? '' : 's') : '', x.kind === 'chat' ? 'chat' : ''].filter(Boolean).join(' · '), value: x }));
-    const got = await ask(ctx, { title: 'Resume a conversation', rows, verbs: { enter: 'resume' }, labelMax: 70,
+    const got = picked || await ask(ctx, { title: 'Resume a conversation', rows, verbs: { enter: 'resume' }, labelMax: 70,
       hint: 'The open task continues where it stopped. An earlier one comes back as context: your next message picks up from it.' });
     if (!got) return;
     const x = got.row.value;
@@ -867,7 +873,8 @@ function suggest(cwd) {
       const q = cmd[1].toLowerCase();
       const list = COMMANDS.filter(k => !k.hidden && k.name.startsWith(q));
       const more = q ? COMMANDS.filter(k => !k.hidden && !k.name.startsWith(q) && k.name.includes(q)) : [];
-      return [...list, ...more].map(k => ({ label: '/' + k.name, detail: k.desc, insert: '/' + k.name + (k.args ? ' ' : ''), from: 0, to: caret, kind: 'command' }));
+      let mine = []; try { mine = require('./custom').load(cwd).filter(k => !find(k.name) && k.name.includes(q)); } catch {}
+      return [...list, ...more, ...mine].map(k => ({ label: '/' + k.name, detail: k.scope ? k.desc + ' (' + k.scope + ')' : k.desc, insert: '/' + k.name + (k.args || k.scope ? ' ' : ''), from: 0, to: caret, kind: 'command' }));
     }
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
     if (at) {

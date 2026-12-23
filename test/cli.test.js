@@ -644,3 +644,28 @@ test('update: takes the Cloudflare mirror in parts, checks the whole file, and f
     assert.strictEqual(fs.readFileSync(exe, 'utf8'), 'mirrored binary');
   } finally { process.env.PATH = xzOff.PATH; }
 });
+
+test('main: -p prints only the answer; --output-format json prints one result object', async () => {
+  const home = tmp(), cwd = tmp();
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  const createEngine = deps => ({
+    launch: async dir => {
+      deps.emit('entry', { cwd: dir, entry: { kind: 'route', profile: 'w', phase: 'plan', text: 'w plans' } });
+      deps.emit('entry', { cwd: dir, entry: { kind: 'result', text: 'Fixed the navbar.', cost: { tokens: { read: 100, cached: 900, written: 50 } } } });
+      deps.emit('done', { cwd: dir });
+    },
+    view: () => ({ job: { finished: true, workflow: { phase: 'done', packages: [] } } }),
+    isRunning: () => false, stop() {}, dispose() {}
+  });
+  const env = { DUALCODE_HOME: home, NO_COLOR: '1' };
+  let out = sink();
+  assert.strictEqual(await main(['-C', cwd, '-p', 'fix the navbar'], { stdout: out, stderr: sink(), stdin: noStdin, env, noSignals: true }, { createEngine }), 0);
+  assert.strictEqual(out.text, 'Fixed the navbar.\n');
+  out = sink();
+  await main(['-C', cwd, '--team', '--output-format', 'json', 'fix the navbar'], { stdout: out, stderr: sink(), stdin: noStdin, env, noSignals: true }, { createEngine });
+  const r = JSON.parse(out.text);
+  assert.strictEqual(r.result, 'Fixed the navbar.');
+  assert.strictEqual(r.is_error, false);
+  assert.deepStrictEqual(r.usage, { input_tokens: 100, cached_tokens: 900, output_tokens: 50 });
+  assert.deepStrictEqual(r.models, ['w']);
+});

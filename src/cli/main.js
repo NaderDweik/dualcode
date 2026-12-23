@@ -37,6 +37,10 @@ Options
   --approve-plan      Show the plan and ask before building
   --budget <tokens>   Stop the task once it has used this many tokens (100k, 1.5m)
   --screen-reader     Plain output for screen readers: no redraws, no animation
+  -c, --continue      Open a session and continue the open task or the last conversation
+  -r, --resume        Open a session and pick a conversation to continue (--resume=word filters)
+  -p, --print         Run the task and print only the answer (for scripts and CI)
+  --output-format F   With -p: text, json (one result object) or stream-json (every step, then the result)
   --classic           Inline mode: no full screen (drag-to-copy and scrollback are then the terminal's)
   -v, --verbose       Also print tool calls and commands
   --json              Print log entries as JSON lines
@@ -71,6 +75,11 @@ function parseArgs(argv) {
     else if (a === '--screen-reader') flags.screenReader = true;
     else if (a === '--classic') flags.classic = true;
     else if (a === '--at') flags.at = Number(value());
+    else if (a === '-c' || a === '--continue') flags.continue = true;
+    else if (a === '-r' || a === '--resume') flags.resume = '';
+    else if (a.startsWith('--resume=')) flags.resume = a.slice(9);
+    else if (a === '-p' || a === '--print') flags.print = true;
+    else if (a === '--output-format' || a.startsWith('--output-format=')) { flags.print = true; flags.format = a.includes('=') ? a.split('=')[1] : value(); if (!['text', 'json', 'stream-json'].includes(flags.format)) throw new Error('--output-format is text, json or stream-json.'); }
     else if (a === '--cast') flags.cast = value();
     else if (a === '--since') { flags.since = Date.parse(value()); if (Number.isNaN(flags.since)) throw new Error('--since takes a date, like 2026-12-01.'); }
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
@@ -127,6 +136,23 @@ async function main(argv, io = {}, deps = {}) {
   const { flags } = args;
   if (args.cmd === 'help') { stdout.write(HELP + '\n'); return 0; }
   if (args.cmd === 'version') { stdout.write('dualcode ' + pkg.version + '\n'); return 0; }
+  // -p / --print: run the task with no screen output and print only the answer (text), one JSON object (json),
+  // or every log entry as a JSON line and then the result (stream-json). For scripts and CI, as with claude -p.
+  if (flags.print && !io.tap) {
+    const fmt = flags.format || 'text', t0 = Date.now(), got = [];
+    const sink = { isTTY: false, columns: 100, write: () => true, on() {}, once() {}, off() {}, removeListener() {} };
+    const tap = e => { got.push(e); if (fmt === 'stream-json') stdout.write(JSON.stringify(e) + '\n'); };
+    const code = await main(argv, { ...io, stdout: sink, stderr: flags.verbose ? stderr : sink, tap }, deps);
+    const last = [...got].reverse().find(e => ['agent', 'result', 'blocked'].includes(e.kind) && e.text);
+    const errors = got.filter(e => e.kind === 'error').map(e => e.text);
+    const usage = { input_tokens: 0, cached_tokens: 0, output_tokens: 0 };
+    for (const e of got) { const t = e.cost?.tokens || e.tokens; if (t) { usage.input_tokens += t.read || 0; usage.cached_tokens += t.cached || 0; usage.output_tokens += t.written || 0; } }
+    const result = last?.text || '', isError = code !== 0 || (!result && errors.length > 0);
+    if (fmt === 'text') { if (result) stdout.write(result.replace(/\s+$/, '') + '\n'); if (isError && errors.length) stderr.write(errors.at(-1) + '\n'); }
+    else stdout.write(JSON.stringify({ type: 'result', subtype: isError ? 'error' : 'success', is_error: isError, result, exit_code: code, duration_ms: Date.now() - t0,
+      models: [...new Set(got.map(e => e.profile).filter(Boolean))], usage, ...(errors.length ? { errors } : {}) }) + '\n');
+    return code;
+  }
 
   const color = flags.color ?? (!!stdout.isTTY && !env.NO_COLOR && !flags.json);
   const c = palette(color);
@@ -148,7 +174,8 @@ async function main(argv, io = {}, deps = {}) {
   const piped = args.cmd === 'run' || args.cmd === '' ? await readStdin(stdin) : '';
   if (piped) task = task ? task + '\n\n' + piped : piped;
   // `dualcode` (or `dualcode --chat`) with nothing to do opens a session in a terminal; elsewhere it prints the help.
-  const interactive = !args.cmd && !task && tty;
+  // -c / -r open the session and continue there (the task, if any, is sent after it).
+  const interactive = !args.cmd && tty && !flags.print && (!task || flags.continue || flags.resume !== undefined);
   if (!args.cmd && !task && !interactive) { stdout.write((flags.chat ? 'Write a question after --chat.\n\n' : '') + HELP + '\n'); return flags.chat ? 2 : 0; }
   const cmd = interactive ? 'session' : args.cmd || 'run';
 
@@ -159,7 +186,10 @@ async function main(argv, io = {}, deps = {}) {
   const overrides = {};
   const totals = { messages: 0, quick: 0, chats: 0, tasks: 0, ms: 0, fresh: 0, cached: 0, written: 0 };
   const settingsNow = () => {
-    const s = buildSettings(conf.get, { trusted: true });
+    // Subagent files in .claude/agents and .dualcode/agents join as custom roles (settings win on the same id).
+    const agents = (() => { try { return deps.run || deps.createEngine ? [] : require('./custom').agentRoles(cwd); } catch { return []; } })();
+    const get = agents.length ? key => (key === 'customRoles' ? [...(conf.get('customRoles') || []), ...agents.filter(a => !(conf.get('customRoles') || []).some(r => r?.id === a.id))] : conf.get(key)) : conf.get;
+    const s = buildSettings(get, { trusted: true });
     s.problems = [...conf.problems, ...s.problems];
     require('../policy').apply(s, require('../policy').read(cwd, s.problems));
     if (flags.eco) s.eco = flags.eco;
@@ -224,6 +254,7 @@ async function main(argv, io = {}, deps = {}) {
   const team = { lead: '', step: new Map() };
   const seenErrors = [];
   const onEntry = entry => {
+    io.tap?.(entry);
     if (entry.kind === 'error') { seenErrors.push(entry.text); motion.glitchAt = Date.now(); }
     const tk = entry.cost?.tokens;
     if (tk) { totals.fresh += tk.read || 0; totals.cached += tk.cached || 0; totals.written += tk.written || 0; }
@@ -542,7 +573,7 @@ async function main(argv, io = {}, deps = {}) {
     const all = r.tokens.read + r.tokens.cached;
     print(['', c.gray('  ' + (r.ms / 1000).toFixed(1) + 's · ' + tui.compact(all) + ' tokens · ' + label(r.profile).replace(/^Claude /, ''))]);
     engine.addLog?.(cwd, { kind: 'user', text, quick: true });
-    engine.addLog?.(cwd, { kind: 'agent', profile: r.profile, text: r.text, quick: true });
+    engine.addLog?.(cwd, { kind: 'agent', profile: r.profile, text: r.text, quick: true, tokens: r.tokens });
     return r;
   }
   quick.lean = leanAsk;
@@ -583,6 +614,7 @@ async function main(argv, io = {}, deps = {}) {
         scr.start({ stdin, stdout, stderr, env, cwd });
         Object.assign(cap, { images: null, links: true });
       }
+      flags.initial = task;
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
     }
     // `dualcode audit [--since date] [--json]`: the task history of this folder.
@@ -912,6 +944,10 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
 
   // Messages typed while something runs that wait for it to finish (commands, shell lines, the next chat message).
   const queued = [];
+  // -c continues the open task or the last conversation; -r picks one (--resume=word filters the list).
+  if (flags.continue) queued.push('/resume last');
+  else if (flags.resume !== undefined) queued.push('/resume ' + flags.resume);
+  if ((flags.continue || flags.resume !== undefined) && flags.initial) queued.push(flags.initial);
   // While something runs the input stays live, as in Claude Code: text goes to the team as a note (to the package picked
   // with ↑↓ or a click, else to the whole team) and reaches it at its next step; commands queue until the run ends.
   // ↑↓ with an empty input pick a package, ⏎ opens it to show what its agent is doing; esc closes it, then interrupts.
@@ -1195,6 +1231,9 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     }
     const word = text.split(/\s+/)[0].slice(1), rest = text.slice(word.length + 1).trim();
     const cmd = commands.find(word) || ({ q: 'exit', '?': 'help', task: 'team' }[word] && commands.find({ q: 'exit', '?': 'help', task: 'team' }[word]));
+    // Your own commands (.dualcode/commands, .claude/commands, ~/.dualcode/commands, ~/.claude/commands): the file is the prompt.
+    const mine = !cmd && require('./custom').load(cwd, (io.env || process.env).HOME).find(k => k.name === word.toLowerCase());
+    if (mine) { echo(text); print([c.gray('  ' + mine.scope + ' command · ' + path.relative(cwd, mine.file).replace(/^(\.\.\/)+/, '~/'))]); await say(require('./custom').expand(mine, rest)); tip(); continue; }
     if (!cmd) { print([c.yellow('  Unknown command /' + word + '. /help lists them.')]); shakeNext = true; continue; }
     echo(text);
     try { await cmd.run(ctx, rest); } catch (e) { print([c.red('  ✖ ' + (e.message || e))]); }

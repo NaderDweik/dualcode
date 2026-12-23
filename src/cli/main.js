@@ -17,6 +17,9 @@ Usage
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
   dualcode queue             Run the tasks lined up with /queue, waiting for resets
+  dualcode dashboard         Your numbers as a local web page
+  dualcode demo [--cast f]   A 30-second tour of a team task (no model calls)
+  dualcode mcp               Serve DualCode to MCP clients (Claude Desktop, Cursor, Zed…)
   dualcode bench             Where the time goes on this machine (no model calls)
   dualcode watch             Follow the run in this folder from another terminal
   dualcode ci                Review this branch before a push (exit 1 on a blocking bug)
@@ -42,7 +45,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue', 'bench']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue', 'bench', 'mcp', 'demo', 'dashboard']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -64,6 +67,7 @@ function parseArgs(argv) {
     else if (a === '--eco') { flags.eco = value(); if (!['max', 'balanced', 'eco'].includes(flags.eco)) throw new Error('--eco is max, balanced or eco.'); }
     else if (a === '--lead') flags.lead = value();
     else if (a === '--screen-reader') flags.screenReader = true;
+    else if (a === '--cast') flags.cast = value();
     else if (a.startsWith('-') && a.length > 1) throw new Error('Unknown option ' + a + '. See dualcode --help.');
     else rest.push(a);
   }
@@ -547,6 +551,27 @@ async function main(argv, io = {}, deps = {}) {
       }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
     }
+    // `dualcode dashboard`: your numbers as a local web page.
+    if (cmd === 'dashboard') {
+      const d = require('./dashboard'), file = d.write(global, home(env));
+      print([c.green('✔ ') + file]);
+      if (stdout.isTTY && !env.DUALCODE_NO_OPEN) d.open(file);
+      return finish(0);
+    }
+    // `dualcode demo [--cast file]`: a scripted tour, no model calls.
+    if (cmd === 'demo') {
+      const d = require('./demo'), out = flags.cast || '';
+      if (out) {
+        const file = require('node:path').resolve(cwd, out);
+        require('node:fs').writeFileSync(file, require('./replay').cast(d.record(), { cols: 100, rows: 30, profiles: d.PROFILES }));
+        print([c.green('✔ ') + 'Wrote ' + file + c.gray(' · asciinema play ' + out)]);
+        return finish(0);
+      }
+      await d.play({ print, c, cols: tui.frameWidth(cols()), renderEntry });
+      return finish(0);
+    }
+    // `dualcode mcp`: serve DualCode to MCP clients over stdio (stdout carries only protocol messages).
+    if (cmd === 'mcp') { await require('./mcpserver').serve({ stdin, stdout, cwd }); return finish(0); }
     // `dualcode bench`: where the time goes on this machine, with no model calls.
     if (cmd === 'bench') {
       const findCli = c2 => require('../profiles').findAllCli(c2)[0] || '', cp = require('node:child_process');

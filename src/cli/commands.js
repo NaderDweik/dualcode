@@ -200,6 +200,35 @@ const COMMANDS = [
     ctx.overrides.message = { workflow: m.workflow };
     try { return await ctx.exec('run', m.prompt); } finally { delete ctx.overrides.message; }
   } },
+  { name: 'open', args: '[N|file]', group: 'Work', desc: 'Open the files the last task changed in your editor', run: (ctx, arg) => {
+    const g = require('./git'), c = ctx.c, path = require('node:path'), cp = require('node:child_process');
+    const e = g.lastShippable(ctx.engine.log(ctx.cwd)) || [...ctx.engine.log(ctx.cwd)].reverse().find(x => x.files?.length);
+    let files = (e?.files || []).map(f => f.path);
+    const a = String(arg || '').trim();
+    if (/^\d+$/.test(a)) files = files.slice(Number(a) - 1, Number(a)); else if (a) { const hit = files.filter(f => f === a || f.endsWith('/' + a)); files = hit.length ? hit : [a]; }
+    if (!files.length) { ctx.print([c.gray('  Nothing to open. The last task changed no files.')]); return; }
+    const abs = files.slice(0, 20).map(f => path.resolve(ctx.cwd, f));
+    const term = process.env.TERM_PROGRAM === 'vscode', code = ['code', 'cursor', 'codium', 'windsurf'].find(b => { try { return !cp.spawnSync(b, ['--version'], { stdio: 'ignore', timeout: 4000 }).error; } catch { return false; } });
+    if (code && (term || (!process.env.VISUAL && !process.env.EDITOR))) {
+      cp.spawn(code, ['-r', ...abs.flatMap(f => ['-g', f])], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+      ctx.print([c.green('  ✔ Opened ' + abs.length + ' file' + (abs.length === 1 ? '' : 's') + ' in ' + code)]);
+      return;
+    }
+    const ed = process.env.VISUAL || process.env.EDITOR;
+    if (!ed) { ctx.print([c.gray('  Set $EDITOR (or install the code command) to open files from here.'), ...files.map(f => '  ' + f)]); return; }
+    cp.spawnSync(ed, abs, { stdio: 'inherit', shell: process.platform === 'win32' });
+  } },
+  { name: 'card', group: 'Task', desc: 'Copy a markdown summary of the last task, for a PR or a chat', run: ctx => {
+    const k = require('./card'), md = k.card(ctx.engine.log(ctx.cwd)), c = ctx.c;
+    if (!md) { ctx.print([c.gray('  No finished task yet.')]); return; }
+    const fs = require('node:fs'), path = require('node:path'), dir = path.join(ctx.cwd, '.dualcode', 'cards'), file = path.join(dir, new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.md');
+    fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, md + '\n');
+    ctx.print([c.green('  ✔ ') + (k.copy(md) ? 'Copied to the clipboard' : 'Saved') + c.gray(' · ' + path.relative(ctx.cwd, file))]);
+  } },
+  { name: 'badge', group: 'DualCode', desc: 'The "Built with DualCode" badge for your README', run: ctx => {
+    const k = require('./card'), c = ctx.c;
+    ctx.print(['', '  ' + k.BADGE, '', c.gray(k.copy(k.BADGE) ? '  Copied. Paste it near the top of your README.' : '  Paste it near the top of your README.'), '']);
+  } },
   { name: 'diff', args: '[file]', group: 'Git', desc: 'The changes the last task made, as coloured hunks', run: async (ctx, arg) => {
     const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd)) || [...ctx.engine.log(ctx.cwd)].reverse().find(x => x.files?.length);
     let files = (e?.files || []).map(f => f.path);

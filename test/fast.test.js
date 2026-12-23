@@ -312,3 +312,38 @@ test('speed: test impact narrows node --test, jest and vitest, and falls back to
   assert.deepStrictEqual(narrow(['npm', 'test'], ['src/math.js'], dir), ['npm', 'test'], 'an opaque script is left alone');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('growth: MCP server speaks JSON-RPC, task card, demo script, dashboard page', async () => {
+  const { PassThrough } = require('node:stream'), mcp = require('../src/cli/mcpserver');
+  const stdin = new PassThrough(), stdout = new PassThrough(); let out = '';
+  stdout.on('data', d => { out += d; });
+  const done = mcp.serve({ stdin, stdout, cwd: __dirname, handle: async (name, a) => (name === 'dualcode_run' ? { content: [{ type: 'text', text: 'ran ' + a.prompt }] } : null) });
+  stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+  stdin.write('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\nnot json\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dualcode_run","arguments":{"prompt":"hi"}}}\n');
+  stdin.end('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nope"}}\n');
+  await done;
+  const msgs = out.trim().split('\n').map(l => JSON.parse(l));
+  assert.strictEqual(msgs.find(m => m.id === 1).result.serverInfo.name, 'dualcode');
+  assert.deepStrictEqual(msgs.find(m => m.id === 2).result.tools.map(t => t.name), ['dualcode_run', 'dualcode_status']);
+  assert.strictEqual(msgs.find(m => m.id === 3).result.content[0].text, 'ran hi');
+  assert.strictEqual(msgs.find(m => m.id === 4).error.code, -32602);
+  assert.ok(msgs.some(m => m.error?.code === -32700), 'bad JSON gets a parse error');
+  assert.strictEqual(msgs.length, 5, 'notifications get no reply');
+  const s = mcp.summarize([{ kind: 'user', text: 'x' }, { kind: 'result', text: 'Done it.', files: [{ path: 'a.js', added: 2, removed: 1 }] }]);
+  assert.match(s.text, /Done it\.\n\nFiles changed:\n- a\.js \(\+2 −1\)/);
+
+  const demo = require('../src/cli/demo'), card = require('../src/cli/card');
+  const md = card.card(demo.script());
+  assert.match(md, /^### add rate limiting to login/);
+  assert.match(md, /- `src\/lib\/limiter\.js` \+38 −0/);
+  assert.match(md, /Built with \[DualCode\]/);
+  assert.strictEqual(card.card([{ kind: 'user', text: 'hi' }]), '');
+  const cast = require('../src/cli/replay').cast(demo.record(), { profiles: demo.PROFILES }).split('\n').filter(Boolean);
+  assert.strictEqual(JSON.parse(cast[0]).version, 2);
+
+  const dash = require('../src/cli/dashboard'), mem = new Map([['cli.progress', { tasks: 3, hours: Array(24).fill(1) }], ['trackRecord', [{ by: 'cx', kind: 'fix', ok: true }]]]);
+  const page = dash.html(dash.data({ get: (k, d) => (mem.has(k) ? mem.get(k) : d) }));
+  assert.match(page, /^<!DOCTYPE html>/);
+  assert.match(page, /<th>cx<\/th>/);
+  assert.ok(!/<script/.test(page), 'a static page');
+});

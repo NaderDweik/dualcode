@@ -14,6 +14,7 @@ module.exports = {
   'guard': require('./guard.js'),
   'integrations': require('./integrations.js'),
   'memory': require('./memory.js'),
+  'loopbreak': require('./loopbreak.js'),
   'mentions': require('./mentions.js'),
   'overhead': require('./overhead.js'),
   'plan': require('./plan.js'),

@@ -96,3 +96,25 @@ test('saved you: tokens priced per model against every step on Opus, with a runn
   assert.match(sv.total(store), /Saved so far: ≈ \$17\.70 over 2 tasks/);
   assert.strictEqual(sv.value({ x: { input: 5 } }, [{ id: 'x', model: 'mystery' }]), null);
 });
+
+test('loop breaker: the same failing command three times restarts the step once with a note', async () => {
+  const lb = require('../src/features/loopbreak');
+  const job = {}, logs = [], halts = [];
+  const step = { id: 'w/1', index: 0 };
+  const fire = (type, data) => lb.hooks.event({ type, data, step, job, cfg: {}, log: e => logs.push(e), halt: p => halts.push(p) });
+  for (let i = 0; i < 4; i++) {
+    fire('command', { id: 'c' + i, command: 'npm test' });
+    fire('command-update', { id: 'c' + i, status: 'done', exitCode: 1, output: 'Error: Cannot find module x (took ' + (i + 3) + 'ms)' });
+  }
+  assert.strictEqual(halts.length, 1);
+  assert.strictEqual(await halts[0], 'allow');
+  assert.match(job.notes[0].text, /You ran `npm test` 3 times/);
+  assert.strictEqual(job.notes[0].index, 0);
+  assert.match(logs[0].text, /^Loop: `npm test` failed the same way 3 times/);
+  const other = { id: 'w/2', index: 1 }, h2 = [];
+  for (let i = 0; i < 3; i++) {
+    lb.hooks.event({ type: 'command', data: { id: 'd' + i, command: 'npm test' }, step: other, job, cfg: {}, halt: p => h2.push(p) });
+    lb.hooks.event({ type: 'command-update', data: { id: 'd' + i, status: 'done', exitCode: 1, output: 'failure ' + i }, step: other, job, cfg: {}, halt: p => h2.push(p) });
+  }
+  assert.strictEqual(h2.length, 0, 'a changing error is progress, not a loop');
+});

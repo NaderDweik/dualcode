@@ -276,7 +276,7 @@ function createEngine(deps) {
           cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: own.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
-            if (hooks.has('event') && (type === 'tool' || type === 'command')) events.push(hooks.run('event', { step, job, cwd, home, cfg, store, type, data, log: e => log(home, e), halt: decision => { if (handle.halt) return false; handle.halt = decision; own.abort(); return true; } }));
+            if (hooks.has('event') && (type === 'tool' || type === 'command' || type === 'command-update')) events.push(hooks.run('event', { step, job, cwd, home, cfg, store, type, data, log: e => log(home, e), halt: decision => { if (handle.halt) return false; handle.halt = decision; own.abort(); return true; } }));
             if (live) {
               if (type === 'message') tailAppend(home, step, p, data.text);
               else if (type === 'command') tailAppend(home, step, p, '$ ' + data.command);

@@ -47,7 +47,25 @@ function fileLines(files, c) {
 
 // Lines for one log entry, or [] to print nothing. label(id) gives a profile's display name. live: a session with the
 // team panel on screen, which already shows who works on what, and the user's own words are on screen as typed.
-function renderEntry(e, { color = true, verbose = false, label = id => id, cols = 80, live = false } = {}) {
+// Near-duplicates in a list ("Commit the change, not requested" and "Committing math.js, which was not requested"):
+// words are lower-cased and crudely stemmed, and an item that shares most of its words with an earlier one is dropped.
+const STOP = new Set('a an the and or of to in on for with is it this that which was were be not no any as at by from its into'.split(' '));
+const stem = w => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w).replace(/([b-df-hj-np-tv-z])\1$/, '$1');
+function words(t) { return new Set(String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 1 && !STOP.has(w)).map(stem)); }
+function dedupe(items) {
+  const kept = [];
+  for (const it of items || []) {
+    const w = words(it);
+    if (!w.size) continue;
+    if (kept.some(k => { let same = 0; for (const x of w) if (k.w.has(x)) same++; return same / Math.min(w.size, k.w.size) >= 0.6; })) continue;
+    kept.push({ it, w });
+  }
+  return kept.map(k => k.it);
+}
+// A long report in a live session shows its first lines; /report prints all of it.
+const FOLD = 14, FOLD_KEEP = 9;
+
+function renderEntry(e, { color = true, verbose = false, label = id => id, cols = 80, live = false, full = false, seen = null } = {}) {
   const c = palette(color);
   const { markdown } = require('./tui');
   switch (e.kind) {
@@ -58,7 +76,13 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
     case 'route': {
       if (live && !verbose) return [];
       const step = e.phase === 'work' || e.phase === 'review' ? ' ' + (Number(e.index) + 1) : '';
-      return [c.cyan('→ ') + c.bold((PHASE[e.phase] || e.phase || e.role) + step) + ' ' + label(e.profile) + c.gray(e.text ? ' · ' + e.text : '')];
+      // The plan's usage ("40% of Weekly, All models") is shown once, and again only when it changes.
+      let text = e.text || '';
+      if (seen) {
+        const parts = text.split(' · '), i = parts.findIndex(p => /^\d+% of /.test(p));
+        if (i >= 0) { const who = label(e.profile); if (seen.usage?.[who] === parts[i]) parts.splice(i, 1); else (seen.usage = seen.usage || {})[who] = parts[i]; text = parts.join(' · '); }
+      }
+      return [c.cyan('→ ') + c.bold((PHASE[e.phase] || e.phase || e.role) + step) + ' ' + label(e.profile) + c.gray(text ? ' · ' + text : '')];
     }
     case 'plan': {
       const out = ['', c.blue('◆ ') + c.bold('Plan') + c.gray(' · ' + (e.packages || []).length + ' package' + ((e.packages || []).length === 1 ? '' : 's'))];
@@ -67,6 +91,11 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
         out.push(...require('./tui').wrap(String(p.goal), cols - 7, '  ' + c.blue(String(i + 1).padStart(2)) + '  ', '      '));
         if (verbose && p.files?.length) out.push(c.gray('      ' + p.files.join(', ')));
       });
+      // A rough guess before the build starts, from typical step sizes: steps, minutes and tokens.
+      if (!e.fast && (e.packages || []).length) {
+        const g = require('../features/estimate').estimate({ packages: e.packages, dial: e.dial || 'balanced' });
+        out.push(c.gray('  Estimate: about ' + g.steps + ' steps · ' + g.minutes + ' min · ' + require('./tui').compact(g.tokens) + ' tokens'));
+      }
       out.push('');
       return out;
     }
@@ -82,9 +111,12 @@ function renderEntry(e, { color = true, verbose = false, label = id => id, cols 
     case 'result':
     case 'blocked': {
       const ok = e.kind === 'result';
-      const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', ...markdown(e.text || '', c, cols - 2, '  ')];
+      let body = markdown(e.text || '', c, cols - 2, '  ');
+      const later = dedupe(e.deferred);
+      if (live && !full && body.length > FOLD) body = [...body.slice(0, FOLD_KEEP), c.gray('  … ' + (body.length - FOLD_KEEP) + ' more lines · ') + (c.accent || c.blue)('/report') + c.gray(' shows the whole report')];
+      const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', ...body];
       if (e.firstLook) out.push('', ...markdown(c.bold('Look at first: ') + e.firstLook, c, cols - 2, '  '));
-      if (e.deferred?.length) out.push('', '  ' + c.bold('Left for later'), ...e.deferred.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
+      if (later.length) out.push('', '  ' + c.bold('Left for later'), ...later.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
       // In a live session the finish card under the report shows the cost, so it is not repeated here.
       out.push(...fileLines(e.files, c), '', ...(live && ok ? [] : costLines(e.cost, c)));
       return out;
@@ -112,4 +144,4 @@ function statusLine(view, tick, elapsed, { color = true } = {}) {
   return c.blue(FRAMES[tick % FRAMES.length]) + ' ' + bits.join(c.gray(' · '));
 }
 
-module.exports = { renderEntry, statusLine, duration, palette, setTheme, THEME };
+module.exports = { dedupe, renderEntry, statusLine, duration, palette, setTheme, THEME };

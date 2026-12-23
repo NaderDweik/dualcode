@@ -43,7 +43,7 @@ function rank(list, { role, roleName = role, preference = 'auto', chains, snapsh
     parts.push(pos >= 0 ? (pos === 0 ? 'first choice for ' + roleName : '#' + (pos + 1) + ' for ' + roleName) : 'fallback for ' + roleName);
     const u = used === null ? WEIGHTS.unknown : used;
     score += u * WEIGHTS.headroom;
-    parts.push(used === null ? 'usage unknown' : Math.round(used) + '% of ' + (binding?.label || 'limit'));
+    parts.push(used === null ? 'usage unknown' : Math.round(used) + '% of ' + String(binding?.label || 'limit').replace(/ · /g, ', '));
     if (role !== 'lead' && used !== null && used >= reserveAbove && leadAccounts.has(p.account)) { score += WEIGHTS.reserve; parts.push('kept for lead work'); }
     if (used !== null && used >= 90) { score += WEIGHTS.pressure; parts.push('near its limit'); }
     if (sticky === p.id) { score -= WEIGHTS.sticky; parts.push('continues its own session (cached context)'); }

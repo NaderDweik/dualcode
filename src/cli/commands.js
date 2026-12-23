@@ -331,6 +331,23 @@ const COMMANDS = [
       c.gray('    Plan usage per account: /usage'), '']);
   } },
   { name: 'status', group: 'Session', desc: 'Version, folder, settings and accounts', run: ctx => ctx.exec('status') },
+  { name: 'budget', args: '[100k|off]', group: 'Session', desc: 'Token budget for each task in this session', run: (ctx, arg) => {
+    const { tokensOf } = require('./main'), { compact } = require('./tui');
+    const a = String(arg || '').trim().toLowerCase();
+    if (a === 'off' || a === '0') { ctx.overrides.budget = 0; ctx.print([ctx.c.gray('  No token budget. Tasks run until they are done.')]); return; }
+    if (!a) { ctx.print([ctx.c.gray('  ' + (ctx.overrides.budget ? 'Budget: ' + compact(ctx.overrides.budget) + ' tokens per task. /budget off removes it.' : 'No budget. /budget 200k stops a task once it has used 200k tokens.'))]); return; }
+    const n = tokensOf(a);
+    if (!n) { ctx.print([ctx.c.yellow('  Write a token count, like /budget 150k.')]); return; }
+    ctx.overrides.budget = n;
+    ctx.print([ctx.c.gray('  Budget: ' + compact(n) + ' tokens per task. A task stops at its next saved step once it passes it; /resume continues.')]);
+  } },
+  { name: 'report', group: 'Session', desc: 'Show the whole report of the last task', run: ctx => {
+    const log = ctx.engine.log?.(ctx.cwd) || [];
+    const last = [...log].reverse().find(e => e.kind === 'result' || e.kind === 'blocked');
+    if (!last) { ctx.print([ctx.c.gray('  No finished task yet in this folder.')]); return; }
+    const { renderEntry } = require('./render');
+    ctx.print(renderEntry(last, { color: ctx.c.bold('x') !== 'x', cols: ctx.cols(), live: true, full: true, label: id => (ctx.cfg.profiles || []).find(p => p.id === id)?.label || id }));
+  } },
   { name: 'export', args: '[file]', group: 'Session', desc: 'Save this conversation to a Markdown file', run: (ctx, arg) => {
     const file = path.resolve(ctx.cwd, arg || 'dualcode-session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
     const log = ctx.engine.log(ctx.cwd).filter(e => ['user', 'agent', 'plan', 'result', 'blocked', 'notice', 'error'].includes(e.kind));
@@ -365,6 +382,8 @@ const COMMANDS = [
       (() => { const a = s.aura || 0, r = p.auraOf(a), col = p.auraColor(a, Date.now() / 1000); return '  ' + (c.fx?.color ? fx.paint(c.fx, col, '◉ ' + a.toLocaleString('en-US') + ' aura · ' + r.name) : '◉ ' + a + ' aura · ' + r.name) + c.gray(r.next ? ' · ' + (r.next - a).toLocaleString('en-US') + ' to the next rank' : ' · the top rank'); })(),
       '  ' + c.gray((s.streak > 1 ? '🔥 ' + s.streak + '-day streak · ' : '') + 'best ' + s.best + ' · ' + s.tasks + ' tasks · ' + (s.chats + s.quick) + ' messages · ' + s.files + ' files'), '', '  ' + c.bold('Badges')];
     for (const [id, name, how] of p.BADGES) out.push('  ' + (s.badges[id] ? c.yellow('✪ ') + name + c.gray(' · ' + s.badges[id]) : c.gray('○ ' + name + ' · ' + how)));
+    const saved = require('./saved').total(ctx.store);
+    if (saved) out.push('', '  ' + c.green(saved));
     out.push('', c.gray('  /wrapped plays your year · /share saves a card'));
     ctx.print(out);
   } },

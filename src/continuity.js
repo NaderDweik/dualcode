@@ -255,8 +255,30 @@ function describe(job) {
   return (names[w.phase] || w.phase) + (w.packages.length ? ' · ' + done + ' of ' + w.packages.length + ' packages verified' : '');
 }
 
+// Run notes are local: .dualcode/logs, out and PROGRESS.md go to .git/info/exclude (never .gitignore, which is shared), once
+// per repo. The rest of .dualcode (team.json, recipes, memory.md) is meant to be committed, so it stays visible to git.
+const RUN_FILES = ['.dualcode/logs/', '.dualcode/out/', '.dualcode/PROGRESS.md'];
+const excluded = new Set();
+async function excludeRunFiles(root) {
+  if (excluded.has(root)) return false;
+  excluded.add(root);
+  const rel = await gitOut(['rev-parse', '--git-path', 'info/exclude'], root, 3000);
+  if (!rel) return false;
+  const file = path.resolve(root, rel.trim());
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch {}
+  const missing = RUN_FILES.filter(f => !text.split(/\r?\n/).some(l => l.trim() === f || l.trim() === '/' + f));
+  if (!missing.length) return false;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, (text && !text.endsWith('\n') ? '\n' : '') + '# DualCode run notes (local only)\n' + missing.join('\n') + '\n');
+    return true;
+  } catch { return false; }
+}
+
 async function writeProgress(root, rel, job) {
   if (!root || !rel) return false;
+  excludeRunFiles(root).catch(() => {});
   const target = path.resolve(root, rel);
   if (!target.startsWith(path.resolve(root) + path.sep)) return false; // stay inside the workspace
   try {
@@ -273,4 +295,4 @@ async function readProjectRules(root) {
   try { return (await fs.promises.readFile(path.join(root, '.dualcode', 'RULES.md'), 'utf8')).slice(0, 6000); } catch { return ''; }
 }
 
-module.exports = { workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, undoRecord, undoFiles, blobsFor, gitOut, repoPath, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };
+module.exports = { excludeRunFiles, RUN_FILES, workflowPacket, directHandoff, shouldRollover, contextLimit, changedFiles, snapshotTree, diffSnapshots, undoRecord, undoFiles, blobsFor, gitOut, repoPath, renderProgress, describe, writeProgress, readProjectRules, CONTEXT_WINDOW };

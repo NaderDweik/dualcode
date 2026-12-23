@@ -197,6 +197,12 @@ function advance(state, response, step) {
     const pending = s.packages.findIndex(pkg => pkg.status !== 'done');
     s.index = pending < 0 ? s.packages.length : pending;
     s.phase = pending < 0 ? 'final' : s.packages[pending].status;
+    // The fast path has no final pass: the builder's report and the reviewer's evidence are the result.
+    if (s.fast && pending < 0) {
+      const p0 = s.packages[0];
+      s.phase = 'done';
+      s.result = [p0.report, p0.review && 'Review: ' + p0.review].filter(Boolean).join('\n\n').slice(0, 5000);
+    }
   }
   return s;
 }

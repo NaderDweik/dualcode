@@ -27,6 +27,7 @@ Options
   --lead <id>         Prefer this profile for the lead (see dualcode status)
   --team              Always run as a team task (plan, build, review)
   --approve-plan      Show the plan and ask before building
+  --budget <tokens>   Stop the task once it has used this many tokens (100k, 1.5m)
   -v, --verbose       Also print tool calls and commands
   --json              Print log entries as JSON lines
   --no-color          Plain text
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     else if (a === '--json') flags.json = true;
     else if (a === '--no-color') flags.color = false;
     else if (a === '--chat') flags.chat = true;
+    else if (a === '--budget') { flags.budget = tokensOf(value()); if (!flags.budget) throw new Error('--budget needs a token count, like 100k or 1.5m.'); }
     else if (a === '--team') flags.team = true;
     else if (a === '--approve-plan') flags.approvePlan = true;
     else if (a === '-C' || a === '--cwd') flags.cwd = value();
@@ -90,6 +92,18 @@ async function readStdin(stdin) {
 }
 
 // io: { stdout, stderr, stdin, env, exit } and deps: { run, probe, createEngine } can be swapped in tests.
+// "100k", "1.5m", "80000" → a token count; 0 when it is not one.
+function tokensOf(v) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$/i.exec(String(v || ''));
+  return m ? Math.round(Number(m[1]) * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1)) : 0;
+}
+// Every token a task has used so far, the same count the report shows as "tokens read" plus what was written.
+function taskTokens(job) {
+  let n = 0;
+  for (const t of Object.values(job?.cost?.tokens || {})) n += (t.input || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0) + (t.output || 0);
+  return n;
+}
+
 async function main(argv, io = {}, deps = {}) {
   const stdout = io.stdout || process.stdout, stderr = io.stderr || process.stderr, stdin = io.stdin || process.stdin, env = io.env || process.env;
   if (argv[0] === '__lmstudio') { await require('../lmstudio-cli').main(argv.slice(1)); return 0; }
@@ -206,13 +220,14 @@ async function main(argv, io = {}, deps = {}) {
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
     if (live && (entry.kind === 'result' || entry.kind === 'blocked' || entry.kind === 'error') && !entry.quick) { try { require('./sound').play(entry.kind === 'result' ? 'done' : entry.kind, { store: global, dir }); } catch {} }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) setImmediate(() => { try { require('./replay').save(dir, engine.log(cwd)); } catch { /* a replay is a nice-to-have */ } });
-    const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, live });
+    const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, live, seen: renderSeen });
     if (live && print.live) print.live(draw); else print(draw());
     if (entry.kind === 'result' && !entry.quick) fxRun.last = { entry, models: new Set([team.lead, ...[...team.step.values()].flatMap(st => [st.builder, st.reviewer])].filter(Boolean)).size };
     if (live && entry.kind === 'result' && !entry.quick) { print(finishCard(entry)); showImages(entry.files); celebrate = true; }
   };
   // The finish card under a finished task: what shipped, what it touched, what it cost. Its border runs green to blue.
   let celebrate = false;
+  const renderSeen = {};
   const finishCard = e => {
     const pk = engine.view(cwd).job?.workflow?.packages || [];
     const ok = pk.filter(p => p.status === 'done' || p.verified).length, cost = e.cost || {}, tk = cost.tokens, files = e.files?.length || 0;
@@ -221,7 +236,15 @@ async function main(argv, io = {}, deps = {}) {
       tk ? '↓ ' + tui.compact(tk.read || 0) + ' read · ↑ ' + tui.compact(tk.written || 0) + ' written' : ''].filter(Boolean);
     const plans = (cost.accounts || []).map(a => a.label + ' ' + a.deltas.map(d => (d.reset ? d.label + ' reset' : '+' + d.delta + '% ' + d.label)).join(', '));
     const W = Math.min(tui.frameWidth(cols()) - 2, 74), inner = W - 4;
-    const body = [head, c.gray(facts.join(' · ')), ...(plans.length ? [c.gray(plans.join(' · '))] : [])];
+    // What the work is worth at API prices, against every step on Opus; the running total goes to /stats.
+    const savedLib = require('./saved');
+    const worth = savedLib.value(engine.view(cwd).job?.cost?.tokens, cfg.profiles, cfg.prices);
+    if (worth) savedLib.record(global, worth);
+    // Where the tokens went, by model, biggest first: "Sonnet 62% · Haiku 38%".
+    const per = Object.entries(engine.view(cwd).job?.cost?.tokens || {}).map(([id, t]) => [label(id).replace(/^Claude /, ''), (t.input || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0) + (t.output || 0)]).filter(x => x[1] > 0);
+    const all = per.reduce((a, x) => a + x[1], 0);
+    const split = per.length > 1 && all ? per.sort((a, b) => b[1] - a[1]).map(([n, v]) => n + ' ' + Math.round(v / all * 100) + '%').join(' · ') : '';
+    const body = [head, c.gray(facts.join(' · ')), ...(split ? [c.gray('tokens by model: ' + split)] : []), ...(plans.length ? [c.gray(plans.join(' · '))] : []), ...(worth ? [c.green(savedLib.line(worth))] : [])];
     const edge = t => (cap.color ? fx.gradient(cap, t, [fx.GREEN, fx.ACCENT]) : c.gray(t));
     const side = right => (cap.color ? fx.paint(cap, right ? fx.ACCENT : fx.GREEN, '│') : c.gray('│'));
     return ['', '  ' + edge('╭' + '─'.repeat(W - 2) + '╮'), ...body.map(t => '  ' + side() + ' ' + tui.pad(tui.truncate(t, inner), inner) + ' ' + side(true)), '  ' + edge('╰' + '─'.repeat(W - 2) + '╯')];
@@ -273,7 +296,7 @@ async function main(argv, io = {}, deps = {}) {
 
   // Ctrl-C during a task stops it at the next saved step; a second one quits. At the session prompt the
   // terminal is in raw mode, so the prompt handles Ctrl-C itself.
-  let stopping = false;
+  let stopping = false, budgetTimer = null;
   const onSigint = () => {
     if (stopping) { clearStatus(); stderr.write('\n'); release(); (io.exit || process.exit)(130); return; }
     stopping = true;
@@ -397,8 +420,18 @@ async function main(argv, io = {}, deps = {}) {
         const want = what === 'chat' && overrides.pick ? CHAT_MODEL : overrides.lead || flags.lead;
         const preference = want && settingsNow().profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
-        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}) });
+        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}), ...(what === 'run' && (flags.team || overrides.team) ? { team: true } : {}) });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
+      // A token budget for this task (--budget 100k, /budget): the task stops at the next saved step once it is spent.
+      const budget = what === 'chat' ? 0 : overrides.budget || flags.budget || tokensOf(cfg.taskBudget);
+      if (budget && !budgetTimer) budgetTimer = setInterval(() => {
+        const used = taskTokens(engine.view(cwd).job);
+        if (used <= budget || stopping) return;
+        clearInterval(budgetTimer); budgetTimer = null; stopping = true;
+        clearStatus();
+        print([c.yellow('! Budget reached: ' + tui.compact(used) + ' of ' + tui.compact(budget) + ' tokens. Stopping after the current step is saved; resume continues.')]);
+        engine.stop();
+      }, 1000);
       else if (what === 'approve') await engine.approve(cwd);
 
       // Waiting for capacity: the engine resumes by itself at the reset; stay open until it does.
@@ -430,14 +463,17 @@ async function main(argv, io = {}, deps = {}) {
     } catch (e) {
       print([c.red('✖ ' + (e.message || e))]);
       return 1;
-    } finally { clearStatus(); motion.watch?.stop(); motion.watch = null; if (locks) release(); }
+    } finally { clearStatus(); motion.watch?.stop(); motion.watch = null; if (budgetTimer) { clearInterval(budgetTimer); budgetTimer = null; } if (locks) release(); }
   }
 
   // Small talk: one lean call to the cheapest Claude model, streamed as it is written. null when none can take it.
   const quickLib = deps.quick || require('./quick');
-  async function quick(text, recent = [], signal, pick = null) {
+  // A question goes to the lean read-only ask (about 10k tokens instead of ~50k) unless the dial is on max, the setting is off,
+  // or it carries a picture or a pasted block the lean call would not see.
+  const leanAsk = (text, route, eco) => route === 'chat' && cfg.leanAsk !== false && (eco || cfg.eco) !== 'max' && (!(deps.run || deps.createEngine) || deps.leanAsk) && !/```|\[Image #|\.(png|jpe?g|gif|webp)\b/i.test(String(text));
+  async function quick(text, recent = [], signal, pick = null, kind = 'small') {
     const v = engine.view(cwd);
-    let profile = quickLib.pickProfile(cfg.profiles, v.accounts || {});
+    let profile = quickLib.pickProfile(cfg.profiles, v.accounts || {}, kind);
     if (pick) { overrides.pick = pick; profile = settingsNow().profiles.find(p => p.id === CHAT_MODEL); if (profile?.cli !== 'claude') return null; }
     if (!profile) return null;
     let frame = 0, started = false, col = 0, shown = '';
@@ -456,7 +492,7 @@ async function main(argv, io = {}, deps = {}) {
       }
     };
     let r = null;
-    try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, onText: write }); }
+    try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, kind, onText: write }); }
     finally { if (spin) { clearInterval(spin); if (!started) stderr.write('\r\x1b[2K'); } }
     if (!r) return null;
     if (!started) write(r.text);
@@ -469,6 +505,7 @@ async function main(argv, io = {}, deps = {}) {
     engine.addLog?.(cwd, { kind: 'agent', profile: r.profile, text: r.text, quick: true });
     return r;
   }
+  quick.lean = leanAsk;
 
   // In a session, Esc or Ctrl-C stops the run; a second Ctrl-C while stopping quits.
   const interrupt = hard => {
@@ -493,7 +530,8 @@ async function main(argv, io = {}, deps = {}) {
       if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
     }
-    if (cmd === 'run' && !flags.chat && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
+    if (cmd === 'run' && !flags.team && tui.intent(task) === 'small' && await quick(task)) return finish(0);
+    if (cmd === 'run' && !flags.team && leanAsk(task, flags.chat ? 'chat' : tui.intent(task)) && await quick(task, [], undefined, null, 'ask')) return finish(0);
     return finish(await exec(cmd === 'run' ? (flags.chat ? 'chat' : flags.team ? 'run' : tui.intent(task) === 'task' ? 'run' : 'chat') : cmd, task));
   } catch (e) {
     print([c.red('✖ ' + (e.message || e))]);
@@ -869,6 +907,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       totals.ms += Date.now() - t0;
       if (r) { await levelUp({ kind: 'quick', ms: Date.now() - t0 }, true); totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
     }
+    if (quick?.lean?.(text, route === 'small' ? 'chat' : route, state.eco)) {
+      const t0 = Date.now();
+      const r = await whileRunning(signal => quick(text, recent, signal, state.pick, 'ask'), { input: false });
+      totals.ms += Date.now() - t0;
+      if (r) { await levelUp({ kind: 'quick', ms: Date.now() - t0 }, true); totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text.slice(0, 400) }); print(['']); return; }
+    }
+    if (overrides) overrides.team = state.mode === 'team' || state.mode === 'plan';
     await run(route === 'task' || route === 'run' ? 'run' : 'chat', text);
   };
 
@@ -877,7 +922,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const withUpdate = lines => { if (!newer.v) return lines; const n = c.green('↑ ' + newer.v + ' is out') + c.gray(' · ') + c.accent('/update'); return lines.map(l => n + c.gray(' · ') + l).concat(lines, [n]); };
   if (process.env.DUALCODE_SELF && !process.env.DUALCODE_NO_UPDATE_CHECK) require('./update').check({ current: pkg.version, store: global }).then(v => { newer.v = v || ''; }, () => {});
   const ctx = {
-    recent, catName, newer, home: home((io && io.env) || process.env),
+    recent, catName, newer, overrides: overrides || {}, home: home((io && io.env) || process.env),
     engine, cwd, c, print, state, totals, accountName, cols, stdin, stdout, store: global, get cfg() { return { ...cfg, eco: state.eco || cfg.eco }; }, get conf() { return settingsIO.conf ? settingsIO.conf() : { get: () => undefined, sources: [], problems: [] }; },
     save: patch => settingsIO.save(patch),
     reload: () => { if (settingsIO.reload) cfg = settingsIO.reload(); engine.refreshUsage?.(false)?.catch?.(() => {}); },
@@ -1003,4 +1048,4 @@ async function status(engine, cwd, conf, { print, c }) {
   return 0;
 }
 
-module.exports = { main, parseArgs, HELP, projectKey, banner, logo };
+module.exports = { tokensOf, taskTokens, main, parseArgs, HELP, projectKey, banner, logo };

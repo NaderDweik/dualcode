@@ -9,6 +9,7 @@ module.exports = {
   'delight': require('./delight.js'),
   'dropfiles': require('./dropfiles.js'),
   'eco': require('./eco.js'),
+  'fast': require('./fast.js'),
   'estimate': require('./estimate.js'),
   'guard': require('./guard.js'),
   'integrations': require('./integrations.js'),

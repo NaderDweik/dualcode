@@ -9,7 +9,7 @@ const { workflowPrompt, directPrompt, RECOVERY, DEFAULT_PLAYBOOK, SAFETY } = req
 const { createWorkflow, nextSteps, advance, resumeWorkflow, approvePlan, revisePlan, applyEdits } = require('./workflow');
 const isolation = require('./isolation');
 const { createDuel } = require('./duel');
-const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord } = require('./continuity');
+const { workflowPacket, directHandoff, shouldRollover, describe, diffSnapshots, undoRecord, excludeRunFiles } = require('./continuity');
 
 const STOPPED = 'Stopped. Everything up to the last finished step is saved; Resume continues from there.';
 const LOG_LIMIT = 300;
@@ -374,7 +374,7 @@ function createEngine(deps) {
           const w = job.workflow;
           job.finished = false; job.reason = ''; job.next = 'Approve the plan to start building, or describe what to change.';
           await save(runState);
-          log(cwd, { kind: 'plan', text: w.summary, packages: w.packages.map(p => ({ goal: p.goal, files: p.files, check: p.check, kind: p.kind })) });
+          log(cwd, { kind: 'plan', text: w.summary, packages: w.packages.map(p => ({ goal: p.goal, files: p.files, check: p.check, kind: p.kind, complexity: p.complexity, difficulty: p.difficulty, risk: p.risk })), fast: !!w.fast });
           return '';
         }
         break;
@@ -509,6 +509,7 @@ function createEngine(deps) {
       if (!message.quiet) log(cwd, { kind: 'notice', text: automatic ? 'Capacity is back. Resuming automatically.' : 'Resuming from the last checkpoint.' });
     } else {
       if (previous && !previous.finished) { log(cwd, { kind: 'notice', text: 'A task is still open here. Resume it or close it first.' }); return; }
+      if (!deps.noGit) excludeRunFiles(cwd).catch(() => {});
       const request = await hooks.run('request', { message, cwd, cfg });
       if (request.errors?.length) { log(cwd, { kind: 'error', text: request.errors.join('\n') }); return; }
       const goal = String(message.prompt || '').trim();

@@ -72,7 +72,7 @@ function prompt(ctx) {
 // check command runs once more on the finished tree; a failure goes in the report with its last lines.
 async function taskEnd({ job, cwd, report, cfg }) {
   const w = job.workflow;
-  if (cfg?.regressionWatch === false || w?.phase !== 'done' || (w.packages || []).length < 2) return;
+  if (cfg?.regressionWatch === false || w?.phase !== 'done' || ((w.packages || []).length < 2 && !(w.packages || []).some(p => p.checkNarrowed))) return;
   const cmds = [...new Set(w.packages.map(p => p.checkCommand).filter(c => commandArgs(c)))].slice(0, 3);
   for (const c of cmds) {
     const a = commandArgs(c), r = await run(cwd, a[0], a.slice(1), TIMEOUT);

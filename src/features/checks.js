@@ -78,7 +78,16 @@ async function result({ step, profile, job, result, cfg, cwd, stepCwd, signal })
   if (Object.hasOwn(data, 'blocked') || typeof data.report !== 'string' || !data.report.trim()) return;
   try {
     const log = logPath(job, step, profile);
-    result.checkResult = await runCheck(args, path.join(cwd, log), { cwd: stepCwd || cwd, env: envFor(profile), signal });
+    // Test impact: only the tests that touch what changed (the full suite runs again at the end).
+    let run = args;
+    if (cfg.testImpact !== false) {
+      const changed = await new Promise(r => require('node:child_process').execFile('git', ['status', '--porcelain', '-uall', '-z'], { cwd: stepCwd || cwd, maxBuffer: 8 << 20 },
+        (e, o) => r(e ? [] : String(o).split('\0').filter(x => x.length > 3 && !/D/.test(x.slice(0, 2))).map(x => x.slice(3)))));
+      run = require('../impact').narrow(args, changed, stepCwd || cwd);
+      if (run !== args) job.workflow.packages[step.index].checkNarrowed = true;
+    }
+    result.checkResult = await runCheck(run, path.join(cwd, log), { cwd: stepCwd || cwd, env: envFor(profile), signal });
+    if (run !== args) result.checkResult.narrowed = run.length - args.length;
     result.checkResult.log = log;
   } catch (e) { result.checkResult = { exit: 1, tail: 'Could not run check: ' + e.message }; }
 }

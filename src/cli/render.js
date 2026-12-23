@@ -137,7 +137,7 @@ function renderPlain(e, { color = true, verbose = false, label = id => id, cols 
       if (later.length) out.push('', '  ' + c.bold('Left for later'), ...later.flatMap(d => markdown('- ' + d, c, cols - 2, '  ')));
       // In a live session the finish card under the report shows the cost, so it is not repeated here.
       if (e.secrets?.length) out.push('', '  ' + c.red(c.bold('! Possible secrets in the code: ')) + e.secrets.slice(0, 4).map(x => x.what + ' at ' + x.file + ':' + x.line).join(', ') + c.gray('. Remove them before you commit.'));
-      if (e.regression) out.push('', '  ' + c.red(c.bold('! ' + e.regression.command + ' fails on the finished tree')) + c.gray(' (each package passed on its own):'), ...String(e.regression.tail).split('\n').map(l => c.gray('    ' + l.slice(0, cols - 6))));
+      if (e.regression) out.push('', '  ' + c.red(c.bold('! ' + e.regression.command + ' fails on the finished tree')) + c.gray(' (the checks during the build passed):'), ...String(e.regression.tail).split('\n').map(l => c.gray('    ' + l.slice(0, cols - 6))));
       if (e.confidence) out.push('', '  ' + (e.confidence.level === 'high' ? c.green : e.confidence.level === 'medium' ? c.yellow : c.red)('● ') + c.gray(e.confidence.text));
       out.push(...fileLines(e.files, c, e.why), '', ...(live && ok ? [] : costLines(e.cost, c)));
       return out;

@@ -297,3 +297,18 @@ test('ux: OSC 8 links for real paths only, widths ignore them, ctrl+k opens the 
   const ed = require('../src/cli/editor');
   assert.ok(typeof ed.prompt === 'function');
 });
+
+test('speed: test impact narrows node --test, jest and vitest, and falls back to the full run', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { narrow } = require('../src/impact');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-imp-'));
+  fs.mkdirSync(path.join(dir, 'src')); fs.mkdirSync(path.join(dir, 'test'));
+  fs.writeFileSync(path.join(dir, 'test', 'math.test.js'), "const m = require('../src/math');");
+  fs.writeFileSync(path.join(dir, 'test', 'other.test.js'), "const o = require('../src/other');");
+  assert.deepStrictEqual(narrow(['node', '--test'], ['src/math.js'], dir), ['node', '--test', 'test/math.test.js']);
+  assert.deepStrictEqual(narrow(['node', '--test'], ['src/unrelated.js'], dir), ['node', '--test'], 'nothing found → the full suite');
+  assert.deepStrictEqual(narrow(['npx', 'jest'], ['src/a.ts'], dir), ['npx', 'jest', '--findRelatedTests', 'src/a.ts']);
+  assert.deepStrictEqual(narrow(['npx', 'vitest', 'run'], ['src/a.ts'], dir), ['npx', 'vitest', 'related', '--run', 'src/a.ts']);
+  assert.deepStrictEqual(narrow(['npx', 'jest'], ['src/a.ts', 'package.json'], dir), ['npx', 'jest'], 'config changes run everything');
+  assert.deepStrictEqual(narrow(['npm', 'test'], ['src/math.js'], dir), ['npm', 'test'], 'an opaque script is left alone');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

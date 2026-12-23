@@ -54,6 +54,7 @@ function buildSettings(get, { trusted = true } = {}) {
     crossReview: c.get('crossReview') !== false,
     trackRecord: c.get('trackRecord') !== false,
     pacing: c.get('pacing') !== false,
+    testImpact: c.get('testImpact') !== false,
     stopOn: (Array.isArray(c.get('stopOn')) ? c.get('stopOn') : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 40),
     prices: c.get('prices') && typeof c.get('prices') === 'object' ? c.get('prices') : {}
   };

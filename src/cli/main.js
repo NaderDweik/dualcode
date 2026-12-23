@@ -17,6 +17,7 @@ Usage
   dualcode resume            Continue the open task from its last checkpoint
   dualcode approve           Build the plan that is waiting for approval
   dualcode queue             Run the tasks lined up with /queue, waiting for resets
+  dualcode bench             Where the time goes on this machine (no model calls)
   dualcode watch             Follow the run in this folder from another terminal
   dualcode ci                Review this branch before a push (exit 1 on a blocking bug)
   dualcode status            Your CLIs, accounts and usage
@@ -41,7 +42,7 @@ Options
 The team comes from your editor's DualCode settings (VS Code, Cursor, Windsurf, VSCodium) and ~/.dualcode/settings.json.
 The task can also come on stdin: git diff | dualcode "review this"`;
 
-const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue']);
+const COMMANDS = new Set(['resume', 'approve', 'status', 'undo', 'close', 'update', 'help', 'version', 'ci', 'watch', 'queue', 'bench']);
 
 function parseArgs(argv) {
   const flags = { verbose: false, json: false, color: undefined, chat: false, team: false, approvePlan: false, cwd: '', eco: '', lead: '' };
@@ -536,7 +537,33 @@ async function main(argv, io = {}, deps = {}) {
     if (cmd === 'session') {
       // A light terminal background gets deeper colours. Asked once at start; terminals that do not answer stay dark.
       if (cap.color && cap.theme === 'auto' && !env.COLORFGBG && !io.readEntry) { const light = await fx.askBackground(stdin, stdout); if (light) lightNow(true); }
+      // Warm the coding CLIs (binary and node modules into the OS cache) so the first message starts faster.
+      if (cfg.warmCli !== false && !deps.run && !deps.createEngine) {
+        const findCli = c2 => require('../profiles').findAllCli(c2)[0] || '';
+        for (const cmdName of new Set(cfg.profiles.filter(p => p.enabled).map(p => p.command || p.cli))) {
+          const bin = findCli(cmdName);
+          if (bin) try { require('node:child_process').spawn(bin, ['--version'], { stdio: 'ignore', detached: false }).on('error', () => {}).unref(); } catch {}
+        }
+      }
       return finish(await session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI, fxRun }));
+    }
+    // `dualcode bench`: where the time goes on this machine, with no model calls.
+    if (cmd === 'bench') {
+      const findCli = c2 => require('../profiles').findAllCli(c2)[0] || '', cp = require('node:child_process');
+      const time = (bin, args, o = {}) => { const t = process.hrtime.bigint(); const r = cp.spawnSync(bin, args, { stdio: 'ignore', timeout: 20000, ...o }); return r.error ? null : Number(process.hrtime.bigint() - t) / 1e6; };
+      const rows = [['DualCode start', Math.round(process.uptime() * 1000)]];
+      for (const p of [...new Map(cfg.profiles.filter(x => x.enabled).map(x => [x.command || x.cli, x])).values()]) {
+        const bin = findCli(p.command || p.cli);
+        if (!bin) continue;
+        const cold = time(bin, ['--version']), warm = time(bin, ['--version']);
+        if (cold !== null) rows.push([(require('../profiles').CLI_INFO[p.cli]?.label || p.label) + ' start', Math.round(cold), Math.round(warm)]);
+      }
+      const g = time('git', ['status', '--porcelain'], { cwd });
+      if (g !== null) rows.push(['git status', Math.round(g)]);
+      const t0 = Date.now(); try { await require('../repomap').repoMap({ cwd, store: global }); rows.push(['Repo map', Date.now() - t0]); } catch {}
+      print(['', c.bold('Bench') + c.gray(' · ' + cwd), '', ...rows.map(([n, a, b]) => '  ' + tui.pad(n, 24) + tui.pad(a + ' ms', 10) + (b !== undefined ? c.gray('warm ' + b + ' ms') : '')), '',
+        c.gray('  Model time is not measured here: it depends on the plan and the task. /stats has your task times.'), '']);
+      return finish(0);
     }
     // `dualcode queue`: run every queued task, waiting for resets in between (leave it running overnight).
     if (cmd === 'queue') {

@@ -723,7 +723,8 @@ const COMMANDS = [
     let text = '';
     try { text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'CHANGELOG.md'), 'utf8'); } catch {}
     const parts = text.split(/^## /m).slice(1), want = String(arg || '').trim().replace(/^v/, '');
-    const sec = (want ? parts.find(p => p.startsWith(want)) : parts[0]) || '';
+    const mine = require('../../package.json').version;
+    const sec = (want ? parts.find(p => p.startsWith(want)) : parts.find(p => p.startsWith(mine + '\n') || p.startsWith(mine + ' ')) || parts[0]) || '';
     if (!sec) { ctx.print([c.gray('  ' + (want ? 'No notes for ' + want + ' here. ' : '') + 'All releases: ' + url)]); return; }
     const [head, ...body] = sec.trim().split('\n'), W = Math.min((ctx.cols?.() || 100) - 2, 110);
     const lines = tui.markdown(body.join('\n').trim(), c, W, '  ');

@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+A full review pass: every command was run in a real terminal, side by side with Claude Code, and what was broken or clumsy is fixed.
+
+**Fixed**
+- **/race works.** Races failed in any folder DualCode had run in before (git refused the snapshot); the track, the result cards and the leaderboard now show. A retry never resumes a session inside a deleted race worktree. Codex commands show as the command itself, not `/bin/zsh -lc "…"`. Two identical builds are a tie, not a fake win.
+- **Esc on a quick answer** stops it at once. Before, it started a full answer in its place. Quick answers also stop when DualCode closes, so a closed terminal no longer leaves a CLI running and spending.
+- `/mode` no longer opens `/model` (exact names win). `/sound` and `/gc` no longer crash. `/hook` asks before installing. `/export` refuses to write an empty file. `/replay` plays this folder's runs.
+- Questions behind a lead-in ("in two bullets, what does…?") get a quick answer instead of a team run; "can you fix it?" is work.
+- A pasted DualCode answer asks before it is sent back as a task.
+
+**Fewer tokens**
+- `/fix-tests` runs the suite here first: nothing is spent when it passes, and the team gets the failures up front.
+- `/changelog`, `/resolve` and small races go straight to one builder, with no planning step. Adding a small method or helper takes the fast path.
+- `/compact` really starts the next answer fresh. `/context` shows how big the chat session is.
+
+**Cleaner screen**
+- A compact welcome like Claude Code's: the wordmark with the version, providers and folder beside it. No box.
+- **Celebrations** (`/config`): subtle by default, with a short confetti and at most one line for a level or badge. Boss fights and jackpots only with "full".
+- `?` shows every shortcut in columns. "Left for later" drops housekeeping (commit, push, logs). The race replaces the team map while it runs.
+- Signed-out accounts leave `/model`, `/agents` and the welcome list; `/accounts` signs them in or removes them, and the reminder shows once a day.
+
+**Better commands**
+- `/accounts` manages every subscription in one list. `/usage` offers to sign in or remove signed-out accounts.
+- `/diff` shows your own uncommitted changes when no task changed files. `/commit` offers an earlier task's changes that are still uncommitted.
+- `/release-notes` shows this version's notes. `/tab` opens a real tab in Ptyxis, GNOME Terminal, Konsole, WezTerm, kitty, iTerm and Terminal.app.
+- `/config` gains answer style, builder context, notifications and celebrations. `/permissions` folds the common dev tools into one row. `/pr-comments` explains what is missing (gh, sign-in, remote, pull request). `/map` hides tool folders.
+
 ## 1.4.0
 
 More out of every model and fewer tokens doing it, tasks that come back by themselves, and the Claude Code and Codex features DualCode was missing.

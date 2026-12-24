@@ -25,6 +25,12 @@ function pickProfile(profiles, accounts = {}, kind = 'small') {
     .sort((a, b) => rank(a.model || a.id) - rank(b.model || b.id))[0] || null;
 }
 
+// Quick answers run while DualCode is open only: a closed terminal (SIGHUP), a kill or /exit stops them too, so a CLI
+// never keeps answering (and spending) after DualCode is gone.
+const live = new Set();
+const killAll = () => { for (const ch of live) { try { ch.kill('SIGTERM'); } catch {} } live.clear(); };
+let hooked = false;
+
 function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = () => {}, signal, spawn = cp.spawn, style = '', effort = '' }) {
   const { findCli, envFor } = require('../profiles');
   const bin = findCli(profile.command || 'claude');
@@ -41,8 +47,11 @@ function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = 
     let child;
     try { child = spawn(bin, args, { cwd, env: { ...process.env, ...envFor(profile) }, stdio: ['pipe', 'pipe', 'ignore'] }); }
     catch { resolve(null); return; }
+    live.add(child);
+    if (!hooked) { hooked = true; process.once('exit', killAll); }
     let buf = '', said = '', final = null, usage = null;
-    const abort = () => child.kill('SIGTERM');
+    // Esc answers at once: the CLI gets SIGTERM (SIGKILL if it lingers) and the prompt comes back without waiting for it.
+    const abort = () => { try { child.kill('SIGTERM'); } catch {} setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref?.(); resolve(null); };
     signal?.addEventListener('abort', abort, { once: true });
     child.stdout.on('data', d => {
       buf += d;
@@ -56,6 +65,7 @@ function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = 
     });
     child.on('error', () => resolve(null));
     child.on('close', () => {
+      live.delete(child);
       signal?.removeEventListener('abort', abort);
       const answer = (final ?? said).trim();
       if (!answer) { resolve(null); return; }
@@ -67,4 +77,4 @@ function quickReply({ profile, text, cwd, recent = [], kind = 'small', onText = 
   });
 }
 
-module.exports = { quickReply, pickProfile, SYSTEM, ASK, ASK_TOOLS };
+module.exports = { killAll, quickReply, pickProfile, SYSTEM, ASK, ASK_TOOLS };

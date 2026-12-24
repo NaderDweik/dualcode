@@ -363,7 +363,7 @@ async function main(argv, io = {}, deps = {}) {
     engine.stop();
   };
   // SIGTERM (a closed terminal, kill) ends the process at once: stop the run, free the folder, leave.
-  const onSigterm = () => { clearStatus(); engine.stop(); release(); (io.exit || process.exit)(143); };
+  const onSigterm = () => { clearStatus(); engine.stop(); require('./quick').killAll(); release(); (io.exit || process.exit)(143); };
   if (!io.noSignals) { process.on('SIGINT', onSigint); process.on('SIGTERM', onSigterm); process.on('SIGHUP', onSigterm); }
 
   let tick = 0, began = Date.now();
@@ -987,7 +987,8 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   // While something runs the input stays live, as in Claude Code: text goes to the team as a note (to the package picked
   // with ↑↓ or a click, else to the whole team) and reaches it at its next step; commands queue until the run ends.
   // ↑↓ with an empty input pick a package, ⏎ opens it to show what its agent is doing; esc closes it, then interrupts.
-  const whileRunning = async (fn, { input = true } = {}) => {
+  const whileRunning = async (fn, { input = true, quickAnswer = false } = {}) => {
+    whileRunning.aborted = false;
     const raw = !!stdin.isTTY && typeof stdin.setRawMode === 'function';
     const ctl = new AbortController();
     const ui = input && raw && liveUI ? liveUI : null;
@@ -997,7 +998,11 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     let held = '', heldTimer = null;
     const pasteState = { paste: null };
     const packages = () => engine.view(cwd).job?.workflow?.packages || [];
-    const stop = hard => { ctl.abort(); interrupt(hard); };
+    // A quick answer has no saved steps to stop after: Esc just ends it, and nothing else starts in its place.
+    const stop = hard => {
+      if (quickAnswer) { if (ctl.signal.aborted && hard) return interrupt(true); ctl.abort(); whileRunning.aborted = true; return; }
+      ctl.abort(); interrupt(hard);
+    };
     const send = text => {
       history.push(text);
       if (text.startsWith('#')) {
@@ -1194,13 +1199,15 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     const route = state.mode === 'chat' ? 'chat' : state.mode === 'team' || state.mode === 'plan' ? 'run' : tui.intent(text);
     if (route === 'small' && quick) {
       const t0 = Date.now();
-      const r = await whileRunning(signal => quick(text, recent, signal, state.pick), { input: false });
+      const r = await whileRunning(signal => quick(text, recent, signal, state.pick), { input: false, quickAnswer: true });
+      if (!r && whileRunning.aborted) { print([c.gray('  ⎋ Stopped. Nothing was changed.')]); return; }
       totals.ms += Date.now() - t0;
       if (r) { await levelUp({ kind: 'quick', ms: Date.now() - t0 }, true); totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text }); print(['']); return; }
     }
     if (quick?.lean?.(text, route === 'small' ? 'chat' : route, state.eco)) {
       const t0 = Date.now();
-      const r = await whileRunning(signal => quick(text, recent, signal, state.pick, 'ask'), { input: false });
+      const r = await whileRunning(signal => quick(text, recent, signal, state.pick, 'ask'), { input: false, quickAnswer: true });
+      if (!r && whileRunning.aborted) { print([c.gray('  ⎋ Stopped. Nothing was changed.')]); return; }
       totals.ms += Date.now() - t0;
       if (r) { await levelUp({ kind: 'quick', ms: Date.now() - t0 }, true); totals.quick++; recent.push({ role: 'user', text }, { role: 'assistant', text: r.text.slice(0, 400) }); print(['']); return; }
     }

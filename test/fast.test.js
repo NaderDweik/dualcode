@@ -418,3 +418,19 @@ test('a small change raced with /race skips the plan and races its one package',
   assert.equal(w.packages[0].duel, true);
   assert.notEqual(fast.why('refactor the whole codebase', { message: { type: 'run', duel: true } }), '');
 });
+
+test('a quick answer stops at once on Esc, and DualCode leaving stops every quick answer still running', async () => {
+  const q = require('../src/cli/quick'), cp = require('node:child_process');
+  const kids = [];
+  const spawn = (b, a, o) => { const ch = cp.spawn('sleep', ['30'], o); kids.push(ch); return ch; };
+  const ctl = new AbortController(), t0 = Date.now();
+  const p = q.quickReply({ profile: { cli: 'claude', id: 'x' }, text: 'hi', cwd: process.cwd(), spawn, signal: ctl.signal });
+  setTimeout(() => ctl.abort(), 50);
+  assert.equal(await p, null);
+  assert.ok(Date.now() - t0 < 1000, 'resolved without waiting for the CLI to exit');
+  q.quickReply({ profile: { cli: 'claude', id: 'y' }, text: 'hi', cwd: process.cwd(), spawn });
+  await new Promise(r => setTimeout(r, 50));
+  q.killAll();
+  await new Promise(r => setTimeout(r, 200));
+  assert.ok(kids.every(k => k.signalCode || k.exitCode !== null), 'no CLI left running');
+});

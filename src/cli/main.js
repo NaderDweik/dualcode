@@ -539,8 +539,14 @@ async function main(argv, io = {}, deps = {}) {
         if (!tty) { print([c.bold('The plan is waiting.') + ' Run ' + c.blue('dualcode approve') + ' to build it.']); return 0; }
         const answer = await ask(io, c.bold('Build this plan? ') + c.gray('[Enter] build · type changes for the lead · n to stop: '));
         if (answer === null || /^n(o)?$/i.test(answer)) { print([c.gray('· The plan is saved. Approve it later to build it.')]); return 0; }
+        const a = answer.trim();
+        // A command here is a command, not a change for the lead (that cost a full re-plan before).
+        if (/^\/?(approve|build|y|yes|ok|go)$/i.test(a)) { began = Date.now(); await engine.approve(cwd); v = engine.view(cwd); continue; }
+        if (/^\/(n|no|stop|close|cancel)$/i.test(a)) { print([c.gray('· The plan is saved. /approve builds it later.')]); return 0; }
+        if (/^\/(todos|plan)$/i.test(a)) { print((v.job.workflow?.packages || []).map((p, i) => c.gray('  ' + String(i + 1).padStart(2) + '  ') + String(p.goal || '').replace(/\s+/g, ' '))); continue; }
+        if (a.startsWith('/')) { print([c.yellow('· ') + c.gray('Answer the plan first: Enter builds it, n keeps it for later (then ' + a.split(/\s/)[0] + ' runs), or type what to change.')]); continue; }
         began = Date.now();
-        if (answer.trim()) await engine.revise(cwd, answer.trim()); else await engine.approve(cwd);
+        if (a) await engine.revise(cwd, a); else await engine.approve(cwd);
         v = engine.view(cwd);
       }
 

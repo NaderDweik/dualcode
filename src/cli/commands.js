@@ -71,6 +71,7 @@ const SETTINGS = [
   { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },
   { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' },
   { key: 'motion', label: 'Animation', values: ['full', 'reduced', 'off'], note: 'Team map, pulses, confetti · reduced keeps colour, drops movement' },
+  { key: 'voice', label: 'Voice input', values: BOOL, note: 'Hold Space in an empty box and talk · /voice sets up speech to text' },
   { key: 'celebrate', label: 'Celebrations', values: ['subtle', 'full', 'off'], note: 'After a task · subtle: a short confetti and one line · full: boss fights, jackpots, level-up banners' },
   { key: 'weather', label: 'Live weather', values: BOOL, note: 'Rain, snow or fog over the sky scenes, from wttr.in every 30 minutes' },
   { key: 'theme', label: 'Theme', values: ['auto', 'dark', 'light'], note: 'auto asks the terminal for its background colour' }
@@ -732,6 +733,51 @@ const COMMANDS = [
     ctx.print(['', '  ' + c.bold('DualCode ' + head.trim()), ...lines.slice(0, max), ...(more ? [c.gray('  … ' + (lines.length - max) + ' more lines')] : []),
       '', c.gray('  Older: /release-notes <version> · ' + url), '']);
   } },
+  { name: 'voice', args: '[on|off|lang <code>]', group: 'Session', desc: 'Talk instead of typing: hold Space in an empty box (speech to text on this machine)', run: async (ctx, arg) => {
+    const v = require('./voice'), c = ctx.c, path = require('node:path'), os = require('node:os');
+    const home = process.env.DUALCODE_HOME || path.join(os.homedir(), '.dualcode');
+    const a = String(arg || '').trim(), on = ctx.conf.get('voice') === true;
+    const st = () => v.status({ home, setting: { whisper: ctx.conf.get('whisperPath'), model: ctx.conf.get('voiceModel') } });
+    if (/^off$/i.test(a)) { ctx.save({ voice: false }); ctx.reload(); ctx.print([c.gray('  Voice is off. /voice turns it on again.')]); return; }
+    const lang = /^lang(?:uage)?\s+(\S+)$/i.exec(a);
+    if (lang) { const code = lang[1].toLowerCase(); ctx.save({ voiceLanguage: code }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Voice language: ' + (code === 'auto' ? 'detected each time' : code)]); return; }
+    let s = st();
+    if (on && !s.missing.length && !/^on$/i.test(a)) {
+      ctx.print(['', '  ' + c.green('● ') + c.bold('Voice is on') + c.gray(' · hold Space in an empty box and talk; let go and edit the text before Enter'),
+        c.gray('    A tap records until the next Space or Enter · Esc cancels · /voice off turns it off'),
+        c.gray('    Recorder ' + path.basename(s.recorder[0]) + ' · speech to text ' + path.basename(s.whisper) + ' · model ' + path.basename(s.model) + ' · language ' + (ctx.conf.get('voiceLanguage') || 'auto')), '']);
+      return;
+    }
+    // Setup: what is missing, one step at a time, nothing installed without a yes.
+    if (!s.recorder) { ctx.print([c.yellow('  ! No sound recorder found.') + c.gray(process.platform === 'darwin' ? ' Install one: brew install sox' : ' Install alsa-utils (arecord) or pipewire-utils (pw-record), then /voice again.')]); return; }
+    if (!s.whisper) {
+      const brew = v.which('brew');
+      if (!brew) { ctx.print([c.yellow('  ! Speech to text needs whisper.cpp.') + c.gray(' Install it (github.com/ggml-org/whisper.cpp, or your package manager\'s whisper-cpp), then /voice again.')]); return; }
+      if (!await sure(ctx, 'Install whisper.cpp?', 'Install with Homebrew', 'brew install whisper-cpp · turns speech into text on this machine, no audio leaves it', 'green')) return;
+      ctx.print([c.gray('  Installing whisper.cpp…')]);
+      const code = await new Promise(res => { const ch = require('node:child_process').spawn(brew, ['install', 'whisper-cpp'], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; ch.stderr.on('data', d => { err += d; }); ch.on('close', k => res(k ? err.trim().split('\n').pop() || 'exit ' + k : 0)); ch.on('error', e => res(e.message)); });
+      s = st();
+      if (code || !s.whisper) { ctx.print([c.red('  ✖ The install did not work: ') + String(code || 'whisper-cli not found afterwards')]); return; }
+      ctx.print([c.green('  ✓ ') + 'whisper.cpp installed']);
+    }
+    if (!s.model) {
+      if (!await sure(ctx, 'Download the speech model?', 'Download it (' + v.MODEL_MB + ' MB)', 'whisper base · English, Arabic and 97 more languages · saved in ' + s.modelPath.replace(os.homedir(), '~'), 'green')) return;
+      const out = process.stderr, tty = !!out.isTTY;
+      let shown = -1;
+      try {
+        await v.download(v.MODEL_URL, s.modelPath, { onProgress: (got, total) => {
+          const pct = total ? Math.floor(got / total * 100) : 0;
+          if (pct === shown) return; shown = pct;
+          if (tty) out.write('\r\x1b[2K  ' + c.gray('Downloading the speech model ') + tui.progress(pct, 100, c, 24) + c.gray(' ' + pct + '% · ' + Math.round(got / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB'));
+        } });
+        if (tty) out.write('\r\x1b[2K');
+      } catch (e) { if (tty) out.write('\r\x1b[2K'); ctx.print([c.red('  ✖ ' + e.message)]); return; }
+      ctx.print([c.green('  ✓ ') + 'Speech model saved']);
+      s = st();
+    }
+    ctx.save({ voice: true }); ctx.reload();
+    ctx.print([c.green('  ✓ ') + c.bold('Voice is on.') + c.gray(' Hold Space in an empty box and talk; let go, check the text, press Enter.')]);
+  } },
   { name: 'pet', args: '[name …|kind …|colour …|style …|on|off]', group: 'Fun', desc: 'Your pet: pet it, feed it, rename it, change its kind and colour', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'bit', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'buddy', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
@@ -973,7 +1019,7 @@ async function oneBuilder(ctx, prompt) {
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
   ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+r', 'search what you sent'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['hold space', 'talk (after /voice)'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+r', 'search what you sent'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.

@@ -97,6 +97,7 @@ When every plan is full, the task waits for the reset and continues on its own, 
 - `dualcode -p "task"` prints only the answer; `--output-format json` or `stream-json` for scripts and CI.
 - Your Claude Code setup carries over: commands in `.claude/commands/` are slash commands, subagents in `.claude/agents/` join the team, and hooks use the same format.
 - "think hard" or "ultrathink" in a message raises the effort; `/style` makes answers concise, explanatory or teaching.
+- **Talk instead of typing:** `/voice` sets it up once, then hold Space in an empty box and talk. Let go, check the text, press Enter. Speech becomes text on your machine with whisper.cpp (English, Arabic and 97 more languages); no audio leaves it and nothing is billed.
 - **Ctrl+R** searches what you sent; `/add-dir`, `/security-review`, `/pr-comments` and a `"statusLine"` command, as in Claude Code.
 
 ### You stay in control

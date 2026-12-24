@@ -1,0 +1,134 @@
+'use strict';
+// /voice: hold Space in an empty input box and talk; let go and the words land in the box, to edit before Enter.
+// A tap instead of a hold records until the next Space or Enter (for terminals that do not repeat keys). Esc cancels.
+// Sound comes from the system recorder (arecord, parecord, pw-record, sox or ffmpeg) as raw 16 kHz mono PCM; the
+// speech is turned into text by whisper.cpp on this machine, so no audio leaves it and nothing is billed.
+const cp = require('node:child_process'), fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+
+const RATE = 16000;
+const EXTRA_DIRS = ['/home/linuxbrew/.linuxbrew/bin', '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin')];
+function which(bin, env = process.env) {
+  for (const d of [...String(env.PATH || '').split(path.delimiter), ...EXTRA_DIRS]) {
+    if (!d) continue;
+    const f = path.join(d, bin);
+    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch {}
+  }
+  return '';
+}
+
+// Each recorder writes signed 16-bit little-endian mono PCM at 16 kHz to stdout.
+function recorders(platform = process.platform) {
+  const ff = platform === 'darwin' ? ['-loglevel', 'quiet', '-f', 'avfoundation', '-i', ':0', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-']
+    : ['-loglevel', 'quiet', '-f', 'pulse', '-i', 'default', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'];
+  const list = [
+    ['arecord', ['-q', '-f', 'S16_LE', '-r', String(RATE), '-c', '1', '-t', 'raw', '-']],
+    ['parecord', ['--raw', '--format=s16le', '--rate=' + RATE, '--channels=1']],
+    ['pw-record', ['--rate', String(RATE), '--channels', '1', '--format', 's16', '-']],
+    ['rec', ['-q', '-t', 'raw', '-r', String(RATE), '-c', '1', '-b', '16', '-e', 'signed-integer', '-']],
+    ['ffmpeg', ff]
+  ];
+  return platform === 'darwin' ? [list[3], list[4]] : list;
+}
+
+const MODEL_NAME = 'ggml-base.bin';
+const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/' + MODEL_NAME;
+const MODEL_MB = 142;
+const modelDir = home => path.join(home, 'voice');
+
+// What is there: { recorder: [bin, args] | null, whisper: path, model: path, missing: [...] }.
+function status({ home, setting = {}, env = process.env, platform = process.platform } = {}) {
+  let recorder = null;
+  for (const [bin, args] of recorders(platform)) { const p = which(bin, env); if (p) { recorder = [p, args]; break; } }
+  const whisper = setting.whisper && fs.existsSync(setting.whisper) ? setting.whisper : which('whisper-cli', env) || which('whisper-cpp', env);
+  const own = path.join(modelDir(home), MODEL_NAME);
+  const model = setting.model && fs.existsSync(setting.model) ? setting.model : fs.existsSync(own) ? own : '';
+  const missing = [!recorder && 'recorder', !whisper && 'whisper', !model && 'model'].filter(Boolean);
+  return { recorder, whisper, model, missing, modelPath: own };
+}
+
+// Starts recording. → { level() 0..1, ms(), stop() → Promise<Buffer>, cancel() } or { error }.
+function record(recorder, { spawn = cp.spawn, now = Date.now } = {}) {
+  if (!recorder) return { error: 'No sound recorder found (arecord, parecord, pw-record, sox or ffmpeg).' };
+  let child;
+  try { child = spawn(recorder[0], recorder[1], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return { error: 'The recorder did not start: ' + e.message }; }
+  const chunks = [], t0 = now();
+  let level = 0, peak = 0, floor = 1, failed = '', closed = false;
+  const done = new Promise(res => { child.on('close', () => { closed = true; res(); }); child.on('error', e => { failed = e.message; closed = true; res(); }); });
+  child.stdout.on('data', d => {
+    chunks.push(d);
+    // Loudness of the latest chunk (RMS), eased so the meter moves smoothly.
+    let sum = 0, n = 0;
+    for (let i = 0; i + 1 < d.length; i += 2) { const v = d.readInt16LE(i) / 32768; sum += v * v; n++; }
+    const rms = n ? Math.sqrt(sum / n) : 0;
+    level = level * 0.6 + Math.min(1, rms * 6) * 0.4;
+    if (n) { peak = Math.max(peak, rms); floor = Math.min(floor, rms); }
+  });
+  const end = sig => { if (!closed) { try { child.kill(sig); } catch {} setTimeout(() => { if (!closed) try { child.kill('SIGKILL'); } catch {} }, 800).unref?.(); } return done; };
+  return {
+    level: () => level, ms: () => now() - t0, failed: () => failed,
+    // Speech rises well above the room's quietest moment; steady hum or silence does not.
+    heard: () => peak > 0.02 && peak > floor * 4,
+    stop: async () => { await end('SIGINT'); const pcm = Buffer.concat(chunks); return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm; },
+    cancel: () => { end('SIGKILL'); }
+  };
+}
+
+function wav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 2, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+// whisper.cpp prints one line per segment; markers like [BLANK_AUDIO] or (music) are not words.
+function clean(out) {
+  return String(out || '').split('\n').map(l => l.replace(/^\s*\[[\d:.,\s>-]+\]\s*/, '')).join(' ')
+    .replace(/\[[A-Z_ ]+\]|\((?:music|silence|inaudible|blank audio)[^)]*\)|\*[^*]{0,30}\*/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// → { text } or { error }. lang: 'auto' (detects English, Arabic and the rest) or a code like 'en'.
+// The CPU path is the default: on laptop GPUs (Vulkan on integrated graphics) whisper.cpp was slower, 1.7 s against 4.9 s.
+function transcribe(pcm, { whisper, model, lang = 'auto', gpu = false, threads = Math.max(1, Math.min(8, os.cpus().length - 1)), execFile = cp.execFile, signal } = {}) {
+  if (pcm.length < RATE * 2 * 0.3) return Promise.resolve({ error: 'Too short to hear anything. Hold Space while you talk.' });
+  const file = path.join(os.tmpdir(), 'dualcode-voice-' + process.pid + '-' + Date.now() + '.wav');
+  fs.writeFileSync(file, wav(pcm), { mode: 0o600 });
+  return new Promise(res => {
+    const child = execFile(whisper, ['-m', model, '-f', file, '-nt', '-np', '-l', lang, '-t', String(threads), ...(gpu ? [] : ['-ng'])], { timeout: 120000, maxBuffer: 4 << 20 }, (err, out) => {
+      try { fs.unlinkSync(file); } catch {}
+      if (signal?.aborted) return res({ error: 'cancelled' });
+      const text = clean(out);
+      if (err && !text) return res({ error: 'whisper.cpp failed: ' + String(err.message || err).split('\n')[0] });
+      res(text ? { text } : { error: 'No words heard. Check the microphone, then try again.' });
+    });
+    signal?.addEventListener('abort', () => { try { child.kill('SIGKILL'); } catch {} }, { once: true });
+  });
+}
+
+// Downloads the speech model with progress, following redirects; writes to a .part file first.
+function download(url, file, { onProgress = () => {}, get = require('node:https').get } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return new Promise((res, rej) => {
+    const go = (u, hops) => get(u, { headers: { 'User-Agent': 'DualCode' } }, r => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops < 6) { r.resume(); return go(new URL(r.headers.location, u).toString(), hops + 1); }
+      if (r.statusCode !== 200) { r.resume(); return rej(new Error('Download failed: HTTP ' + r.statusCode)); }
+      const total = Number(r.headers['content-length']) || 0, part = file + '.part', out = fs.createWriteStream(part);
+      let got = 0;
+      r.on('data', d => { got += d.length; onProgress(got, total); });
+      r.pipe(out);
+      out.on('finish', () => { if (total && got !== total) return rej(new Error('Download was cut short.')); fs.renameSync(part, file); res(file); });
+      out.on('error', rej); r.on('error', rej);
+    }).on('error', rej);
+    go(url, 0);
+  });
+}
+
+// The level meter: eight bars that rise with your voice.
+const BARS = '▁▂▃▄▅▆▇█';
+function meter(level, t, n = 10) {
+  let s = '';
+  for (let i = 0; i < n; i++) { const wob = 0.55 + 0.45 * Math.sin(t / 90 + i * 1.7); s += BARS[Math.max(0, Math.min(7, Math.round(level * wob * 7 + (level > 0.02 ? 1 : 0))))]; }
+  return s;
+}
+
+module.exports = { status, record, transcribe, download, wav, clean, meter, recorders, which, MODEL_URL, MODEL_MB, MODEL_NAME, RATE };

@@ -4,6 +4,10 @@
 
 A full review pass: every command was run in a real terminal, side by side with Claude Code, and what was broken or clumsy is fixed.
 
+**New: /voice**
+- Hold Space in an empty box and talk; let go and the words land in the box to edit before Enter. A tap records until the next Space or Enter, Esc cancels. A live meter shows it is hearing you.
+- Speech becomes text locally with whisper.cpp (one-time setup: `/voice` offers to install it and download the 142 MB model). Language is detected each time, or fixed with `/voice lang en`. Silence is not sent to the model, so it does not make up words.
+
 **Fixed**
 - **/race works.** Races failed in any folder DualCode had run in before (git refused the snapshot); the track, the result cards and the leaderboard now show. A retry never resumes a session inside a deleted race worktree. Codex commands show as the command itself, not `/bin/zsh -lc "…"`. Two identical builds are a tie, not a fake win.
 - **Esc on a quick answer** stops it at once. Before, it started a full answer in its place. Quick answers also stop when DualCode closes, so a closed terminal no longer leaves a CLI running and spending.

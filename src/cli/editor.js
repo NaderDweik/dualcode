@@ -187,7 +187,7 @@ function layout(text, caret, inner, prefix) {
 }
 
 // The composer's lines and the caret position inside them (row index, column).
-function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null, highlight = null }) {
+function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null, highlight = null, voiceLine = '' }) {
   const W = tui.frameWidth(cols), inner = W - 4;
   const m = model.m;
   const color = border || c[accent] || c.blue;
@@ -196,7 +196,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
   const lines = [color('╭' + '─'.repeat(W - 2) + '╮')];
   rows.forEach((r, i) => {
     const lead = i === 0 ? color(prompt) : ' '.repeat(tui.width(prompt));
-    const body = !m.text && i === 0 && placeholder ? c.gray(placeholder) : highlight && !m.search ? highlight(r, i) : r;
+    const body = !m.text && i === 0 && voiceLine ? voiceLine : !m.text && i === 0 && placeholder ? c.gray(placeholder) : highlight && !m.search ? highlight(r, i) : r;
     lines.push(color('│') + ' ' + tui.pad(lead + body, inner) + ' ' + color('│'));
   });
   lines.push(color('╰' + '─'.repeat(W - 2) + '╯'));
@@ -229,7 +229,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
 // Runs one prompt on a TTY. opts.decorate(model) gives { prompt, accent, status, right, hint, placeholder } per redraw.
 // Resolves with the press() result that ended it: { submit }, { interrupt }, { eof }; { mode } and { clear } call
 // opts.onMode / opts.onClear and keep reading.
-function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false, palette = false, shake = false, scene = null, aura = 0 }) {
+function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onMode = () => {}, onClear = () => {}, onResize = null, now = Date.now, ticker = 0, escCancels = false, palette = false, shake = false, scene = null, aura = 0, voice = null }) {
   return new Promise(resolve => {
     const { m, press } = createModel({ history, suggest });
     let drawn = { rows: 0, caretRow: 0 }, done = false, lastFrame = '', items = [], boxTop = 0, mouseOn = false;
@@ -241,8 +241,9 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     // Moves from the caret back to the composer's first row and clears everything below.
     const wipe = () => { if (drawn.rows) stdout.write((drawn.caretRow ? '\x1b[' + drawn.caretRow + 'A' : '') + '\r\x1b[J'); };
     function draw(force = true, reuse = false) {
-      const d = reuse && lastD ? lastD : decorate(m);
-      lastD = d;
+      const base = reuse && lastD ? lastD : decorate(m);
+      lastD = base;
+      const d = vrec ? { ...base, ...voiceDeco() } : vnote && Date.now() < vnote.until ? { ...base, hint: vnote.text } : base;
       const t = Date.now(), age = t - opened, wobble = fx && shake ? fx.shakeAt(age) : 0;
       let border = null;
       if (fx && shake && age < 340) border = s => fx.paint(cap, fx.mix(fx.RED, [96, 98, 112], age / 340), s);
@@ -300,6 +301,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       if (tick) clearInterval(tick);
       if (anim) clearInterval(anim);
       clearTimeout(holdTimer); clearTimeout(resizeTimer);
+      if (vrec) { vrec.ctl?.abort(); vrec.s.cancel(); voiceEnd(); }
       wipe();
       drawn = { rows: 0, caretRow: 0 };
       stdin.off('data', onData);
@@ -309,6 +311,58 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       stdin.pause();
       resolve(result);
     };
+    // ——— voice (voice.js): Space in an empty box records while held; a tap records until the next Space or Enter ———
+    let vrec = null, vnote = null, vtimer = null;
+    const HOLD_GAP = 260, TAP_AFTER = 800;
+    function voiceDeco() {
+      const t = Date.now(), r = vrec;
+      if (r.phase === 'text') return { accent: 'accent', voiceLine: c.accent('◌ ') + c.gray('Turning speech into text… · esc cancels'), hint: '' };
+      const secs = Math.floor(r.s.ms() / 1000), clock = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+      const how = r.phase === 'hold' ? 'release Space to stop' : r.phase === 'tap' ? 'Space or Enter to stop' : 'hold Space and talk';
+      const dot = Math.floor(t / 500) % 2 ? c.red('●') : c.red('○');
+      return { accent: 'red', voiceLine: dot + ' ' + c.red('Recording ' + clock) + '  ' + c.red(require('./voice').meter(r.s.level(), t)) + c.gray('  ' + how + ' · esc cancels'), hint: '' };
+    }
+    function voiceStart() {
+      const s = voice.begin();
+      if (!s || s.error) { vnote = { text: c.yellow('! ' + (s?.error || 'Voice is not ready.')) + c.gray(' /voice sets it up'), until: Date.now() + 5000 }; return; }
+      const t = Date.now();
+      vrec = { s, t0: t, last: t, phase: 'pending' };
+      vtimer = setInterval(() => {
+        if (!vrec || done) return;
+        const n = Date.now();
+        if (vrec.phase === 'pending' && n - vrec.t0 > TAP_AFTER) vrec.phase = 'tap';
+        if (vrec.phase === 'hold' && n - vrec.last > HOLD_GAP) voiceStop();
+        draw(false);
+      }, 50);
+    }
+    async function voiceStop() {
+      const r = vrec;
+      if (!r || r.phase === 'text') return;
+      r.phase = 'text'; r.ctl = new AbortController();
+      const pcm = await r.s.stop();
+      draw(false);
+      const got = r.s.heard && !r.s.heard() ? { error: 'No speech heard. Check the microphone, then hold Space and talk.' } : await voice.transcribe(pcm, r.ctl.signal);
+      if (vrec !== r) return; // cancelled meanwhile
+      voiceEnd();
+      if (got?.text) press({ paste: (m.text && !/\s$/.test(m.text) ? ' ' : '') + got.text }, now());
+      else if (got?.error && got.error !== 'cancelled') vnote = { text: c.yellow('! ' + got.error), until: Date.now() + 5000 };
+      for (const k of r.typed || []) { if (done) return; const res = press(k, now()); if (res && !res.mode && !res.clear && !res.palette) return finish(res); }
+      if (!done) draw();
+    }
+    function voiceEnd() { clearInterval(vtimer); vtimer = null; vrec = null; }
+    function voiceCancel() { const r = vrec; if (!r) return; r.ctl?.abort(); r.s.cancel(); voiceEnd(); vnote = { text: c.gray('Recording cancelled.'), until: Date.now() + 2500 }; }
+    // Keys while recording: Space keeps a hold going (or ends a tap), Enter stops, Esc / Ctrl+C cancel, the rest wait.
+    function voiceKey(k) {
+      const name = k.name || (k.seq && SEQ[k.seq]) || (k.ch && CTRL[k.ch]) || null, n = Date.now();
+      if (name === 'escape' || name === 'ctrl-c') return voiceCancel();
+      if (vrec.phase === 'text') { (vrec.typed = vrec.typed || []).push(k); return; } // applied after the text lands
+      if (k.ch === ' ' || (k.paste !== undefined && /^ +$/.test(k.paste))) {
+        if (vrec.phase === 'tap') return voiceStop();
+        if (vrec.phase === 'pending' && n - vrec.t0 <= TAP_AFTER) vrec.phase = 'hold';
+        vrec.last = n; return;
+      }
+      if (name === 'enter') return voiceStop();
+    }
     // An escape sequence can arrive split across reads (slow links): hold a trailing piece for a moment.
     let held = '', holdTimer = null;
     // A click on a suggestion picks it: a command runs (like Enter), a file name is completed (like Tab).
@@ -345,6 +399,8 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       for (const k of keys(data, parse)) {
         // A one-line question inside a command: Esc leaves it.
         if (escCancels && k.name === 'escape' && !m.list.length) return finish({ cancel: true });
+        if (vrec) { voiceKey(k); continue; }
+        if (voice && k.ch === ' ' && !m.text && !m.search && voice.on()) { voiceStart(); continue; }
         const r = press(k, now());
         if (!r) continue;
         if (r.mode) { onMode(); continue; }

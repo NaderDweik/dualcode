@@ -1255,10 +1255,20 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const onKonami = d => { if (!state.god && konami.feed(d)) { state.god = true; godNew = true; } };
   // A listener alone would start stdin flowing; keep it paused so it only hears what the input box reads.
   if (stdin.on && stdin.isTTY) { const paused = stdin.isPaused?.() ?? true; stdin.on('data', onKonami); if (paused) stdin.pause(); }
+  // /voice: Space in an empty box records (editor.js); whisper.cpp turns it into text here (voice.js).
+  const voiceIO = (() => {
+    const v = require('./voice'), get = k => settingsIO.conf?.()?.get(k);
+    const st = () => v.status({ home: process.env.DUALCODE_HOME || path.join(os.homedir(), '.dualcode'), setting: { whisper: get('whisperPath'), model: get('voiceModel') } });
+    return {
+      on: () => get('voice') === true,
+      begin: () => { const s = st(); return s.missing.length ? { error: 'Voice needs ' + s.missing.map(x => ({ recorder: 'a sound recorder', whisper: 'whisper.cpp', model: 'the speech model' })[x]).join(' and ') + '.' } : v.record(s.recorder); },
+      transcribe: (pcm, signal) => { const s = st(); return v.transcribe(pcm, { whisper: s.whisper, model: s.model, lang: get('voiceLanguage') || 'auto', gpu: get('voiceGpu') === true, signal }); }
+    };
+  })();
   const readOne = io.readEntry
     ? () => io.readEntry({ stdin, stdout, c }, c.accent('❯ '), history)
     : () => editor.prompt({
-      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, palette: true, scene: vibeLines, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
+      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, palette: true, scene: vibeLines, voice: voiceIO, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
       decorate: m => ({
         prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : /^\/[\w:-]+/.test(m.text) && commands.find(m.text.slice(1).split(/\s/)[0]) ? 'blue' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',

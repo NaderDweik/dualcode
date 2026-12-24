@@ -380,15 +380,30 @@ const COMMANDS = [
   { name: 'resolve', group: 'Git', desc: 'Resolve merge conflicts, keeping both sides', run: async ctx => {
     const g = require('./git'), files = await g.conflicts(ctx.cwd).catch(() => []);
     if (!files.length) { ctx.print([ctx.c.gray('  No merge conflicts.')]); return; }
-    return ctx.exec('run', g.resolvePrompt(files));
+    return oneBuilder(ctx, g.resolvePrompt(files));
   } },
   { name: 'changelog', group: 'Git', desc: 'Draft a CHANGELOG entry from the commits since the last tag', run: async ctx => {
     const p = await require('./git').changelogPrompt(ctx.cwd).catch(() => null);
     if (!p) { ctx.print([ctx.c.gray('  No commits to write up.')]); return; }
-    return ctx.exec('run', p.prompt);
+    return oneBuilder(ctx, p.prompt);
   } },
   { name: 'explain', group: 'Work', desc: 'Explain this project', run: ctx => ctx.exec('chat', PRESETS.explain) },
-  { name: 'fix-tests', group: 'Work', desc: 'Find and fix failing tests', run: ctx => ctx.exec('run', PRESETS.tests) },
+  { name: 'fix-tests', group: 'Work', desc: 'Find and fix failing tests (runs them here first: no tokens when they pass)', run: async ctx => {
+    // The suite runs locally first: a green suite costs nothing, and a red one hands the team the failures up front.
+    const ch = require('../features/checks'), path = require('node:path'), c = ctx.c;
+    const cmd = await ch.detect(ctx.cwd).catch(() => ''), args = cmd && ch.commandArgs(cmd);
+    if (!args) return ctx.exec('run', PRESETS.tests);
+    ctx.print([c.gray('  Running ' + cmd + ' here first…')]);
+    const t0 = Date.now();
+    let r;
+    try { r = await ch.runCheck(args, path.join(ctx.cwd, '.dualcode', 'logs', 'fix-tests.log'), { cwd: ctx.cwd, env: process.env, timeout: 600000 }); }
+    catch { return ctx.exec('run', PRESETS.tests); }
+    const secs = ((Date.now() - t0) / 1000).toFixed(1) + 's';
+    if (r.exit === 0) { ctx.print([c.green('  ✓ ') + cmd + ' passes' + c.gray(' (' + secs + '). Nothing to fix, no tokens spent.')]); return; }
+    const tail = String(r.tail || '').split('\n').filter(l => l.trim());
+    ctx.print([c.red('  ✖ ') + cmd + ' fails' + c.gray(' (' + secs + ')'), ...tail.slice(-8).map(l => c.gray('    ' + tui.truncate(l, (ctx.cols?.() || 100) - 6))), c.gray('  Sending the failures to the team…')]);
+    return ctx.exec('run', PRESETS.tests + '\n\nThe suite (' + cmd + ') fails now. Its output:\n```\n' + tail.slice(-60).join('\n').slice(-6000) + '\n```');
+  } },
   { name: 'init', group: 'Work', desc: 'Write .dualcode/RULES.md for this project', run: ctx => ctx.exec('run', PRESETS.init) },
   { name: 'mode', args: '[auto|team|plan|chat]', group: 'Work', desc: 'How messages are handled (shift+tab cycles)', run: async (ctx, arg) => {
     if (MODES.some(([m]) => m === arg)) return ctx.setMode(arg);
@@ -935,6 +950,13 @@ function choose(ctx, row, effort) {
 }
 
 const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n || 0));
+
+// A job whose plan is already known (write the changelog, resolve these conflicts): straight to one builder and a review,
+// without the lead's planning step (the full team spent ~20k tokens planning a changelog entry).
+async function oneBuilder(ctx, prompt) {
+  ctx.overrides.message = { workflow: require('../features/fast').fastWorkflow(prompt, { cfg: ctx.cfg }) };
+  try { return await ctx.exec('run', prompt); } finally { delete ctx.overrides.message; }
+}
 
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],

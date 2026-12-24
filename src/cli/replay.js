@@ -18,13 +18,13 @@ function slice(log = []) {
 
 const stamp = t => new Date(t).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
-function save(home, log, now = Date.now()) {
+function save(home, log, now = Date.now(), cwd = '') {
   const entries = slice(log);
   if (entries.length < 2) return null;
   const dir = dirOf(home);
   fs.mkdirSync(dir, { recursive: true });
   const id = stamp(entries[0].t || now);
-  const rec = { v: 1, id, at: entries[0].t || now, goal: String(entries[0].text || '').slice(0, 200), entries };
+  const rec = { v: 1, id, at: entries[0].t || now, goal: String(entries[0].text || '').slice(0, 200), cwd, entries };
   fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify(rec));
   // Keep the newest recordings; these files are ours, written above.
   const all = list(home);
@@ -92,7 +92,9 @@ async function play(ctx, rec) {
 async function run(ctx, arg = '') {
   const c = ctx.c, home = ctx.home;
   const [word, n] = String(arg).trim().split(/\s+/);
-  const ids = list(home);
+  // This folder's runs first: /replay in one project never plays another project's run.
+  const all = list(home), ids = [...all.filter(id => load(home, id)?.cwd === ctx.cwd), ...all.filter(id => load(home, id)?.cwd !== ctx.cwd)];
+  const hereCount = ids.filter(id => load(home, id)?.cwd === ctx.cwd).length;
   const pick = k => { const i = Math.max(1, parseInt(k, 10) || 1) - 1; return ids[i] ? load(home, ids[i]) : null; };
   // Before anything was saved, the current log still holds the last run.
   const fresh = () => { const entries = slice(ctx.engine?.log?.(ctx.cwd) || []); return entries.length > 1 ? { at: entries[0].t, goal: entries[0].text, entries, id: stamp(entries[0].t || Date.now()) } : null; };
@@ -101,11 +103,12 @@ async function run(ctx, arg = '') {
     if (!ids.length) return ctx.print([c.gray('  No recordings yet. Every finished run is saved here.')]);
     return ctx.print(['', ...ids.slice(0, 12).map((id, i) => {
       const r = load(home, id);
-      return '  ' + c.bold(String(i + 1).padStart(2)) + '  ' + c.gray(new Date(r?.at || 0).toLocaleString().padEnd(22)) + ' ' + String(r?.goal || '').slice(0, Math.max(20, (ctx.cols?.() || 80) - 34));
+      return '  ' + c.bold(String(i + 1).padStart(2)) + '  ' + c.gray(new Date(r?.at || 0).toLocaleString().padEnd(22)) + ' ' + String(r?.goal || '').replace(/\s+/g, ' ').slice(0, Math.max(20, (ctx.cols?.() || 80) - 50)) + (r?.cwd && r.cwd !== ctx.cwd ? c.gray('  · ' + path.basename(r.cwd)) : '');
     }), '', c.gray('  /replay 2 plays the second · /replay export 2 saves it as .cast'), '']);
   }
-  const rec = word === 'export' ? (pick(n) || fresh()) : (pick(word) || fresh());
-  if (!rec) return ctx.print([c.gray('  No run yet. Ask the team for something, then try /replay again.')]);
+  const first = () => (hereCount ? pick(1) : fresh());
+  const rec = word === 'export' ? (n ? pick(n) : first()) : word ? pick(word) : first();
+  if (!rec) return ctx.print([c.gray('  No run in this folder yet. Ask the team for something, then try /replay again.' + (ids.length ? ' /replay list shows runs from other folders.' : ''))]);
   if (word === 'export') {
     const file = path.join(ctx.cwd || process.cwd(), 'dualcode-' + rec.id + '.cast');
     fs.writeFileSync(file, cast(rec, { cols: Math.min(120, ctx.cols?.() || 100), profiles: ctx.cfg?.profiles }));

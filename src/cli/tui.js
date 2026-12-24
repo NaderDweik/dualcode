@@ -30,6 +30,7 @@ const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
 const TASK_VERBS = 'fix|add|build|create|implement|make|write|refactor|rename|remove|delete|update|change|migrate|upgrade|convert|move|replace|optimi[sz]e|improve|test|debug|setup|set up|install|redesign|design|port|translate|clean|split|merge|rewrite|generate|scaffold|integrate|wire|hook up|extract|bump|deploy|ship|document|lint|format|speed up|resolve|handle|support|enable|disable|polish|restyle|cover';
 const LEAD_IN = '(?:(?:please|pls|ok|okay|now|so|then|also|and|hey)[,\\s]+)*(?:(?:can|could|would|will) you\\s+|i (?:want|need) (?:you )?to\\s+|i(?:\'d| would) like (?:you )?to\\s+|let\'?s\\s+|go ahead and\\s+|help me\\s+|try to\\s+)?';
 const TASK_RE = new RegExp('^' + LEAD_IN + '(?:' + TASK_VERBS + ')\\b', 'i');
+const ASK_TO_RE = new RegExp('\\b(?:can|could|would|will) (?:you|u) (?:please |also |just )?(?:' + TASK_VERBS + ')\\b', 'i');
 const QUESTION_RE = /^(?:what|why|how|where|when|who|whom|which|whose|is|are|was|were|does|do|did|can|could|should|would|will|explain|describe|tell me|show me|summari[sz]e|list|compare|walk me through|what's|whats|how's|is there|are there)\b/i;
 const GREET = '(?:h+i+|he+y+|hello+|hell+o+|yo+|sup|hola|salam|marhaba|ahlan|thanks?|thank you|thx|ty|ok+|okay|k|cool|nice|great|awesome|perfect|good (?:morning|afternoon|evening|night)|bye|lol|haha+|wow|gm|gn)';
 const SMALL_TALK_RE = new RegExp('^(?:' + GREET + '|how are (?:you|u)|how\'?s it going|what\'?s up|whats up|who are (?:you|u)|what are (?:you|u))' +
@@ -42,7 +43,14 @@ function intent(text) {
   if (SMALL_TALK_RE.test(t)) return 'small';
   if (TASK_RE.test(t)) return 'task';
   if (/```/.test(t) || t.length > 600) return 'task';
+  // "can you fix it?", "could you please add tests": a request phrased as a question is still work.
+  if (ASK_TO_RE.test(t)) return 'task';
   if (QUESTION_RE.test(t) || /\?\s*$/.test(t)) return 'chat';
+  // "In two bullets, what does total do?", "briefly: how does auth work": a question behind a short lead-in.
+  const rest = t.replace(/^(?:(?:in|with|using)\s[^,:?]{1,40}[,:]\s*|(?:briefly|quickly|please|hey|so|ok|okay|also|and|btw|quick question)\b[,:]?\s*)+/i, '');
+  if (rest !== t && (QUESTION_RE.test(rest) || TASK_RE.test(rest))) return TASK_RE.test(rest) ? 'task' : 'chat';
+  // A question mark in the first sentence, no task verb up front: a question with instructions on how to answer it.
+  if (/^[^.!\n]{3,200}\?/.test(t) && !/https?:\/\/\S*\?/.test(t)) return 'chat';
   return t.split(/\s+/).length <= 4 ? 'chat' : 'task';
 }
 

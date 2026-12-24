@@ -29,8 +29,10 @@ function request(ctx) {
   const snaps = global.get('accounts:v2', {}) || {}, notes = ctx.notices ||= [];
   const team = new Set(Object.values(cfg.chains || {}).flat());
   const used = (cfg.profiles || []).filter(p => p.enabled && team.has(p.id));
-  const out = [...new Set(used.filter(p => snaps[p.account]?.connected === false).map(p => p.label || p.id))];
-  if (out.length) notes.push(out.join(', ') + (out.length > 1 ? ' are' : ' is') + ' signed out, so the other models take those steps. /connect signs back in.');
+  // Signed-out accounts: said once a day (not on every task), by account name ("Codex 2"), with where to fix it.
+  const out = [...new Set(used.filter(p => snaps[p.account]?.connected === false).map(p => String(p.label || p.id).replace(/^(.*?)\s*·\s*(\d+)$/, (_, a, n) => a.replace(/\s+(Opus|Sonnet|Haiku|Fable)$/, '') + ' ' + n)))];
+  const outKey = 'out/' + out.join(',') + '/' + new Date().toISOString().slice(0, 10);
+  if (out.length && !seen.has(outKey)) { seen.set(outKey, 1); notes.push((out.length > 2 ? out.slice(0, -1).join(', ') + ' and ' + out.at(-1) : out.join(' and ')) + (out.length > 1 ? ' are' : ' is') + ' signed out; the other accounts take their steps. /accounts signs in or removes them.'); }
   if (cfg.pacing === false || cfg.eco === 'eco') return;
   const day = new Date().toISOString().slice(0, 10);
   for (const acct of new Set(used.map(p => p.account))) {

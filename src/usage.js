@@ -216,7 +216,7 @@ async function probeAccount(profile) {
   if (!fit.ok) return { ...base, installed: true, compatible: false, connected: false, detail: 'Not compatible', windows: [],
     usageDetail: 'Found ' + fit.bin + ', but it is not ' + CLI_INFO[profile.cli].label + '. Install the official CLI, or point the profile\'s "command" at it.' };
   bin = fit.bin;
-  if (profile.cli !== 'claude' && profile.cli !== 'codex') return { ...base, installed: true, compatible: true, connected: null, detail: CLI_INFO[profile.cli].label + ' does not report plan limits', windows: [] };
+  if (profile.cli !== 'claude' && profile.cli !== 'codex') return { ...base, installed: true, compatible: true, connected: null, detail: 'Ready · ' + CLI_INFO[profile.cli].label + ' shows no usage numbers', windows: [] };
   const auth = await (profile.cli === 'claude' ? claudeAuth : codexAuth)(bin, env);
   if (!auth.connected) return { ...base, ...auth, windows: [] };
   let usage = { windows: [], detail: '' };

@@ -260,7 +260,7 @@ test('accounts: pace forecasts, sign-in and pace notices, the CLI queue, per-fol
   assert.match(ctx.notices[1], /^Claude · Weekly · All models: 80% used, 3 days left, at this pace full in/);
   const again = { message: { type: 'run' }, cfg, global };
   pc.hooks.request(again);
-  assert.strictEqual(again.notices.length, 1, 'the pace notice shows once a day');
+  assert.strictEqual(again.notices.length, 0, 'the pace and signed-out notices show once a day');
 
   const q = require('../src/cli/queue');
   const mem = new Map(), store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), update: (k, v) => mem.set(k, v) };

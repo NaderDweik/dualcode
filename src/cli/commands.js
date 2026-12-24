@@ -88,8 +88,9 @@ const COMMANDS = [
   { name: 'model', args: '[name]', group: 'Providers', desc: 'Pick the model for chat, from every connected provider', run: async (ctx, arg) => {
     const c = ctx.c;
     ctx.print([c.gray('  Reading the models each provider offers…')]);
-    const rows = await modelRows(ctx);
+    const all = await modelRows(ctx), rows = all;
     if (arg) {
+      const rows = all.filter(x => !x.value || x.value.model !== undefined);
       const q = arg.toLowerCase();
       const r = q === 'auto' ? rows[0] : rows.find(x => x.value && (x.value.model.toLowerCase() === q || x.label.toLowerCase() === q)) || rows.find(x => x.value && (x.value.model + ' ' + x.label).toLowerCase().includes(q));
       if (!r) { ctx.print([c.yellow('  No model matches ' + arg + '. /model shows them all.')]); return; }
@@ -99,6 +100,7 @@ const COMMANDS = [
     const got = await ask(ctx, { title: 'Model for chat', rows,
       hint: 'Questions and small talk use this model. Team tasks keep their roles (/agents). Missing a provider? /connect adds it.' });
     if (!got) { ctx.print([c.gray('  Kept ' + currentLabel(ctx) + '.')]); return; }
+    if (got.row.value?.kind === 'accounts') return require('./connect').manageAll(ctx);
     return choose(ctx, got.row, got.effort);
   } },
   { name: 'usage', group: 'Providers', desc: 'Plan usage for every account', run: async ctx => {
@@ -108,7 +110,7 @@ const COMMANDS = [
     for (const [n, a] of list.entries()) {
       const s = a.state;
       if (n) out.push(''); // a blank line between accounts
-      out.push('  ' + (s.connected ? ctx.c.green('●') : ctx.c.yellow('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
+      out.push('  ' + (s.connected ? ctx.c.green('●') : s.connected === false ? ctx.c.yellow('●') : ctx.c.gray('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
       if (!ws.length) out.push(ctx.c.gray('    No usage numbers from this CLI.'));
       // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
@@ -155,7 +157,11 @@ const COMMANDS = [
         return;
       }
       const roles = Object.entries(v.chains);
-      const rows = roles.map(([role, chain]) => ({ group: role.startsWith('custom:') ? 'Your roles' : 'Roles', label: role.replace(/^custom:/, ''), note: ids(chain).map(lab).join(' → ') || 'nobody', value: role }));
+      // Signed-out accounts are skipped when a step is handed out, so the chain shows who can actually take it.
+      const outOf = id => v.accounts?.[v.profiles.find(p => p.id === id)?.account]?.connected === false;
+      const chainText = chain => { const all = ids(chain), live = all.filter(id => !outOf(id)), gone = all.length - live.length;
+        return (live.map(lab).join(' → ') || 'nobody signed in') + (gone ? '  (+' + gone + ' signed out)' : ''); };
+      const rows = roles.map(([role, chain]) => ({ group: role.startsWith('custom:') ? 'Your roles' : 'Roles', label: role.replace(/^custom:/, ''), note: chainText(chain), value: role }));
       const got = await ask(ctx, { title: 'Who does what', rows, verbs: { enter: 'change' }, start,
         hint: 'The first model in a role does the work; the next take over when it is busy or out of usage. ⏎ picks who goes first.' });
       if (!got) return;
@@ -199,7 +205,7 @@ const COMMANDS = [
       let version = '';
       if (bin) try { version = cp.execFileSync(bin, ['--version'], { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')[0]; } catch {}
       const a = v.accounts[p.account] || {}, name = ctx.accountName(p, CLI_INFO);
-      out.push('  ' + (bin && a.connected ? c.green('✓') : bin ? c.yellow('!') : c.red('✖')) + ' ' + tui.pad(c.bold(name), 20) + c.gray([bin ? version || 'installed' : 'not installed', a.detail].filter(Boolean).join(' · ')));
+      out.push('  ' + (bin && (a.connected || /^Ready/.test(a.detail || '')) ? c.green('✓') : bin ? c.yellow('!') : c.red('✖')) + ' ' + tui.pad(c.bold(name), 20) + c.gray([bin ? version || 'installed' : 'not installed', a.detail].filter(Boolean).join(' · ')));
       if (!bin && CLI_INFO[p.cli]?.install) fixes.push({ label: 'Install ' + CLI_INFO[p.cli].label, note: CLI_INFO[p.cli].install, value: { install: p.cli } });
       else if (bin && a.connected === false) fixes.push({ label: 'Sign in to ' + name, note: a.detail || '', value: { signin: p.id } });
     }
@@ -342,7 +348,19 @@ const COMMANDS = [
     ctx.print([v === 'fail' ? c.red('  ✖ Blocking problems found.') : v === 'pass' ? c.green('  ✔ Nothing blocking.') : c.yellow('  ! No clear verdict.')]);
   } },
   { name: 'hook', args: '[off]', group: 'Git', desc: 'Review every git push before it leaves (pre-push hook)', run: async (ctx, arg) => {
-    const c = ctx.c, off = /^(off|remove|uninstall)$/i.test(String(arg || '').trim());
+    const c = ctx.c, a = String(arg || '').trim().toLowerCase();
+    let off = /^(off|remove|uninstall)$/.test(a);
+    // No argument: say whether it is on and ask, instead of installing a hook (that spends a review on every push) unasked.
+    if (!a) {
+      let on = false;
+      try { const dir = path.resolve(ctx.cwd, require('node:child_process').execFileSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: ctx.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()); on = (fs.readFileSync(path.join(dir, 'pre-push'), 'utf8')).includes(require('./git').HOOK_MARK); } catch {}
+      if (!interactive(ctx)) { ctx.print(['  Pre-push review is ' + (on ? c.green('on') : c.gray('off')) + c.gray(' · /hook on turns it on, /hook off turns it off. Each push runs a short read-only review (/ci).')]); return; }
+      const got = await ask(ctx, { title: 'Pre-push review · ' + (on ? 'on' : 'off'), verbs: { enter: 'choose' }, rows: [
+        on ? { label: 'Turn it off', note: 'git push works as before', value: 'off' } : { label: 'Turn it on', note: 'every git push first gets a short read-only review (/ci) that stops a blocking bug; uses some plan usage per push', value: 'on' },
+        { label: 'Leave it ' + (on ? 'on' : 'off'), value: null }] });
+      if (!got?.row.value) return;
+      off = got.row.value === 'off';
+    }
     try {
       const r = await require('./git').installHook(ctx.cwd, { remove: off });
       ctx.print(['  ' + (r.installed ? c.green('✔ Pre-push review on. ') + c.gray('Skip once: DUALCODE_SKIP=1 git push') : r.removed ? c.green('✔ Pre-push review off.') : r.exists ? c.yellow('! ' + r.file + ' exists and is not DualCode\'s. Left alone.') : c.gray('No DualCode hook to remove.'))]);
@@ -492,7 +510,7 @@ const COMMANDS = [
     if (!u.available && interactive(ctx)) { ctx.print([ctx.c.gray(u.done ? '  The last task is undone already.' : '  Nothing to undo.')]); return; }
     if (await sure(ctx, 'Undo the last task?', 'Restore ' + (u.count || '') + ' file' + (u.count === 1 ? '' : 's'), 'Puts them back as they were before it ran', 'yellow')) return ctx.exec('undo');
   } },
-  { name: 'rewind', group: 'Task', desc: 'Same as /undo', run: ctx => find('undo').run(ctx, '') },
+  { name: 'rewind', hidden: true, group: 'Task', desc: 'Same as /undo', run: ctx => find('undo').run(ctx, '') },
   { name: 'close', group: 'Task', desc: 'Close the open task', run: async ctx => {
     const j = ctx.engine.view(ctx.cwd).job;
     if (!j || (j.finished && interactive(ctx))) { ctx.print([ctx.c.gray('  No open task.')]); return; }
@@ -631,8 +649,9 @@ const COMMANDS = [
     ctx.print(renderEntry(last, { color: ctx.c.bold('x') !== 'x', cols: ctx.cols(), live: true, full: true, label: id => (ctx.cfg.profiles || []).find(p => p.id === id)?.label || id }));
   } },
   { name: 'export', args: '[file]', group: 'Session', desc: 'Save this conversation to a Markdown file', run: (ctx, arg) => {
-    const file = path.resolve(ctx.cwd, arg || 'dualcode-session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
     const log = ctx.engine.log(ctx.cwd).filter(e => ['user', 'agent', 'plan', 'result', 'blocked', 'notice', 'error'].includes(e.kind));
+    if (!log.length) { ctx.print([ctx.c.gray('  Nothing to save yet: this conversation is empty.')]); return; }
+    const file = path.resolve(ctx.cwd, arg || 'dualcode-session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
     const md = log.map(e => e.kind === 'user' ? '## ❯ ' + e.text : e.kind === 'plan' ? '**Plan**\n\n' + (e.packages || []).map((p, i) => (i + 1) + '. ' + p.goal).join('\n') : e.kind === 'notice' ? '> ' + e.text : e.text).join('\n\n');
     fs.writeFileSync(file, '# DualCode session\n\n' + md + '\n');
     ctx.print([ctx.c.green('  ✓ ') + ctx.c.gray('Saved ' + log.length + ' entries to ' + file)]);
@@ -824,7 +843,12 @@ async function modelRows(ctx) {
   const cfg = ctx.cfg, pick = ctx.state.pick;
   const rows = [{ label: 'Auto', note: 'DualCode chooses: small talk on the cheapest model, questions on the lead', value: null, current: !pick }];
   const accounts = new Map();
-  for (const p of cfg.profiles) if (p.enabled) { if (!accounts.has(p.account)) accounts.set(p.account, []); accounts.get(p.account).push(p); }
+  // Signed-out accounts can't answer: they are left out (one line at the end says so) instead of filling the list.
+  const states = ctx.engine?.view?.(ctx.cwd)?.accounts || {}, out = [];
+  for (const p of cfg.profiles) if (p.enabled) {
+    if (states[p.account]?.connected === false && pick?.account !== p.account) { if (!out.includes(p.account)) out.push(p.account); continue; }
+    if (!accounts.has(p.account)) accounts.set(p.account, []); accounts.get(p.account).push(p);
+  }
   const lists = await Promise.all([...accounts].map(async ([account, list]) => {
     const base = list[0], cli = base.cli, bin = findCli(base.command || CLI_INFO[cli]?.bin || cli);
     let cat = null;
@@ -847,6 +871,10 @@ async function modelRows(ctx) {
         current: !!pick && pick.account === account && pick.model === m.id,
         value: { account, base: base.id, cli: base.cli, model: m.id, label: m.label, group } });
     }
+  }
+  if (out.length) {
+    const names = out.map(a => ctx.accountName(cfg.profiles.find(p => p.account === a), CLI_INFO));
+    rows.push({ group: 'Signed out', label: names.join(', '), note: 'sign in to use their models · ⏎ opens /accounts', value: { kind: 'accounts' }, tone: 'gray' });
   }
   return rows;
 }
@@ -928,10 +956,11 @@ function suggest(cwd) {
     const cmd = /^\/([\w-]*)$/.exec(before);
     if (cmd) {
       const q = cmd[1].toLowerCase();
-      const list = COMMANDS.filter(k => !k.hidden && k.name.startsWith(q));
+      // An exact name always comes first, so /mode ⏎ runs /mode and not /model.
+      const list = COMMANDS.filter(k => !k.hidden && k.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q));
       const more = q ? COMMANDS.filter(k => !k.hidden && !k.name.startsWith(q) && k.name.includes(q)) : [];
       let mine = []; try { mine = require('./custom').load(cwd).filter(k => !find(k.name) && k.name.includes(q)); } catch {}
-      return [...list, ...more, ...mine].map(k => ({ label: '/' + k.name, detail: k.scope ? k.desc + ' (' + k.scope + ')' : k.desc, insert: '/' + k.name + (k.args || k.scope ? ' ' : ''), from: 0, to: caret, kind: 'command' }));
+      return [...list, ...more, ...mine].sort((a, b) => (b.name === q) - (a.name === q)).map(k => ({ label: '/' + k.name, detail: k.scope ? k.desc + ' (' + k.scope + ')' : k.desc, insert: '/' + k.name + (k.args || k.scope ? ' ' : ''), from: 0, to: caret, kind: 'command' }));
     }
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
     if (at) {
@@ -946,4 +975,4 @@ function suggest(cwd) {
 
 function find(name) { return COMMANDS.find(k => k.name === name.toLowerCase()); }
 
-module.exports = { openTask, sure, conversations, ago, modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };
+module.exports = { ask, interactive, openTask, sure, conversations, ago, modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };

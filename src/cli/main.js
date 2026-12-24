@@ -244,7 +244,7 @@ async function main(argv, io = {}, deps = {}) {
   // Everything printed is kept (the last 4000 lines) so a resize can repaint the screen cleanly.
   const transcript = [];
   const keep = lines => { transcript.push(...lines); if (transcript.length > 4000) transcript.splice(0, transcript.length - 4000); };
-  const print = lines => { if (!lines.length) return; clearStatus(); keep(lines); stdout.write(lines.join('\n') + '\n'); };
+  const print = lines => { if (typeof lines === 'string') lines = lines.split('\n'); if (!lines?.length) return; clearStatus(); keep(lines); stdout.write(lines.join('\n') + '\n'); };
   // A function in the transcript is drawn again at the new width (the welcome card).
   const flat = () => transcript.flatMap(x => (typeof x === 'function' ? x() : [x]));
   const repaint = () => { panelRows = 0; panelAt = 0; const all = flat(); stdout.write('\x1b[2J\x1b[3J\x1b[H' + (all.length ? all.join('\n') + '\n' : '')); };
@@ -274,7 +274,7 @@ async function main(argv, io = {}, deps = {}) {
     if (flags.json) { stdout.write(JSON.stringify(entry) + '\n'); return; }
     if (live && (entry.kind === 'result' || entry.kind === 'blocked')) print(teamSummary());
     if (live && (entry.kind === 'result' || entry.kind === 'blocked' || entry.kind === 'error') && !entry.quick) { try { require('./sound').play(entry.kind === 'result' ? 'done' : entry.kind, { store: global, dir }); } catch {} }
-    if (live && (entry.kind === 'result' || entry.kind === 'blocked')) setImmediate(() => { try { require('./replay').save(dir, engine.log(cwd)); } catch { /* a replay is a nice-to-have */ } });
+    if (live && (entry.kind === 'result' || entry.kind === 'blocked')) setImmediate(() => { try { require('./replay').save(dir, engine.log(cwd), Date.now(), cwd); } catch { /* a replay is a nice-to-have */ } });
     const draw = () => renderEntry(entry, { color, verbose: flags.verbose, label, cols: tui.frameWidth(cols()) + 1, links: cap.links ? cwd : '', live, seen: renderSeen });
     if (live && print.live) print.live(draw); else print(draw());
     if (entry.kind === 'result' && !entry.quick) fxRun.last = { entry, models: new Set([team.lead, ...[...team.step.values()].flatMap(st => [st.builder, st.reviewer])].filter(Boolean)).size };
@@ -570,11 +570,27 @@ async function main(argv, io = {}, deps = {}) {
       if (!started) { started = true; if (live) stderr.write('\r\x1b[2K'); out('\n' + c.accent('●') + ' '); col = 2; }
       for (const word of chunk.split(/(\s+)/)) {
         if (!word) continue;
-        if (/\n/.test(word)) { out('\n  '); col = 2; continue; }
+        if (/\n/.test(word)) { out('\n  '); col = 2; mdState.bold = false; if (/\n\s*\n/.test(word)) mdState.code = false; continue; }
         if (/^\s+$/.test(word)) { if (col > 2) { out(' '); col++; } continue; }
-        if (col + tui.width(word) > W) { out('\n  '); col = 2; }
-        out(word); col += tui.width(word);
+        // Markdown as it streams: `code` in its colour, **bold** bold, without the marks; a heading line is bold.
+        const { text: vis, styled } = md(word, col === 2);
+        if (col + tui.width(vis) > W) { out('\n  '); col = 2; }
+        out(styled); col += tui.width(vis);
       }
+    };
+    const mdState = { code: false, bold: false, head: false };
+    const md = (word, lineStart) => {
+      if (lineStart) { mdState.head = false; if (/^#{1,4}$/.test(word)) { mdState.head = true; return { text: '', styled: '' }; } }
+      if (word.startsWith('```')) { mdState.code = !mdState.code; return { text: '', styled: '' }; }
+      let text = '', styled = '', run = '';
+      const flush = () => { if (!run) return; text += run; styled += mdState.code ? c.cyan(run) : mdState.bold || mdState.head ? c.bold(run) : run; run = ''; };
+      for (let i = 0; i < word.length; i++) {
+        if (word[i] === '`') { flush(); mdState.code = !mdState.code; continue; }
+        if (!mdState.code && word[i] === '*' && word[i + 1] === '*') { flush(); mdState.bold = !mdState.bold; i++; continue; }
+        run += word[i];
+      }
+      flush();
+      return { text, styled };
     };
     let r = null;
     try { r = await quickLib.quickReply({ profile, text, cwd, recent, signal, kind, onText: write, style: overrides.style || cfg.answerStyle, effort: require('../features/think').wanted(text) }); }
@@ -821,7 +837,7 @@ function banner({ cfg, cwd, engine, c, cols, store, pick, logoT = 1, scene = nul
     const more = counts.get(name) > new Set(list).size ? ' · ' + counts.get(name) + ' models' : '';
     rows.push((state.get(name) === true ? c.green('● ') : c.gray('● ')) + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
   }
-  if (signedOut.size) rows.push(c.gray('○ ' + [...signedOut].join(', ') + (inner >= 60 ? ' installed, not signed in · /connect' : ' · /connect')));
+  if (signedOut.size) rows.push(c.gray('○ ' + [...signedOut].join(', ') + (inner >= 60 ? ' signed out · /accounts signs in or removes them' : ' · /accounts')));
   rows.push('', c.gray('chat model: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(inner >= 60 ? '  · /model to change' : ''));
   if (!accounts.size) rows.push(c.yellow('No coding CLI connected yet.'), c.accent('/connect') + c.gray(inner >= 50 ? ' adds Claude Code, Codex, Qwen, Antigravity…' : ' adds one'));
   else rows.push(c.accent('/connect') + c.gray(inner >= 66 ? ' to add Claude Code, Codex, Qwen, Antigravity… with your own plan' : inner >= 36 ? ' to add a provider' : ''));
@@ -1136,7 +1152,22 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (what === 'run') await afterRun();
     return code;
   };
+  // Text DualCode itself wrote (an answer copied from the screen and pasted back) is not a task: sending it to the team
+  // costs a planning step that can only say so. Ask first.
+  const flat = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const ownWords = text => {
+    const t = flat(text);
+    if (t.length < 60) return false;
+    const mine = [...recent.filter(m => m.role === 'assistant').map(m => m.text), ...(engine.log?.(cwd) || []).slice(-40).filter(e => e.kind === 'agent' || e.kind === 'result').map(e => e.text)];
+    return mine.some(a => { const f = flat(a); return f.length >= 60 && (f.includes(t.slice(0, 80)) || t.includes(f.slice(0, 80))); });
+  };
   const say = async text => {
+    if (ownWords(text) && commands.interactive?.(ctx)) {
+      const got = await commands.ask(ctx, { title: 'This is DualCode\'s own answer', verbs: { enter: 'choose' }, rows: [
+        { label: 'Don\'t send it', note: 'it looks pasted from the screen', value: false },
+        { label: 'Send it anyway', value: true }] });
+      if (!got?.row.value) { print([c.gray('  Not sent. Ask a question or describe a task.')]); return; }
+    }
     // "add feature cards /race" (or /team, /plan) at the end of a message: that command, with the rest as its task.
     const tail = /^([\s\S]*\S)\s+\/(race|team|plan)\b\s*([\s\S]*)$/.exec(text);
     if (tail && commands.find(tail[2])) { print([c.gray('  → /' + tail[2])]); return commands.find(tail[2]).run(ctx, (tail[1] + ' ' + tail[3]).trim()); }

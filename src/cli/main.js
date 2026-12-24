@@ -1130,6 +1130,14 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (g.streakUp && !quiet) print([c.gray('  ') + c.yellow('🔥 ' + g.streak + '-day streak') + c.gray(' · +' + Math.min(50, g.streak * 5) + ' XP')]);
     else if (!quiet && g.gained && c.fx?.color) print([c.gray('  +' + g.gained + ' XP · ' + g.rank)]);
   };
+  // "?" in an empty box: every shortcut in columns, like Claude Code's.
+  const shortcutPanel = () => {
+    const W = tui.frameWidth(cols()) - 4, items = commands.SHORTCUTS.map(([k, d]) => [k, d]);
+    const n = W >= 110 ? 3 : W >= 72 ? 2 : 1, colW = Math.floor(W / n);
+    const rowsN = Math.ceil(items.length / n), out = [];
+    for (let r = 0; r < rowsN; r++) out.push(Array.from({ length: n }, (_, k) => items[k * rowsN + r]).filter(Boolean).map(([k, d]) => tui.pad(c.accent(k) + ' ' + c.gray(tui.truncate(d, Math.max(8, colW - tui.width(k) - 3))), colW)).join('').trimEnd());
+    return out;
+  };
   const run = async (what, text, opts = {}) => {
     // A task still open here would refuse the new message: ask what to do instead of only saying so.
     const open = engine.view(cwd).job;
@@ -1256,7 +1264,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
           const tail = !first && /^(race|team|plan)$/.test(name) && new RegExp('\\s\\/' + name + '\\b').test(m.text);
           return known && (first || tail) ? sp + c.accent(c.bold(w)) : all;
         }),
-        hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
+        hint: m.text === '?' ? shortcutPanel() : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
         status: withStatus(withUpdate((settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag()))))), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';
           return usageLines().flatMap(u => (u ? [c.accent(m) + c.gray(' · ') + u, u] : [c.accent(m)])).concat(c.accent(state.pick ? state.pick.label : ''));

@@ -212,7 +212,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
     }
     if (m.list.length > 8) lines.push(c.gray('    ' + (m.list.length - 8) + ' more · ↑↓ to choose, ' + (m.search ? 'enter to use' : 'tab to complete')));
   } else if (m.search) lines.push(c.gray('    Nothing you sent matches.'));
-  else if (hint) lines.push(tui.truncate('  ' + hint, W));
+  else if (hint) lines.push(...(Array.isArray(hint) ? hint : [hint]).map(h => tui.truncate('  ' + h, W)));
   else {
     // status and right come as alternatives, longest first: the widest pair that fits is used.
     // Usage matters more than the mode's description: try every mode line with the long usage, then the short.

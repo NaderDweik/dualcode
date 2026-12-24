@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1
 
 A full review pass: every command was run in a real terminal, side by side with Claude Code, and what was broken or clumsy is fixed.
 

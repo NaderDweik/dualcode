@@ -32,7 +32,9 @@ function request(ctx) {
   // Signed-out accounts: said once a day (not on every task), by account name ("Codex 2"), with where to fix it.
   const out = [...new Set(used.filter(p => snaps[p.account]?.connected === false).map(p => String(p.label || p.id).replace(/^(.*?)\s*·\s*(\d+)$/, (_, a, n) => a.replace(/\s+(Opus|Sonnet|Haiku|Fable)$/, '') + ' ' + n)))];
   const outKey = 'out/' + out.join(',') + '/' + new Date().toISOString().slice(0, 10);
-  if (out.length && !seen.has(outKey)) { seen.set(outKey, 1); notes.push((out.length > 2 ? out.slice(0, -1).join(', ') + ' and ' + out.at(-1) : out.join(' and ')) + (out.length > 1 ? ' are' : ' is') + ' signed out; the other accounts take their steps. /accounts signs in or removes them.'); }
+  // Remembered across sessions too: the welcome screen already says it each time DualCode opens.
+  const said = seen.has(outKey) || global.get('pacing:signedOutSaid', '') === outKey;
+  if (out.length && !said) { seen.set(outKey, 1); try { global.update?.('pacing:signedOutSaid', outKey); } catch {} notes.push((out.length > 2 ? out.slice(0, -1).join(', ') + ' and ' + out.at(-1) : out.join(' and ')) + (out.length > 1 ? ' are' : ' is') + ' signed out; the other accounts take their steps. /accounts signs in or removes them.'); }
   if (cfg.pacing === false || cfg.eco === 'eco') return;
   const day = new Date().toISOString().slice(0, 10);
   for (const acct of new Set(used.map(p => p.account))) {

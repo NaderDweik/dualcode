@@ -71,6 +71,7 @@ const SETTINGS = [
   { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },
   { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' },
   { key: 'motion', label: 'Animation', values: ['full', 'reduced', 'off'], note: 'Team map, pulses, confetti · reduced keeps colour, drops movement' },
+  { key: 'celebrate', label: 'Celebrations', values: ['subtle', 'full', 'off'], note: 'After a task · subtle: a short confetti and one line · full: boss fights, jackpots, level-up banners' },
   { key: 'weather', label: 'Live weather', values: BOOL, note: 'Rain, snow or fog over the sky scenes, from wttr.in every 30 minutes' },
   { key: 'theme', label: 'Theme', values: ['auto', 'dark', 'light'], note: 'auto asks the terminal for its background colour' }
 ];

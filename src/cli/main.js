@@ -448,13 +448,17 @@ async function main(argv, io = {}, deps = {}) {
       if (!celebrate) return;
       celebrate = false;
       if (cap.motion < 2 || !stderr.isTTY) return;
+      // Celebrations: "subtle" (default) is a short confetti burst that leaves nothing behind; "full" adds the boss fight
+      // and the jackpot, which stay in the scrollback; "off" shows nothing.
+      const party = conf.get('celebrate') || 'subtle';
+      if (party === 'off') return;
       const cost = fxRun.last?.entry?.cost || {};
       // A fix-it run that ends in a result becomes a boss fight instead of confetti.
       const boss = require('./boss');
       let fight = null;
-      try { fight = boss.fight(engine.log(cwd), cfg.profiles); } catch {}
-      if (fight?.won) { await fx.play(stderr, boss.bossFrames(cap, Math.min(tui.frameWidth(cols()), 90), fight), { fps: 30, keep: true }); return; }
-      if (require('./eggs').jackpot({ ms: cost.durationMs, tokens: cost.tokens })) { fxRun.jackpot = true; await fx.play(stderr, require('./eggs').slotFrames(cap, Math.min(tui.frameWidth(cols()), 80)), { fps: 30, keep: true }); return; }
+      if (party === 'full') try { fight = boss.fight(engine.log(cwd), cfg.profiles); } catch {}
+      if (party === 'full' && fight?.won) { await fx.play(stderr, boss.bossFrames(cap, Math.min(tui.frameWidth(cols()), 90), fight), { fps: 30, keep: true }); return; }
+      if (party === 'full' && require('./eggs').jackpot({ ms: cost.durationMs, tokens: cost.tokens })) { fxRun.jackpot = true; await fx.play(stderr, require('./eggs').slotFrames(cap, Math.min(tui.frameWidth(cols()), 80)), { fps: 30, keep: true }); return; }
       const colours = [...new Set([team.lead, ...[...team.step.values()].map(st => st.builder)].filter(Boolean))].map(tint).concat([fx.GREEN, fx.ACCENT]);
       await fx.play(stderr, fx.confetti(cap, { rows: 6, cols: Math.min(tui.frameWidth(cols()) - 2, 74) + 2, colours, seed: Date.now() % 997 }), { fps: 30 });
     }
@@ -1111,6 +1115,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const levelUp = async (e, quiet = false) => {
     let g; try { g = progress.record(global, e); } catch { return; }
     lastGain = g;
+    const party = settingsIO.conf?.()?.get('celebrate') || 'subtle';
+    if (party !== 'full') {
+      // One quiet line at most: a level, a badge or a streak; plain XP is not worth a line.
+      const bits = [g.levelUp && 'Level ' + g.level + (g.rankUp ? ' · ' + g.rank : ''), ...g.badges.map(b => 'badge: ' + b[1]), g.streakUp && g.streak + '-day streak'].filter(Boolean);
+      if (party === 'subtle' && bits.length && !quiet) print([c.gray('  ✦ ' + bits.join(' · ') + ' · /badge')]);
+      return;
+    }
     const show = async f => { if (c.fx?.color) await eggs.show({ stdin, stdout, print }, f); };
     const W = tui.frameWidth(cols());
     for (const [i, b] of g.badges.entries()) { const f = eggs.badgeFrames(c.fx, W, b); await show(i ? [f[f.length - 1]] : f); }

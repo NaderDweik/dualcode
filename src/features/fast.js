@@ -15,7 +15,8 @@ function why(goal, { cfg = {}, message = {} } = {}) {
   const t = String(goal || '').trim();
   if (cfg.fastPath === false) return 'off';
   if (message.mode === 'direct' || message.workflow || message.type !== 'run') return 'not a new task';
-  if (message.team || message.duel || cfg.approvePlan || message.approve) return 'full team asked for';
+  // A race of a small change races the build, not the plan: it takes the fast path too, with the one package raced.
+  if (message.team || cfg.approvePlan || message.approve) return 'full team asked for';
   if (cfg.eco === 'max') return 'max dial';
   if (!t || t.length > 280 || /```/.test(t) || t.split('\n').length > 3) return 'too long';
   if (BIG.test(t)) return 'sounds big';
@@ -25,14 +26,14 @@ function why(goal, { cfg = {}, message = {} } = {}) {
 }
 
 // A workflow that starts at the build step: the plan is the task itself, one package, reviewed like any other.
-function fastWorkflow(goal, { cfg = {} } = {}) {
+function fastWorkflow(goal, { cfg = {}, duel = false } = {}) {
   const roles = { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') };
   const base = createWorkflow(goal, { roles });
   const plan = {
     summary: 'A small change: one package, no separate plan.',
     packages: [{ goal: String(goal).trim().slice(0, 400), files: 'Whatever the task names; find them with a search.', exclude: 'Nothing else. No reformatting, no new dependencies.',
       check: 'The change does exactly what the task asks and nothing more; tests that cover it pass (add one if the task asks for it).',
-      kind: 'code', complexity: 'routine', difficulty: 'easy', risk: 'low' }]
+      kind: 'code', complexity: 'routine', difficulty: 'easy', risk: 'low', ...(duel ? { duel: true } : {}) }]
   };
   const s = advance(base, JSON.stringify(plan), { id: 'plan', phase: 'plan' });
   s.fast = true;
@@ -45,8 +46,8 @@ module.exports = {
     request(ctx) {
       const m = ctx.message || {};
       if (why(m.prompt, { cfg: ctx.cfg, message: m })) return;
-      m.workflow = fastWorkflow(m.prompt, { cfg: ctx.cfg });
-      (ctx.notices = ctx.notices || []).push('Small change: straight to build and review, no separate plan. Use /team for the full plan.');
+      m.workflow = fastWorkflow(m.prompt, { cfg: ctx.cfg, duel: !!m.duel });
+      (ctx.notices = ctx.notices || []).push(m.duel ? 'Small change: the two models race the build straight away, no separate plan.' : 'Small change: straight to build and review, no separate plan. Use /team for the full plan.');
     }
   }
 };

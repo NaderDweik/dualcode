@@ -409,3 +409,12 @@ test('ctrl+v pastes the clipboard as one paste', () => {
   assert.deepStrictEqual([...keys('a\x16b', { paste: null, clipboard: () => 'line 1\nline 2' })], [{ ch: 'a' }, { paste: 'line 1\nline 2' }, { ch: 'b' }]);
   assert.deepStrictEqual([...keys('\x16', { paste: null, clipboard: () => '' })], [], 'an empty clipboard pastes nothing');
 });
+
+test('a small change raced with /race skips the plan and races its one package', () => {
+  const fast = require('../src/features/fast');
+  assert.equal(fast.why('fix the typo in README.md', { message: { type: 'run', duel: true } }), '');
+  const w = fast.fastWorkflow('fix the typo in README.md', { duel: true });
+  assert.equal(w.packages.length, 1);
+  assert.equal(w.packages[0].duel, true);
+  assert.notEqual(fast.why('refactor the whole codebase', { message: { type: 'run', duel: true } }), '');
+});

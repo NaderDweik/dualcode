@@ -64,6 +64,9 @@ const SETTINGS = [
   { key: 'strictRoles', label: 'Strict roles', values: BOOL, note: 'A model only takes the roles you gave it' },
   { key: 'fullAccess', label: 'Full access', values: BOOL, note: 'Builders skip every permission check and sandbox, like --dangerously-skip-permissions' },
   { key: 'chatRole', label: 'Who answers', values: ['lead', 'supervisor', 'worker', 'reviewer'], note: 'The role that answers questions in auto mode' },
+  { key: 'answerStyle', label: 'Answer style', values: ['concise', 'normal', 'explanatory', 'learning'], note: 'How answers read · /style changes it for this session' },
+  { key: 'reuseSessions', label: 'Keep builder context', values: BOOL, note: 'A fix after the review continues the builder\'s own session (cached, far fewer tokens)' },
+  { key: 'notify', label: 'Notifications', values: ['auto', 'always', 'off'], note: 'A desktop notification when a long task finishes · auto: only when the terminal is not in front' },
   { key: 'autoResume', label: 'Resume after limits', values: BOOL, note: 'Continue by itself when a usage limit resets' },
   { key: 'idleTimeoutMinutes', label: 'Silent step limit', values: ['10', '20', '30', '60'], note: 'Minutes before a step that prints nothing is stopped' },
   { key: 'useProjectRules', label: 'Project rules', values: BOOL, note: 'Agents read .dualcode/RULES.md, CLAUDE.md and AGENTS.md' },
@@ -298,8 +301,15 @@ const COMMANDS = [
     const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd)) || [...ctx.engine.log(ctx.cwd)].reverse().find(x => x.files?.length);
     let files = (e?.files || []).map(f => f.path);
     if (arg) files = files.filter(f => f === arg.trim() || f.endsWith('/' + arg.trim()));
-    if (!files.length) { ctx.print([c.gray(arg ? '  The last task did not change ' + arg + '.' : '  The last task changed no files.')]); return; }
-    const col = c.bold('x') !== 'x' ? '--color=always' : '--color=never', out = [];
+    let yours = false;
+    if (!files.length) {
+      // No task changes: show your own uncommitted ones instead of only saying so (like git diff, with untracked files).
+      const st = await g.git(ctx.cwd, ['status', '--porcelain']).catch(() => null);
+      const mine = st == null ? [] : st.split('\n').filter(Boolean).map(l => l.slice(3).replace(/^.* -> /, '')).filter(f => !f.startsWith('.dualcode/') && (!arg || f === arg.trim() || f.endsWith('/' + arg.trim())));
+      if (!mine.length) { ctx.print([c.gray(st == null ? '  Not a git repository, and no task has changed files here yet.' : arg ? '  ' + arg + ' has no changes.' : '  No changes: the working tree matches the last commit.')]); return; }
+      files = mine; yours = true;
+    }
+    const col = c.bold('x') !== 'x' ? '--color=always' : '--color=never', out = yours ? [c.bold('Your uncommitted changes') + c.gray(' · no task has changed files yet'), ''] : [];
     for (const f of files.slice(0, 30)) {
       const tracked = await g.git(ctx.cwd, ['ls-files', '--error-unmatch', '--', f]).then(() => true, () => false);
       const d = tracked ? await g.git(ctx.cwd, ['diff', col, 'HEAD', '--', f]).catch(() => '')
@@ -307,7 +317,7 @@ const COMMANDS = [
       out.push(...d.split('\n').filter(l => l !== ''));
     }
     const max = 600;
-    ctx.print(['', ...out.slice(0, max).map(l => '  ' + l), ...(out.length > max ? [c.gray('  … ' + (out.length - max) + ' more lines. /diff <file> shows one file.')] : []), '', c.gray('  /undo restores them all · /commit commits them'), '']);
+    ctx.print(['', ...out.slice(0, max).map(l => '  ' + l), ...(out.length > max ? [c.gray('  … ' + (out.length - max) + ' more lines. /diff <file> shows one file.')] : []), '', c.gray(yours ? '  These are your own edits; /undo only reverts what a task changed.' : '  /undo restores them all · /commit commits them'), '']);
   } },
   { name: 'commit', args: '[split|message]', group: 'Git', desc: 'Commit what the last task changed (split: one commit per package)', run: async (ctx, arg) => {
     const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd));
@@ -462,8 +472,13 @@ const COMMANDS = [
     const tries = process.env.TMUX ? [['tmux', ['new-window', '-c', dir, sh]]]
       : process.env.KITTY_WINDOW_ID ? [['kitty', ['@', 'launch', '--type=tab', '--cwd', dir, ...argv]]]
       : process.env.WT_SESSION ? [['wt.exe', ['-w', '0', 'nt', '-d', dir, ...argv]]]
-      : process.env.VTE_VERSION ? [['gnome-terminal', ['--tab', '--working-directory=' + dir, '--', ...argv]]] : [];
-    for (const [bin, args] of tries) { const r = cp.spawnSync(bin, args, { stdio: 'ignore' }); if (!r.error && !r.status) { ctx.print([c.green('  ✔ New session in ' + dir)]); return; } }
+      : process.env.WEZTERM_PANE ? [['wezterm', ['cli', 'spawn', '--cwd', dir, '--', ...argv]]]
+      : process.env.KONSOLE_VERSION ? [['konsole', ['--new-tab', '--workdir', dir, '-e', ...argv]]]
+      : process.env.TERM_PROGRAM === 'iTerm.app' ? [['osascript', ['-e', 'tell application "iTerm" to tell current window to create tab with default profile command "cd ' + dir.replace(/"/g, '') + ' && ' + sh.replace(/"/g, '') + '"']]]
+      : process.env.TERM_PROGRAM === 'Apple_Terminal' ? [['osascript', ['-e', 'tell application "Terminal" to do script "cd ' + dir.replace(/"/g, '') + ' && ' + sh.replace(/"/g, '') + '"']]]
+      // VTE terminals: Ptyxis (Fedora, Bluefin, Ubuntu 25.10+) first, then GNOME Terminal.
+      : process.env.VTE_VERSION || process.env.PTYXIS_VERSION ? [['ptyxis', ['--tab', '--working-directory=' + dir, '--', ...argv]], ['gnome-terminal', ['--tab', '--working-directory=' + dir, '--', ...argv]]] : [];
+    for (const [bin, args] of tries) { const r = cp.spawnSync(bin, args, { stdio: 'ignore', timeout: 8000 }); if (!r.error && !r.status) { ctx.print([c.green('  ✔ A new tab opened with DualCode in ' + dir)]); return; } }
     ctx.print([c.gray('  Open a new terminal tab and run ') + c.accent('dualcode') + c.gray(' in ' + dir + '. Each folder keeps its own session.')]);
   } },
   { name: 'tmux', group: 'Session', desc: 'Watch this run live in a tmux pane beside you', run: ctx => {
@@ -570,7 +585,15 @@ const COMMANDS = [
     const gh = a => cp.execFileSync('gh', a, { cwd: ctx.cwd, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
     let pr;
     try { pr = JSON.parse(gh(['pr', 'view', ...(arg ? [String(arg).replace(/^#/, '')] : []), '--json', 'number,title,url,comments,reviews'])); }
-    catch (e) { ctx.print([c.yellow('  ' + (/ENOENT/.test(e.message) ? 'This needs the GitHub CLI (gh).' : (String(e.stderr || e.message).split('\n')[0] || 'No pull request for this branch.')))]); return; }
+    catch (e) {
+      const why = String(e.stderr || e.message || '');
+      const say = /ENOENT/.test(e.message) ? 'This needs the GitHub CLI: install gh, then gh auth login.'
+        : /no git remotes|not a git repository/i.test(why) ? 'This folder has no GitHub remote, so there is no pull request to read.'
+        : /auth login|not logged/i.test(why) ? 'The GitHub CLI is not signed in. Run gh auth login, then try again.'
+        : /no pull requests? found/i.test(why) ? 'This branch has no pull request yet. /pr opens a draft one.'
+        : why.split('\n')[0] || 'No pull request for this branch.';
+      ctx.print([c.yellow('  ' + say)]); return;
+    }
     let inline = [];
     try { inline = JSON.parse(gh(['api', 'repos/{owner}/{repo}/pulls/' + pr.number + '/comments', '--paginate'])); } catch {}
     const W = (ctx.cols?.() || 100) - 6, out = ['', '  ' + c.bold('#' + pr.number + ' ' + pr.title) + c.gray('  ' + pr.url)];
@@ -586,7 +609,7 @@ const COMMANDS = [
     const now = ctx.state.style || ctx.cfg.answerStyle || 'normal';
     if (!STY.some(([k]) => k === arg)) {
       if (!interactive(ctx)) { ctx.print([ctx.c.gray('  Style is ' + now + '. /style concise, normal, explanatory or learning.')]); return; }
-      const got = await ask(ctx, { title: 'Answer style', verbs: { enter: 'choose' }, rows: STY.map(([k, d]) => ({ label: k, note: d, value: k, current: k === now })), hint: '"answerStyle" in settings keeps it' });
+      const got = await ask(ctx, { title: 'Answer style', verbs: { enter: 'choose' }, rows: STY.map(([k, d]) => ({ label: k, note: d, value: k, current: k === now })), hint: '/config saves it for every session' });
       if (!got) return;
       arg = got.row.value;
     }
@@ -619,11 +642,21 @@ const COMMANDS = [
   } },
   { name: 'context', group: 'Session', desc: 'What the next message starts with', run: ctx => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, rules = readRules(ctx.cwd);
-    ctx.print(['', '  ' + c.bold('Handoff from earlier tasks  ') + (v.memory?.hasHandoff ? 'yes' : 'none'),
-      '  ' + c.bold('Project rules  ') + (rules ? rules.length + ' characters in .dualcode/RULES.md' : 'none · /init writes them'),
-      '  ' + c.bold('Chat session  ') + (v.memory?.native ? 'continues the last answer' : 'starts fresh'), c.gray('  /clear starts over without the handoff.'), '']);
+    const row = (k, val) => '  ' + c.bold(tui.pad(k, 28)) + val, nat = v.memory?.native, ctxT = nat?.contextTokens || 0;
+    const meter = n => { const pct = Math.min(1, n / 200000), w = 20, f = Math.round(pct * w); return (pct > 0.75 ? c.yellow : c.accent)('█'.repeat(f)) + c.gray('░'.repeat(w - f)) + c.gray(' ' + compact(n) + ' of ~200k'); };
+    ctx.print(['', row('Handoff from earlier tasks', v.memory?.hasHandoff ? 'yes' : c.gray('none')),
+      row('Project rules', rules ? rules.length + ' characters in .dualcode/RULES.md' : c.gray('none · /init writes them')),
+      row('Chat session', nat ? 'continues the last answer' : c.gray('starts fresh')),
+      ...(ctxT ? [row('Context in that session', meter(ctxT))] : []),
+      '', c.gray('  /clear starts over without the handoff. A session that grows past ~150k starts fresh with a short handoff by itself.'), '']);
   } },
-  { name: 'compact', group: 'Session', desc: 'Handoffs are kept short already; shows their size', run: ctx => ctx.run('context') },
+  { name: 'compact', group: 'Session', desc: 'Start the chat fresh with a short handoff instead of the long session', run: async ctx => {
+    const v = ctx.engine.view(ctx.cwd), c = ctx.c;
+    if (!v.memory?.native) { ctx.print([c.gray('  Nothing to compact: the next message already starts fresh, with only a short handoff.')]); return; }
+    // The handoff is kept already; dropping the native session makes the next answer start from it.
+    if (ctx.engine.forgetSession) { await ctx.engine.forgetSession(ctx.cwd); ctx.print([c.green('  ✓ ') + 'The next message starts a fresh session from the short handoff (' + compact(v.memory.native.contextTokens || 0) + ' tokens of context dropped).']); return; }
+    return ctx.run('context');
+  } },
   { name: 'cost', group: 'Session', desc: 'Time and tokens this session', run: ctx => {
     const t = ctx.totals, c = ctx.c;
     ctx.print(['', '  ' + c.bold('This session'), '    Messages      ' + t.messages + c.gray(' (' + t.quick + ' quick, ' + t.chats + ' answers, ' + t.tasks + ' team tasks)'),

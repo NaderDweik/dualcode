@@ -423,7 +423,7 @@ async function main(argv, io = {}, deps = {}) {
     meterShown.value = Math.min(meterShown.value, meterShown.target);
     team.tokens = Math.round(meterShown.value);
     const raceRows = raceTrack.lines(view, { c, cols: cols(), now, tint: id => (cap.color && tint(id) ? s2 => fx.paint(cap, tint(id), s2) : null), color: cap.color });
-    const p = tui.panel(view, team, { tick: advance ? tick++ : tick, elapsed: now - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1, fx: fxs });
+    const p = tui.panel(view, team, { tick: advance ? tick++ : tick, elapsed: now - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1 - raceRows.length, fx: fxs, noMap: raceRows.length > 0 });
     const rows = ['', ...raceRows, ...p];
     liveUI.pkRows = [-1, ...raceRows.map(() => -1), ...(p.pkRow || [])];
     let at = rows.length - 1;
@@ -881,7 +881,8 @@ const TIPS = [
   ['/birthday', 'MM-DD · the team bakes you a cake on the day'],
   ['/share', 'saves your stats as a card to post']
 ];
-const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "/connect" to add a provider', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "/usage"', 'Try "@src/ explain this folder"'];
+const PLACEHOLDERS = ['Try "fix the failing tests"', 'Try "how does routing work?"', 'Try "add a dark mode toggle"', 'Try "review my changes"', 'Try "@src/ explain this folder"',
+  'Try "add input validation /race" to let two models compete', 'Try "! git status" to run a shell command', 'Try "# use pnpm, not npm" to add a project rule'];
 
 async function session({ global, repaint, exec, quick, engine, cwd, cfg, settingsIO = {}, flags, io, c, print, stdin, stdout, interrupt, totals, overrides, liveUI = null, fxRun = null }) {
   const editor = require('./editor'), commands = require('./commands');

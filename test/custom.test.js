@@ -108,3 +108,21 @@ test('race track: lanes move with each model\'s work, cross the line when judged
   assert.match(lines.join('\n'), /★ Codex wins — Cleaner markup\./);
 });
 
+
+test('/race prints the cards and the leaderboard after a race, and nothing when no race started', async () => {
+  const race = require('../src/cli/race');
+  const c = new Proxy({}, { get: () => s => s });
+  const mem = {}, store = { get: (k, d) => mem[k] ?? d, update: (k, v) => { mem[k] = v; } };
+  let job = { startedAt: 1, workflow: { packages: [] } };
+  const done = { startedAt: 2, workflow: { packages: [{ goal: 'tax', duelResult: { a: { label: 'Haiku' }, b: { label: 'Codex' }, winner: 'A', why: 'Smaller.', sides: [{ files: 2, add: 3, del: 1, check: 'passed' }, { files: 2, add: 9, del: 1, check: 'passed' }] } }] } };
+  const printed = [];
+  const ctx = { c, store, cols: () => 100, print: l => printed.push(...l), engine: { view: () => ({ job }) }, exec: async () => { job = done; } };
+  await race.run(ctx, 'add tax');
+  const out = printed.join('\n');
+  assert.match(out, /★ Haiku wins — Smaller\./);
+  assert.match(out, /Leaderboard/);
+  assert.match(out, /2 files  \+3 −1/);
+  printed.length = 0; ctx.exec = async () => {};
+  await race.run(ctx, 'add tax');
+  assert.doesNotMatch(printed.join('\n'), /Leaderboard|No race/);
+});

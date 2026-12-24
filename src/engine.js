@@ -690,7 +690,7 @@ function createEngine(deps) {
       cwd: cwd || '',
       running: !!active && active.cwd === cwd,
       busyElsewhere: !!active && active.cwd !== cwd,
-      job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0,
+      job: job ? { goal: job.goal, mode: job.mode, preference: job.preference, finished: !!job.finished, wake: job.wake || 0, startedAt: job.startedAt || 0,
         status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', denied: job.denied || [], workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
           packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, exclude: p.exclude, check: p.check, profile: p.profile || '', effort: p.effort || '', tier: p.tier || '', complexity: p.complexity, status: p.status, failures: p.failures, kind: p.kind,
@@ -719,6 +719,8 @@ function createEngine(deps) {
   return {
     launch, schedule, approve, revise, close, undo, forget, recall, refreshUsage, view, forgetHistory,
     history: cwd => store.get(k.history(cwd), []),
+    // /compact: the next answer starts a fresh CLI session from the short handoff instead of resuming the long one.
+    forgetSession: async cwd => { const m = store.get(k.memory(cwd), {}); await store.update(k.memory(cwd), { ...m, native: null, updated: now() }); emit('state'); },
     log: cwd => store.get(k.log(cwd), []),
     // For feature modules: add log lines, read the job, keep per-folder data.
     hooks, addLog: (cwd, entry) => { log(cwd, entry); emit('state'); }, job: cwd => getJob(cwd), store, global, config,

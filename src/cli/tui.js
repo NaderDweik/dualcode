@@ -245,7 +245,7 @@ function train(F, X, w) {
 }
 
 const tui_plain = s => String(s).replace(/\x1b\[[0-9;]*m/g, '').trim();
-function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id, sel = -1, open = -1, maxRows = 0, fx = null }) {
+function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id => id, sel = -1, open = -1, maxRows = 0, fx = null, noMap = false }) {
   // fx: the motion layer ({ cap, now, tint(id) → rgb, beats, doneAt, feed, gauges }); without it the panel is plain.
   const F = fx?.cap?.color ? fx : null, X = F && require('./fx');
   const spin = F ? X.paint(F.cap, X.ACCENT, STAR[Math.floor(F.now / 120) % STAR.length]) : star(tick, c);
@@ -265,7 +265,7 @@ function panel(view, state, { tick = 0, elapsed = 0, c, cols = 80, label = id =>
   const gauges = F?.gauges?.length ? '   ' + F.gauges.map(g => c.gray(g.name + ' ') + X.gauge(F.cap, g.pct, 5, F.now)).join(c.gray(' · ')) : '';
   if (pk.length) add('  ' + (F && F.train && pk.length >= 2 ? train(F, X, Math.min(40, cols - 6)) : progress(verified, pk.length, c, Math.min(40, cols - 6))) + (gauges && width(gauges) + Math.min(40, cols - 6) + 3 < cols ? gauges : ''));
   // The team map: the lead joined to every builder and reviewer, a pulse running down each line that is at work.
-  if (F && open < 0 && maxRows && maxRows >= rows.length + 7 + pk.length + 2) { const m = teamMap(view, state, { F, X, c, cols, label }); if (m.length) { add(''); m.forEach(r => add(r)); add(''); } }
+  if (F && !noMap && open < 0 && maxRows && maxRows >= rows.length + 7 + pk.length + 2) { const m = teamMap(view, state, { F, X, c, cols, label }); if (m.length) { add(''); m.forEach(r => add(r)); add(''); } }
   const goalCols = Math.max(8, Math.min(120, cols - 34 - (sel >= 0 ? 8 : 0) - (F && cols >= 70 ? 9 : 0))); // a picked row also says "⏎ open"
   // Room for the open package's detail: whatever the rows above, the package list and two spare lines leave.
   const room = maxRows ? Math.max(3, maxRows - rows.length - pk.length - 1) : 14;

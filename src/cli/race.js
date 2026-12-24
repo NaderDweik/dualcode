@@ -78,7 +78,8 @@ async function run(ctx, arg) {
   let list = [];
   try { list = results(ctx.engine.view(ctx.cwd).job); } catch {}
   if (!list.length) { print([c.gray('  No race happened — the task had no code package to build twice, or only one provider is set up.')]); return; }
-  for (const r of list) print(['', c.gray('  ' + r.goal.slice(0, (ctx.cols || 80) - 4)), ...card(c, r, ctx.cols || 80)]);
+  const cols = (typeof ctx.cols === 'function' ? ctx.cols() : ctx.cols) || 80;
+  for (const r of list) print(['', c.gray('  ' + r.goal.slice(0, cols - 4)), ...card(c, r, cols)]);
   const board = record(store, list);
   print(['', ...leaderboard(c, board), '']);
 }

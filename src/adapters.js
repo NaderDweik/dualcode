@@ -1,4 +1,10 @@
 'use strict';
+// Codex runs every command as /bin/zsh -lc "…": show (and learn permissions from) the command inside.
+function unshell(cmd) {
+  const m = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/.exec(String(cmd || ''));
+  if (!m) return cmd;
+  return m[1] === '"' ? m[2].replace(/\\(["\\$`])/g, '$1') : m[2].replace(/'\\''/g, "'");
+}
 
 // One adapter per CLI: command-line arguments plus a parser for that CLI's JSON event stream.
 // Parsers only report what the stream says; the runner decides what it means.
@@ -123,7 +129,7 @@ const codex = {
       if (it.type === 'file_change') { r.touch(); if (e.type === 'item.completed') for (const c of it.changes || []) r.tool('Edit', c.path || ''); }
       if (it.type === 'command_execution') {
         r.touch();
-        r.command(it.id, it.command);
+        r.command(it.id, unshell(it.command));
         if (e.type === 'item.completed') r.commandEnd(it.id, it.aggregated_output, it.exit_code, it.status === 'failed' || (it.exit_code != null && it.exit_code !== 0));
       }
       if (it.type === 'mcp_tool_call' && e.type === 'item.started') r.tool(it.tool || 'MCP', it.server || '');
@@ -368,4 +374,4 @@ const stdio = {
 
 const ADAPTERS = { claude, codex, gemini, antigravity, cursor, opencode, copilot, qwen, aider, ollama, lmstudio, stdio };
 
-module.exports = { ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT, RETIRED_TEXT };
+module.exports = { unshell, ADAPTERS, parseReset, LIMIT_TEXT, AUTH_TEXT, RETIRED_TEXT };

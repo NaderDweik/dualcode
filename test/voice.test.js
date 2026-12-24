@@ -106,3 +106,15 @@ test('voice: the words show while you talk, and letting go keeps the full senten
   assert.deepEqual(await p, { submit: 'add a dark mode toggle' });
   assert.ok(calls <= before + 1, 'at most one last pass after letting go');
 });
+
+test('input: two commands typed ahead stay two commands, also when the terminal turned Enter into a newline', async () => {
+  const a = box(null);
+  a.key('/badge\r/bug\r');
+  assert.deepEqual(await a.p, { submit: '/badge' });
+  const b = box(null);
+  assert.deepEqual(await b.p, { submit: '/bug' });
+  const d = box(null);
+  d.key('/stats\n/map\n'); // read the moment the box opens: typed while a command ran
+  assert.deepEqual(await d.p, { submit: '/stats' });
+  assert.deepEqual(await box(null).p, { submit: '/map' });
+});

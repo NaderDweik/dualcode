@@ -187,6 +187,7 @@ function layout(text, caret, inner, prefix) {
 }
 
 // The composer's lines and the caret position inside them (row index, column).
+let carry = null; // keys typed after an Enter, for the next main prompt
 function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null, highlight = null, voiceLine = '' }) {
   const W = tui.frameWidth(cols), inner = W - 4;
   const m = model.m;
@@ -386,7 +387,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       if (name === 'enter') return voiceStop();
     }
     // An escape sequence can arrive split across reads (slow links): hold a trailing piece for a moment.
-    let held = '', holdTimer = null;
+    let held = '', holdTimer = null, gotData = false;
     // A click on a suggestion picks it: a command runs (like Enter), a file name is completed (like Tab).
     function onMouse(e) {
       if (e.button === 'up' || e.button === 'down') { if (e.press && m.list.length) { m.sel = (m.sel + (e.button === 'up' ? -1 : 1) + m.list.length) % m.list.length; return 'draw'; } return null; }
@@ -398,6 +399,10 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     }
     function onData(data) {
       data = held + String(data); held = '';
+      // Typed while a command ran: the terminal was in line mode then, which turns Enter into \n. Read in the first
+      // moment after the box opens, a \n there is an Enter (two commands typed ahead stay two commands).
+      if (!gotData && Date.now() - opened < 120 && data.includes('\n') && !data.includes('\r')) data = data.replace(/\n/g, '\r');
+      gotData = true;
       const mp = mouse.parse(data);
       if (mp.rest) lastKey = Date.now();
       if (mp.position) boxTop = mp.position.row - drawn.caretRow;
@@ -418,7 +423,11 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     }
     function handle(data, flushing) {
       if (!data) return;
-      for (const k of keys(data, parse)) {
+      return handleKeys([...keys(data, parse)]);
+    }
+    function handleKeys(list) {
+      for (let i = 0; i < list.length; i++) {
+        const k = list[i];
         // A one-line question inside a command: Esc leaves it.
         if (escCancels && k.name === 'escape' && !m.list.length) return finish({ cancel: true });
         if (vrec) { voiceKey(k); continue; }
@@ -428,6 +437,8 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
         if (r.mode) { onMode(); continue; }
         if (r.clear) { wipe(); drawn = { rows: 0, caretRow: 0 }; onClear(); continue; }
         if (r.palette && (escCancels || !palette)) continue; // only the main prompt opens the palette
+        // What was typed after this Enter belongs to the next box, not this message.
+        if (r.submit !== undefined && i + 1 < list.length && !escCancels) carry = list.slice(i + 1);
         return finish(r);
       }
       draw();
@@ -439,6 +450,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     stdout.on?.('resize', onResizeEvent);
     stdin.resume();
     draw();
+    if (carry && !escCancels) { const ks = carry; carry = null; handleKeys(ks); if (!done) draw(); }
   });
 }
 

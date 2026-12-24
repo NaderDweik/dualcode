@@ -80,12 +80,26 @@ async function play(ctx, rec) {
   const moving = ctx.stdout?.isTTY !== false && (c?.fx?.motion ?? 2) >= 2;
   ctx.print(['', '  ' + c.bold('▶ Replay') + c.gray(' · ' + human(real) + (moving ? ' at ' + speed + '×' : '') + ' · ' + new Date(rec.at).toLocaleString()), '']);
   let last = 0;
+  // Esc, q or Ctrl+C stops it; anything else typed meanwhile goes back to the input box.
+  const stdin = ctx.stdin || process.stdin, listen = moving && stdin.isTTY && typeof stdin.setRawMode === 'function';
+  let stop = false, wake = null;
+  const kept = [];
+  const onKey = d => { const k = String(d); if (/^(\x1b|q|\x03)$/.test(k)) { stop = true; wake?.(); } else kept.push(d); };
+  if (listen) { stdin.setRawMode(true); stdin.on('data', onKey); stdin.resume(); }
+  const nap = ms => new Promise(res => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; });
+  ctx.print([c.gray('  esc stops')]);
+  try {
   for (const { at, entry } of timeline(rec.entries, { speed })) {
-    if (moving) await sleep(at - last);
+    if (moving) await nap(at - last);
+    if (stop) break;
     last = at;
     const lines = renderEntry(entry, { color: c?.fx ? !!c.fx.color : true, label, cols });
     if (lines.length) ctx.print(lines);
   }
+  } finally {
+    if (listen) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); for (const d of kept.reverse()) stdin.unshift(d); }
+  }
+  if (stop) { ctx.print(['', c.gray('  ■ stopped · /replay plays it again')]); return; }
   ctx.print(['', c.gray('  ■ end of replay · /replay export saves it as a .cast for asciinema'), '']);
 }
 

@@ -558,6 +558,9 @@ function createEngine(deps) {
       job = { baseline, source: message.source, goal: sent, preference, mode: direct ? 'direct' : 'workflow',
         workflow: direct ? null : message.workflow || createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
         duel: !!message.duel, context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
+      // A workflow handed in already planned (the fast path) still gets what the plan step adds, such as the project's
+      // test command, so DualCode runs the tests itself (free) instead of leaving them to the reviewer.
+      if (job.workflow?.fast) { try { job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg, cwd })).workflow; } catch {} }
       log(cwd, { kind: 'user', text: goal, mode: job.mode, preference });
       for (const n of request.notices || []) log(cwd, { kind: 'notice', text: n });
     }

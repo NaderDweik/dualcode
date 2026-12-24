@@ -108,7 +108,7 @@ const DOCS = /\.(?:md|mdx|txt|rst|png|jpe?g|gif|svg)$/i;
 
 async function plan({ workflow, cfg, cwd }) {
   if (cfg.runChecks === false || !cwd || !workflow?.packages?.length) return;
-  const todo = workflow.packages.filter(p => !p.checkCommand && !(p.files?.length && p.files.every(f => DOCS.test(f))));
+  const todo = workflow.packages.filter(p => !p.checkCommand && !(Array.isArray(p.files) && p.files.length && p.files.every(f => DOCS.test(f))));
   if (!todo.length) return;
   const command = await detect(cwd);
   if (commandArgs(command)) for (const p of todo) p.checkCommand = command;

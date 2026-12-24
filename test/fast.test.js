@@ -434,3 +434,13 @@ test('a quick answer stops at once on Esc, and DualCode leaving stops every quic
   await new Promise(r => setTimeout(r, 200));
   assert.ok(kids.every(k => k.signalCode || k.exitCode !== null), 'no CLI left running');
 });
+
+test('fast path: the project test command is set, so DualCode runs the tests itself', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-fastcheck-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+  const w = require('../src/features/fast').fastWorkflow('add an isEmpty() method');
+  await require('../src/features/checks').hooks.plan({ workflow: w, cfg: {}, cwd: dir });
+  assert.equal(w.packages[0].checkCommand, 'npm test');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

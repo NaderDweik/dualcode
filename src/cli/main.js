@@ -577,7 +577,7 @@ async function main(argv, io = {}, deps = {}) {
     let frame = 0, started = false, col = 0, shown = '';
     const W = tui.frameWidth(cols()) - 1;
     const qStart = Date.now(), qClock = () => c.gray(' ' + ((Date.now() - qStart) / 1000).toFixed(1) + 's');
-    const think = () => (cap.color ? fx.paint(cap, fx.ACCENT, '·✢✳✶✻✽✽✻✶✳✢'[Math.floor(Date.now() / 120) % 12]) + ' ' + fx.shimmer(cap, 'Thinking…', Date.now()) : tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)) + qClock();
+    const think = () => (cap.color ? fx.paint(cap, fx.ACCENT, [...'·✢✳✶✻✽✽✻✶✳✢'][Math.floor(Date.now() / 120) % 11]) + ' ' + fx.shimmer(cap, 'Thinking…', Date.now()) : tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)) + qClock();
     const spin = live ? setInterval(() => { if (!started) stderr.write('\r\x1b[2K' + think()); }, cap.motion >= 2 ? 50 : 80) : null;
     const write = chunk => {
       const out = s2 => { shown += s2; stdout.write(s2); };

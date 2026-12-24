@@ -1258,11 +1258,32 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   // /voice: Space in an empty box records (editor.js); whisper.cpp turns it into text here (voice.js).
   const voiceIO = (() => {
     const v = require('./voice'), get = k => settingsIO.conf?.()?.get(k);
-    const st = () => v.status({ home: process.env.DUALCODE_HOME || path.join(os.homedir(), '.dualcode'), setting: { whisper: get('whisperPath'), model: get('voiceModel') } });
+    const home = process.env.DUALCODE_HOME || path.join(os.homedir(), '.dualcode');
+    const st = () => v.status({ home, setting: { whisper: get('whisperPath'), model: get('voiceModel') } });
+    // whisper-server keeps the model loaded while you use voice; it stops after 3 quiet minutes to give back its memory.
+    let srv = null, idle = null, vadTried = false;
+    const touch = () => { clearTimeout(idle); idle = setTimeout(() => { srv?.stop(); srv = null; }, 180000); idle.unref?.(); };
+    const warm = s => {
+      if (!s.vad && !vadTried) { vadTried = true; v.download(v.VAD_URL, s.vadPath).then(() => { srv?.stop(); srv = null; }, () => {}); }
+      if ((!srv || !srv.alive()) && s.server) srv = v.server({ bin: s.server, model: s.model, vad: s.vad, gpu: get('voiceGpu') === true });
+      touch();
+    };
     return {
       on: () => get('voice') === true,
-      begin: () => { const s = st(); return s.missing.length ? { error: 'Voice needs ' + s.missing.map(x => ({ recorder: 'a sound recorder', whisper: 'whisper.cpp', model: 'the speech model' })[x]).join(' and ') + '.' } : v.record(s.recorder); },
-      transcribe: (pcm, signal, lang) => { const s = st(); return v.transcribe(pcm, { whisper: s.whisper, model: s.model, lang: lang || get('voiceLanguage') || 'auto', gpu: get('voiceGpu') === true, signal }); }
+      prepare: () => { try { const s = st(); if (!s.missing.length) warm(s); } catch {} },
+      begin: () => {
+        const s = st();
+        if (s.missing.length) return { error: 'Voice needs ' + s.missing.map(x => ({ recorder: 'a sound recorder', whisper: 'whisper.cpp', model: 'the speech model' })[x]).join(' and ') + '.' };
+        warm(s);
+        return v.record(s.recorder);
+      },
+      transcribe: async (pcm, signal, lang) => {
+        const s = st(), l = lang || get('voiceLanguage') || 'auto';
+        touch();
+        // Until the server is up (2 s after the box opens), a pass goes through whisper-cli instead of waiting.
+        if (srv?.isReady()) { const got = await srv.transcribe(pcm, { lang: l, signal }); if (got.error !== 'server') return got; }
+        return v.transcribe(pcm, { whisper: s.whisper, model: s.model, vad: s.vad, lang: l, gpu: get('voiceGpu') === true, signal });
+      }
     };
   })();
   const readOne = io.readEntry
@@ -1304,7 +1325,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   for (;;) {
     if (leaving) { print([c.gray('  Bye.')]); return 0; }
     promptAt = Date.now();
-    const got = queued.length ? { line: queued.shift() } : await readOne();
+    const got = queued.length ? { line: queued.shift() } : (voiceIO.on() && voiceIO.prepare(), await readOne());
     if (godNew) { godNew = false; await eggs.show({ stdin, stdout, print }, eggs.godFrames(c.fx, tui.frameWidth(cols()))); await levelUp({ kind: 'konami' }, true); }
     if (got.eof) { print([c.gray('  Bye.')]); return 0; }
     if (got.palette) { queued.push('/help'); continue; } // ctrl+k: every command, type to filter

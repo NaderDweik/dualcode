@@ -337,18 +337,19 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
         draw(false);
       }, 50);
     }
-    // The words so far, redone about every second while you talk: one pass at a time, each on all the audio yet.
+    // The words so far, redone as soon as the last pass is back (about 3 times a second with whisper-server), each pass
+    // on all the audio yet, so words fix themselves as the sentence goes on.
     function voicePreview() {
       const r = vrec;
       if (!r || r.busy || r.phase === 'text' || typeof r.s.pcm !== 'function') return;
       const ms = r.s.ms();
-      if (ms < 1200 || ms - (r.lastAt || 0) < 700 || (r.s.heard && !r.s.heard())) return;
+      if (ms < 500 || ms - (r.lastAt || 0) < 250 || (r.s.heard && !r.s.heard())) return;
       const pcm = r.s.pcm();
       r.busy = true; r.lastAt = ms; r.pctl = new AbortController();
       Promise.resolve(voice.transcribe(pcm, r.pctl.signal, r.lang)).then(got => {
         r.busy = false;
         if (vrec !== r || r.phase === 'text') return;
-        if (got?.text) { r.partial = got.text; r.partialBytes = pcm.length; if (got.lang && pcm.length > 2 * 32000) r.lang = got.lang; }
+        if (got?.text) { r.partial = got.text; r.partialBytes = pcm.length; if (got.lang && pcm.length > 1.5 * 32000) r.lang = got.lang; }
         if (!done) draw(false);
       }, () => { r.busy = false; });
     }
@@ -360,7 +361,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       draw(false);
       r.pctl?.abort();
       // The live words already cover all but the last moment: use them, no wait. Otherwise one last pass on everything.
-      let got = r.partial && r.partialBytes >= pcm.length - 0.35 * 32000 ? { text: r.partial }
+      let got = r.partial && r.partialBytes >= pcm.length - 0.25 * 32000 ? { text: r.partial }
         : r.s.heard && !r.s.heard() && !r.partial ? { error: 'No speech heard. Check the microphone, then hold Space and talk.' } : await voice.transcribe(pcm, r.ctl.signal, r.lang);
       if (!got?.text && r.partial && got?.error !== 'cancelled') got = { text: r.partial };
       if (vrec !== r) return; // cancelled meanwhile

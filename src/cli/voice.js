@@ -33,6 +33,9 @@ function recorders(platform = process.platform) {
 const MODEL_NAME = 'ggml-base.bin';
 const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/' + MODEL_NAME;
 const MODEL_MB = 142;
+// Silero voice detection (under 1 MB): whisper then only hears speech, so room noise does not turn into made-up words.
+const VAD_NAME = 'ggml-silero-v5.1.2.bin';
+const VAD_URL = 'https://huggingface.co/ggml-org/whisper-vad/resolve/main/' + VAD_NAME;
 const modelDir = home => path.join(home, 'voice');
 
 // What is there: { recorder: [bin, args] | null, whisper: path, model: path, missing: [...] }.
@@ -43,7 +46,9 @@ function status({ home, setting = {}, env = process.env, platform = process.plat
   const own = path.join(modelDir(home), MODEL_NAME);
   const model = setting.model && fs.existsSync(setting.model) ? setting.model : fs.existsSync(own) ? own : '';
   const missing = [!recorder && 'recorder', !whisper && 'whisper', !model && 'model'].filter(Boolean);
-  return { recorder, whisper, model, missing, modelPath: own };
+  const vadPath = path.join(modelDir(home), VAD_NAME), vad = fs.existsSync(vadPath) ? vadPath : '';
+  const server = whisper ? [path.join(path.dirname(whisper), 'whisper-server'), which('whisper-server', env)].find(f => f && fs.existsSync(f)) || '' : '';
+  return { recorder, whisper, model, missing, modelPath: own, vad, vadPath, server };
 }
 
 // Starts recording. → { level() 0..1, ms(), stop() → Promise<Buffer>, cancel() } or { error }.
@@ -69,7 +74,7 @@ function record(recorder, { spawn = cp.spawn, now = Date.now } = {}) {
     // What has been heard so far, for the live words while you talk.
     pcm: () => { const b = Buffer.concat(chunks); return b.length % 2 ? b.subarray(0, b.length - 1) : b; },
     // Speech rises well above the room's quietest moment; steady hum or silence does not.
-    heard: () => peak > 0.02 && peak > floor * 4,
+    heard: () => peak > 0.012 && (peak > floor * 4 || peak > 0.06),
     stop: async () => { await end('SIGINT'); const pcm = Buffer.concat(chunks); return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm; },
     cancel: () => { end('SIGKILL'); }
   };
@@ -93,15 +98,15 @@ function clean(out) {
 // (half the time of each pass).
 // → { text } or { error }. lang: 'auto' (detects English, Arabic and the rest) or a code like 'en'.
 // The CPU path is the default: on laptop GPUs (Vulkan on integrated graphics) whisper.cpp was slower, 1.7 s against 4.9 s.
-function transcribe(pcm, { whisper, model, lang = 'auto', gpu = false, threads = Math.max(1, Math.min(8, os.cpus().length - 1)), execFile = cp.execFile, signal } = {}) {
+function transcribe(pcm, { whisper, model, vad = '', lang = 'auto', gpu = false, threads = Math.max(1, Math.min(8, os.cpus().length - 1)), execFile = cp.execFile, signal } = {}) {
   if (pcm.length < RATE * 2 * 0.3) return Promise.resolve({ error: 'Too short to hear anything. Hold Space while you talk.' });
   // whisper.cpp reads a 30 s window however short the clip; a window sized to the clip (50 frames a second, plus room)
   // is about 5 times faster: 0.6 s instead of 3.2 s for a 4 s sentence, with the same words. Below 512 it stalls.
-  const secs = pcm.length / (RATE * 2), ctx = secs < 27 ? Math.min(1500, Math.max(512, Math.ceil((secs * 50 + 128) / 64) * 64)) : 0;
+  const ctx = audioCtx(pcm);
   const file = path.join(os.tmpdir(), 'dualcode-voice-' + process.pid + '-' + Date.now() + '.wav');
   fs.writeFileSync(file, wav(pcm), { mode: 0o600 });
   return new Promise(res => {
-    const child = execFile(whisper, ['-m', model, '-f', file, '-nt', ...(lang === 'auto' ? [] : ['-np']), '-l', lang, '-t', String(threads), '-ac', String(ctx), ...(gpu ? [] : ['-ng'])], { timeout: 120000, maxBuffer: 4 << 20 }, (err, out, errOut) => {
+    const child = execFile(whisper, ['-m', model, '-f', file, '-nt', ...(lang === 'auto' ? [] : ['-np']), '-l', lang, '-t', String(threads), '-ac', String(ctx), ...(gpu ? [] : ['-ng']), ...(vad ? ['--vad', '-vm', vad] : [])], { timeout: 120000, maxBuffer: 4 << 20 }, (err, out, errOut) => {
       try { fs.unlinkSync(file); } catch {}
       if (signal?.aborted) return res({ error: 'cancelled' });
       const text = clean(out);
@@ -111,6 +116,49 @@ function transcribe(pcm, { whisper, model, lang = 'auto', gpu = false, threads =
     });
     signal?.addEventListener('abort', () => { try { child.kill('SIGKILL'); } catch {} }, { once: true });
   });
+}
+
+const audioCtx = pcm => { const secs = pcm.length / (RATE * 2); return secs < 27 ? Math.min(1500, Math.max(512, Math.ceil((secs * 50 + 128) / 64) * 64)) : 0; };
+const LANGS = { english: 'en', arabic: 'ar', french: 'fr', spanish: 'es', german: 'de', turkish: 'tr', italian: 'it', portuguese: 'pt', russian: 'ru', chinese: 'zh', japanese: 'ja', korean: 'ko', hindi: 'hi', urdu: 'ur', persian: 'fa', hebrew: 'he', dutch: 'nl' };
+
+// The live words need a pass every few hundred milliseconds. Starting whisper-cli each time reloads the model, so
+// whisper-server keeps it loaded on a private socket while voice is in use: 0.3 s a pass instead of 1.2 s.
+// → { ready: Promise<boolean>, transcribe(pcm, { lang, signal }) → { text, lang } | { error }, stop() }
+function server({ bin, model, vad, gpu = false, threads = Math.max(1, Math.min(8, os.cpus().length - 1)), spawn = cp.spawn, http = require('node:http') } = {}) {
+  const sock = path.join(os.tmpdir(), 'dualcode-voice-' + process.pid + '-' + Math.random().toString(36).slice(2, 8) + '.sock');
+  const args = ['-m', model, '--host', sock, '-t', String(threads), '-l', 'auto', ...(gpu ? [] : ['-ng']), ...(vad ? ['--vad', '-vm', vad] : [])];
+  let child, dead = false, up = false;
+  try { child = spawn(bin, args, { stdio: 'ignore' }); } catch { dead = true; }
+  const stop = () => { dead = true; try { child?.kill('SIGKILL'); } catch {} try { fs.unlinkSync(sock); } catch {} };
+  child?.on('exit', () => { dead = true; try { fs.unlinkSync(sock); } catch {} });
+  child?.on('error', () => { dead = true; });
+  process.once('exit', stop);
+  const ping = () => new Promise(res => { const q = http.request({ socketPath: sock, path: '/', method: 'GET', timeout: 400 }, r => { r.resume(); res(true); }); q.on('error', () => res(false)); q.on('timeout', () => { q.destroy(); res(false); }); q.end(); });
+  const ready = (async () => { for (let i = 0; i < 100 && !dead; i++) { if (fs.existsSync(sock) && await ping()) return (up = true); await new Promise(r => setTimeout(r, 100)); } return false; })();
+  function transcribe(pcm, { lang = 'auto', signal } = {}) {
+    if (dead) return Promise.resolve({ error: 'server' });
+    const b = '----dualcode' + Date.now().toString(36), parts = [];
+    const field = (k, v) => parts.push(Buffer.from('--' + b + '\r\nContent-Disposition: form-data; name="' + k + '"\r\n\r\n' + v + '\r\n'));
+    field('response_format', 'verbose_json'); field('language', lang); field('audio_ctx', String(audioCtx(pcm))); field('no_timestamps', 'true');
+    parts.push(Buffer.from('--' + b + '\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n'), wav(pcm), Buffer.from('\r\n--' + b + '--\r\n'));
+    const body = Buffer.concat(parts);
+    return new Promise(res => {
+      const q = http.request({ socketPath: sock, path: '/inference', method: 'POST', timeout: 60000, headers: { 'Content-Type': 'multipart/form-data; boundary=' + b, 'Content-Length': body.length } }, r => {
+        const got = []; r.on('data', d => got.push(d));
+        r.on('end', () => {
+          let j = {}; try { j = JSON.parse(Buffer.concat(got).toString()); } catch {}
+          if (j.error || r.statusCode !== 200) return res({ error: 'server' });
+          const text = clean(j.text), l = String(j.language || j.detected_language || '').toLowerCase();
+          res(text ? { text, lang: LANGS[l] || (l.length <= 3 ? l : lang) } : { error: 'No words heard. Check the microphone, then try again.' });
+        });
+      });
+      q.on('error', () => res({ error: signal?.aborted ? 'cancelled' : 'server' }));
+      q.on('timeout', () => { q.destroy(); res({ error: 'server' }); });
+      signal?.addEventListener('abort', () => q.destroy(), { once: true });
+      q.end(body);
+    });
+  }
+  return { ready, transcribe, stop, alive: () => !dead, isReady: () => up && !dead, sock };
 }
 
 // Downloads the speech model with progress, following redirects; writes to a .part file first.
@@ -139,4 +187,4 @@ function meter(level, t, n = 10) {
   return s;
 }
 
-module.exports = { status, record, transcribe, download, wav, clean, meter, recorders, which, MODEL_URL, MODEL_MB, MODEL_NAME, RATE };
+module.exports = { status, record, transcribe, server, audioCtx, VAD_URL, VAD_NAME, download, wav, clean, meter, recorders, which, MODEL_URL, MODEL_MB, MODEL_NAME, RATE };

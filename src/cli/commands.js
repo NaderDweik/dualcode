@@ -772,6 +772,7 @@ const COMMANDS = [
         } });
         if (tty) out.write('\r\x1b[2K');
       } catch (e) { if (tty) out.write('\r\x1b[2K'); ctx.print([c.red('  ✖ ' + e.message)]); return; }
+      await v.download(v.VAD_URL, s.vadPath).catch(() => {}); // the speech detector, under 1 MB
       ctx.print([c.green('  ✓ ') + 'Speech model saved']);
       s = st();
     }

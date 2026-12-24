@@ -19,7 +19,8 @@ const MAX_SYSTEMS = 9, MAX_STARS = 90;
 function files(cwd) {
   try {
     const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, timeout: 4000 });
-    const list = out.split('\0').filter(Boolean);
+    // Tool folders (.claude, .vscode, .dualcode, .husky…) are not part of the codebase's shape; .github is.
+    const list = out.split('\0').filter(f => f && !/^\.(?!github\/)[^/]+\//.test(f));
     if (list.length) return list;
   } catch { /* not a repo: walk instead */ }
   const list = [], skip = /^(node_modules|\.git|dist|build|out|coverage|\.next|target|vendor)$/;
@@ -141,7 +142,7 @@ function galaxy(cap, cols = 80, { list = [], hot = new Set(), focus = '' } = {})
     if (show > 0) {
       const taken = [];
       for (const s of placed) {
-        const label = (s.name === '·' ? './' : s.name) + ' ' + s.files.length + (s.hot ? ' ✦' + s.hot : '');
+        const label = (s.name === '·' ? 'top level' : s.name + '/') + ' ' + s.files.length + (s.hot ? ' ✦' + s.hot : '');
         const y = Math.round(top + Math.min(FIELD - 1, s.y + s.spread * 0.75 + 1));
         const x = Math.max(0, Math.min(W - label.length, Math.round(s.x - label.length / 2)));
         if (taken.some(r => r.y === y && x < r.b + 2 && x + label.length > r.a - 2)) continue;

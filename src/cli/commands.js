@@ -691,7 +691,20 @@ const COMMANDS = [
     ctx.print([ctx.c.green('  ✓ ') + ctx.c.gray('Saved ' + log.length + ' entries to ' + file)]);
   } },
   { name: 'clear', group: 'Session', desc: 'Clear the screen and start a fresh conversation', run: async ctx => { await ctx.engine.forget(ctx.cwd); ctx.clearScreen(); } },
-  { name: 'release-notes', group: 'DualCode', desc: "What's new in DualCode", run: ctx => ctx.print([ctx.c.gray('  https://github.com/NaderDweik/dualcode/releases')]) },
+  { name: 'release-notes', args: '[version]', group: 'DualCode', desc: "What's new in DualCode", run: (ctx, arg) => {
+    // The section of the CHANGELOG that ships with this copy, rendered here; the web page only as a fallback.
+    const c = ctx.c, url = 'https://github.com/NaderDweik/dualcode/releases';
+    let text = '';
+    try { text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'CHANGELOG.md'), 'utf8'); } catch {}
+    const parts = text.split(/^## /m).slice(1), want = String(arg || '').trim().replace(/^v/, '');
+    const sec = (want ? parts.find(p => p.startsWith(want)) : parts[0]) || '';
+    if (!sec) { ctx.print([c.gray('  ' + (want ? 'No notes for ' + want + ' here. ' : '') + 'All releases: ' + url)]); return; }
+    const [head, ...body] = sec.trim().split('\n'), W = Math.min((ctx.cols?.() || 100) - 2, 110);
+    const lines = tui.markdown(body.join('\n').trim(), c, W, '  ');
+    const max = 60, more = lines.length > max;
+    ctx.print(['', '  ' + c.bold('DualCode ' + head.trim()), ...lines.slice(0, max), ...(more ? [c.gray('  … ' + (lines.length - max) + ' more lines')] : []),
+      '', c.gray('  Older: /release-notes <version> · ' + url), '']);
+  } },
   { name: 'pet', args: '[name …|kind …|colour …|style …|on|off]', group: 'Fun', desc: 'Your pet: pet it, feed it, rename it, change its kind and colour', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'bit', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'buddy', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },

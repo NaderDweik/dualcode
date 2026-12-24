@@ -209,7 +209,7 @@ test('map: systems group by folder, count touched files, and render a galaxy', (
   assert.equal(still.length, 1);
   const txt = strip([].concat(still[0]).join('\n'));
   assert.match(txt, /Galaxy · 5 files · 3 systems · 2 touched last run/);
-  assert.match(txt, /✦/); assert.match(txt, /src 3/);
+  assert.match(txt, /✦/); assert.match(txt, /src\/ 3/);
 });
 
 test('sound: valid WAV, player choice, off by default', () => {

@@ -112,7 +112,10 @@ async function command(ctx) {
     const on = full(ctx);
     const rows = [{ group: 'Mode', label: on ? 'Full access is on' : 'Full access is off', current: on, tone: on ? 'red' : undefined,
       note: on ? '⏎ turns it off: builders ask again before commands' : '⏎ turns it on: builders skip every permission check, like --dangerously-skip-permissions', value: { full: !on } }];
-    rows.push(...rules.map(r => ({ group: 'Allowed without asking', label: plain(r), note: r + ' · ⏎ to remove', value: { remove: r } })));
+    // The common dev tools are one row while all of them are allowed, so your own rules stand out.
+    const presetOn = PRESET.every(r => rules.includes(r));
+    if (presetOn) rows.push({ group: 'Allowed without asking', label: 'Common dev tools (' + PRESET.length + ')', note: 'npm, node, python3, cargo, go, make, git status/diff/log… · ⏎ removes them all', value: { removeAll: PRESET } });
+    rows.push(...rules.filter(r => !presetOn || !PRESET.includes(r)).map(r => ({ group: presetOn ? 'Also allowed' : 'Allowed without asking', label: plain(r), note: r + ' · ⏎ to remove', value: { remove: r } })));
     const missing = PRESET.filter(r => !rules.includes(r));
     if (missing.length) rows.push({ group: 'Add', label: 'Common dev tools', note: 'npm, npx, node, pnpm, yarn, bun, python3, pytest, cargo, go, make, git status/diff/log', value: { add: missing }, tone: 'green' });
     if (!rules.includes('Bash')) rows.push({ group: 'Add', label: 'Every shell command', note: 'Builders run anything without asking', value: { add: ['Bash'] }, tone: 'yellow' });
@@ -123,6 +126,7 @@ async function command(ctx) {
     const v = got.row.value;
     if ('full' in v) { await setFull(ctx, v.full); continue; }
     if (v.add) { allow(ctx, v.add); ctx.print([c.green('  ✓ ') + 'Allowed ' + (v.add.length > 2 ? 'the common dev tools' : v.add.map(plain).join(', '))]); continue; }
+    if (v.removeAll) { ctx.save({ claudeAllowedTools: rules.filter(r => !v.removeAll.includes(r)) }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Removed the common dev tools']); continue; }
     if (v.remove) { ctx.save({ claudeAllowedTools: rules.filter(r => r !== v.remove) }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Removed ' + plain(v.remove)]); }
   }
 }

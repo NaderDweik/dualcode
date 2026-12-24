@@ -1347,12 +1347,13 @@ async function status(engine, cwd, conf, { print, c }) {
     const a = v.accounts[account] || {}, first = list[0];
     const name = accountName(first, CLI_INFO);
     const on = list.some(p => p.enabled);
-    const mark = !on ? c.gray('○') : a.connected ? c.green('●') : a.installed === false ? c.gray('○') : c.yellow('●');
+    const mark = !on ? c.gray('○') : a.connected || /^Ready/.test(a.detail || '') ? c.green('●') : a.installed === false ? c.gray('○') : c.yellow('●');
     const windows = (a.windows || []).filter(w => Number.isFinite(w.usedPercent)).map(w => w.label + ' ' + Math.round(w.usedPercent) + '%').join(' · ');
     out.push('', mark + ' ' + c.bold(name) + c.gray(' · ' + [a.detail || (a.connected ? 'Signed in' : 'Not checked'), windows].filter(Boolean).join(' · ')));
     for (const p of list) out.push('    ' + (p.enabled ? '' : c.gray('(off) ')) + p.id + c.gray((p.model && p.model !== p.id ? ' · ' + p.model : '') + (p.roles?.length ? ' · ' + p.roles.join(', ') : '')));
   }
-  out.push('', c.bold('Settings from'), ...(conf.sources.length ? conf.sources.map(s => '  ' + s) : ['  Defaults (no DualCode settings found)']));
+  const tilde = s => { const h = require('node:os').homedir(); return String(s).startsWith(h) ? '~' + String(s).slice(h.length) : s; };
+  out.push('', c.bold('Settings from'), ...(conf.sources.length ? conf.sources.map(s => '  ' + tilde(s)) : ['  Defaults (no DualCode settings found)']));
   const open = v.job && !v.job.finished;
   if (open) out.push('', c.bold('Open task') + ' ' + c.gray(v.job.status || ''), '  ' + v.job.goal.slice(0, 200), '  ' + c.gray('dualcode resume continues it; dualcode close closes it.'));
   print(out);

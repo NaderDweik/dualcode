@@ -1082,13 +1082,25 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     else if (!quiet && g.gained && c.fx?.color) print([c.gray('  +' + g.gained + ' XP · ' + g.rank)]);
   };
   const run = async (what, text, opts = {}) => {
+    // A task still open here would refuse the new message: ask what to do instead of only saying so.
+    const open = engine.view(cwd).job;
+    if (open && !open.finished && !engine.isRunning?.()) {
+      const pick = await commands.openTask(ctx, open);
+      if (!pick) { print([c.gray('  Kept the open task. Your message was not sent; ↑ brings it back.')]); return; }
+      if (pick === 'resume' || pick === 'approve') return ctx.exec(pick);
+      await engine.close(cwd);
+      print([c.gray('  Closed “' + tui.truncate(String(open.goal || '').replace(/\s+/g, ' '), 60) + '”. /resume still finds it.')]);
+    }
+    const jobBefore = engine.view(cwd).job;
     Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, style: overrides.style, lead: state.lead, pick: state.pick, duel: !!opts.duel });
     const t0 = Date.now();
     const code = await whileRunning(() => exec(what, text));
     await fxRun?.after();
     totals.ms += Date.now() - t0;
     if (what === 'chat') totals.chats++; else if (what === 'run') totals.tasks++;
-    if (what === 'run' || what === 'chat') {
+    // Rewards only for a run that really started (a refused or cancelled one earns nothing).
+    const jobNow = engine.view(cwd).job, started = !!jobNow && (!jobBefore || jobNow.startedAt !== jobBefore.startedAt);
+    if ((what === 'run' || what === 'chat') && started) {
       const last = fxRun?.last, cost = last?.entry?.cost || {};
       await levelUp({ kind: what === 'run' ? 'task' : 'chat', ok: code === 0, files: last?.entry?.files?.length || 0, ms: cost.durationMs || Date.now() - t0, tokens: (cost.tokens?.read || 0) + (cost.tokens?.cached || 0), models: last?.models || 0, accounts: usedAccounts(), holiday: !!vibes.holiday(new Date()), jackpot: !!fxRun?.jackpot });
       if (fxRun) fxRun.jackpot = false;
@@ -1104,6 +1116,9 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     return code;
   };
   const say = async text => {
+    // "add feature cards /race" (or /team, /plan) at the end of a message: that command, with the rest as its task.
+    const tail = /^([\s\S]*\S)\s+\/(race|team|plan)\b\s*([\s\S]*)$/.exec(text);
+    if (tail && commands.find(tail[2])) { print([c.gray('  → /' + tail[2])]); return commands.find(tail[2]).run(ctx, (tail[1] + ' ' + tail[3]).trim()); }
     const route = state.mode === 'chat' ? 'chat' : state.mode === 'team' || state.mode === 'plan' ? 'run' : tui.intent(text);
     if (route === 'small' && quick) {
       const t0 = Date.now();

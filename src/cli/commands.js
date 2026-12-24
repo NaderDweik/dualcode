@@ -41,6 +41,18 @@ async function sure(ctx, title, yes, note, tone) {
   const got = await ask(ctx, { title, verbs: { enter: 'choose' }, rows: [{ label: yes, note, value: true, tone }, { label: 'Cancel', value: false }] });
   return !!got?.row.value;
 }
+// A new message while a task is still open: start the new one (the open one is closed and stays in /resume as
+// context), continue the open one, or keep it and send nothing. → 'new' | 'resume' | 'approve' | null
+async function openTask(ctx, job) {
+  const goal = tui.truncate(String(job.goal || 'the open task').replace(/\s+/g, ' '), 70);
+  if (!interactive(ctx)) return 'new';
+  const waiting = job.awaitingApproval, wake = job.wake > Date.now();
+  const got = await ask(ctx, { title: 'A task is still open: ' + goal, verbs: { enter: 'choose' }, rows: [
+    { label: 'Start the new one', note: 'closes the open task; /resume still finds it', value: 'new', tone: 'green' },
+    { label: waiting ? 'Build the waiting plan' : wake ? 'Keep waiting for it' : 'Continue the open task', note: waiting ? 'your message is not sent' : 'it picks up where it stopped; your message is not sent', value: waiting ? 'approve' : wake ? null : 'resume' },
+    { label: 'Cancel', value: null }] });
+  return got?.row.value || null;
+}
 const BOOL = ['off', 'on'];
 // /config: each setting with its values; ←→ or a click on ‹ › changes it and saves at once.
 const SETTINGS = [
@@ -916,4 +928,4 @@ function suggest(cwd) {
 
 function find(name) { return COMMANDS.find(k => k.name === name.toLowerCase()); }
 
-module.exports = { sure, conversations, ago, modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };
+module.exports = { openTask, sure, conversations, ago, modelRows, currentLabel, COMMANDS, SHORTCUTS, PRESETS, help, suggest, find, remember, projectFiles, bar };

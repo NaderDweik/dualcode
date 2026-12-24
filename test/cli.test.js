@@ -669,3 +669,19 @@ test('main: -p prints only the answer; --output-format json prints one result ob
   assert.deepStrictEqual(r.usage, { input_tokens: 100, cached_tokens: 900, output_tokens: 50 });
   assert.deepStrictEqual(r.models, ['w']);
 });
+
+test('session: a new message while a task is open closes it and starts the new one; "task /race" runs /race', async () => {
+  const home = tmp(), cwd = tmp(), out = sink(true);
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ profiles: [{ id: 'w', cli: 'claude', model: 'haiku' }] }));
+  const calls = []; let job = { goal: 'old task', finished: false, startedAt: 1, workflow: { phase: 'build', packages: [] } };
+  const createEngine = deps => ({
+    launch: async (dir, msg) => { calls.push('launch:' + msg.prompt); job = { goal: msg.prompt, finished: true, startedAt: 2, workflow: { phase: 'done', packages: [] } }; deps.emit('entry', { cwd: dir, entry: { kind: 'result', text: 'ok' } }); deps.emit('done', { cwd: dir }); },
+    close: async () => { calls.push('close'); job = { ...job, finished: true }; },
+    view: () => ({ job }), isRunning: () => false, stop() {}, dispose() {}
+  });
+  const inputs = [{ line: 'add feature cards' }];
+  const readEntry = async () => inputs.shift() || { eof: true };
+  await main(['--team'], { stdout: out, stderr: sink(), stdin: { isTTY: true }, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true, readEntry }, { createEngine });
+  assert.deepStrictEqual(calls, ['close', 'launch:add feature cards']);
+  assert.match(out.text, /Closed “old task”/);
+});

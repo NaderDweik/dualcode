@@ -115,7 +115,7 @@ function createDuel(d) {
         }
       }
       const win = chosen.s;
-      const duel = { a: info2.a, b: info2.b, winner: win.tag, why: chosen.why, by: chosen.by, sides: [side(sides[0].ok ? sides[0] : null), side(sides[1].ok ? sides[1] : null)] };
+      const duel = { a: info2.a, b: info2.b, winner: win.tag, why: chosen.why, by: chosen.by, tie: good.length === 2 && good[0].patch === good[1].patch, sides: [side(sides[0].ok ? sides[0] : null), side(sides[1].ok ? sides[1] : null)] };
       log(cwd, { kind: 'step', profile: win.p.id, phase: 'work', index: step.index, text: 'Best of two · Winner: ' + win.tag + ' (' + win.label + ')' + (chosen.why ? ' — ' + chosen.why : '') });
       // The winner lands through the same before/after hooks as an isolated worker, so review-before-apply sees it.
       const landed = await (runState.merging = runState.merging.then(async () => {

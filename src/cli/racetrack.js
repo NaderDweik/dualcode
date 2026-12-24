@@ -37,7 +37,7 @@ function create() {
       const out = ['  ' + flag + title + ' '.repeat(Math.max(1, W - 6 - tui.width(title) - clock.length)) + c.gray(clock)];
       const scroll = Math.floor(now / 90);
       for (const [tag, side] of [['A', info.a], ['B', info.b]]) {
-        const l = lane(side.profile), win = over && result.winner === tag, lose = over && !win;
+        const tie = over && !!result.tie, l = lane(side.profile), win = over && !tie && result.winner === tag, lose = over && !tie && !win;
         l.x += (target(l.n, st.judging || over) - l.x) * 0.16; // eased, so the car glides instead of jumping
         const paint = tint(side.profile) || (s => s);
         const pos = Math.min(road - 1, Math.round(l.x * (road - 1)));
@@ -51,11 +51,12 @@ function create() {
         // Exhaust: a short puff behind the car right after its model did something.
         const puff = now - l.puffAt < 450 && pos > 2 && !over;
         const name = tui.pad(side.label || side.profile, nameW);
-        const stat = over ? (win ? c.yellow(c.bold('★ wins')) + c.gray(' · ' + l.n + ' steps') : c.gray(l.n + ' steps'))
+        const stat = over ? (win ? c.yellow(c.bold('★ wins')) + c.gray(' · ' + l.n + ' steps') : tie ? c.bold('= tie') + c.gray(' · ' + l.n + ' steps') : c.gray(l.n + ' steps'))
           : st.judging ? c.gray(l.n + ' steps · in') : c.gray(l.n + ' steps') + (l.last ? c.gray(' · ') + tui.truncate(l.last, Math.max(4, statW - 10)) : '');
         out.push('  ' + c.bold(tag) + ' ' + (win ? c.yellow(c.bold(name)) : lose ? c.gray(name) : paint(name)) + ' ' + (puff ? c.gray('°') : ' ') + track + '  ' + tui.truncate(stat, statW));
       }
-      if (over) out.push('  ' + c.yellow('★ ' + (result.winner === 'A' ? info.a.label : info.b.label) + ' wins') + (result.why ? c.gray(' — ' + tui.truncate(result.why, Math.max(10, W - 30))) : ''));
+      if (over && result.tie) out.push('  ' + c.bold('= Tie') + c.gray(' — both built the same change; it landed once.'));
+      else if (over) out.push('  ' + c.yellow('★ ' + (result.winner === 'A' ? info.a.label : info.b.label) + ' wins') + (result.why ? c.gray(' — ' + tui.truncate(result.why, Math.max(10, W - 30))) : ''));
       else if (st.judging) out.push('  ' + c.gray('Both builds are in. The reviewer is judging ' + '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[Math.floor(now / 80) % 10]));
       return [...out, ''];
     }

@@ -233,7 +233,7 @@ test('race: records duel winners and draws a leaderboard and cards', () => {
   assert.equal(list.length, 1);
   const board = race.record(store, list);
   assert.equal(board.races, 1);
-  assert.deepEqual(board.models.Codex, { w: 1, l: 0 });
+  assert.deepEqual(board.models.Codex, { w: 1, l: 0, t: 0 });
   assert.equal(race.standings(board)[0].model, 'Codex');
   const c = new Proxy({}, { get: () => s => s });
   assert.match(race.leaderboard(c, board).join('\n'), /Codex.*1 won/);

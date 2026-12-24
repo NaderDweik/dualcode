@@ -126,3 +126,15 @@ test('/race prints the cards and the leaderboard after a race, and nothing when 
   await race.run(ctx, 'add tax');
   assert.doesNotMatch(printed.join('\n'), /Leaderboard|No race/);
 });
+
+test('a race where both sides made the same change is a tie: no winner on the card, nobody loses on the board', () => {
+  const race = require('../src/cli/race');
+  const c = new Proxy({}, { get: () => s => s });
+  const mem = {}, store = { get: (k, d) => mem[k] ?? d, update: (k, v) => { mem[k] = v; } };
+  const r = { goal: 'x', a: { label: 'Haiku' }, b: { label: 'Codex' }, winner: 'A', tie: true, why: 'Both builds made the same change.', sides: [{ files: 1, add: 1, del: 0, check: 'passed' }, { files: 1, add: 1, del: 0, check: 'passed' }] };
+  const out = race.card(c, r, 100).join('\n');
+  assert.match(out, /= Tie/); assert.doesNotMatch(out, /★/);
+  const board = race.record(store, [r]);
+  assert.deepEqual(board.models.Codex, { w: 0, l: 0, t: 1 });
+  assert.match(race.leaderboard(c, board).join('\n'), /1 tied/);
+});

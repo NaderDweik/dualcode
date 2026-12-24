@@ -7,7 +7,7 @@
 const { createWorkflow, advance } = require('../workflow');
 
 const BIG = /\b(refactor\w*|migrat\w*|redesign\w*|rewrit\w*|architect\w*|implement\w*|from scratch|scaffold\w*|across|every|entire|whole|all (?:the )?(?:files|pages|tests|modules)|codebase|end[- ]to[- ]end|feature|integrat\w*|set ?up|dashboard|authenticat\w*|login|database|schema|deploy\w*|release|upgrade|port (?:it|this|the)|convert (?:the|this) (?:project|app|repo)|new (?:app|project|site|service|page|screen|api|endpoint))\b/i;
-const SMALL = /\b(fix\w*|typo\w*|renam\w*|bump\w*|chang\w*|updat\w*|tweak\w*|adjust\w*|replac\w*|remov\w*|delet\w*|correct\w*|wrong|bug\w*|off[- ]by[- ]one|spelling|comment\w*|log(?:ging)?|add (?:a |an |the )?(?:test|tests|comment|log|line|flag|option|check|type|types|guard|null check|default|docstring|jsdoc))\b/i;
+const SMALL = /\b(fix\w*|typo\w*|renam\w*|bump\w*|chang\w*|updat\w*|tweak\w*|adjust\w*|replac\w*|remov\w*|delet\w*|correct\w*|wrong|bug\w*|off[- ]by[- ]one|spelling|comment\w*|log(?:ging)?|add (?:a |an |the )?(?:test|tests|comment|log|line|flag|option|check|type|types|guard|null check|default|docstring|jsdoc)|add (?:a |an |one )?(?:small |simple |tiny )?(?:[\w.]+(?:\(\))? )?(?:method|function|helper|getter|setter|alias|constant|field|param(?:eter)?|argument))\b/i;
 const FILE = /(?:^|\s)@\S+|\b[\w./-]+\.[a-z0-9]{1,6}\b/gi;
 
 // → '' when the task can take the fast path, else the reason it cannot (shown nowhere; handy in tests).

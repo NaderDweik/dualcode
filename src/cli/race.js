@@ -19,8 +19,9 @@ function record(store, list) {
   for (const r of list) {
     board.races++;
     for (const tag of ['A', 'B']) {
-      const m = name(r, tag), row = { w: 0, l: 0, ...board.models[m] };
-      if (r.winner === tag) row.w++; else row.l++;
+      const m = name(r, tag), row = { w: 0, l: 0, t: 0, ...board.models[m] };
+      // The same change from both sides is a tie: nobody won or lost it.
+      if (r.tie) row.t++; else if (r.winner === tag) row.w++; else row.l++;
       board.models[m] = row;
     }
   }
@@ -30,7 +31,7 @@ function record(store, list) {
 
 // Rows sorted by wins, then by win rate.
 function standings(board) {
-  return Object.entries(board?.models || {}).map(([model, r]) => ({ model, w: r.w || 0, l: r.l || 0, rate: (r.w || 0) / Math.max(1, (r.w || 0) + (r.l || 0)) }))
+  return Object.entries(board?.models || {}).map(([model, r]) => ({ model, w: r.w || 0, l: r.l || 0, t: r.t || 0, rate: (r.w || 0) / Math.max(1, (r.w || 0) + (r.l || 0)) }))
     .sort((x, y) => y.w - x.w || y.rate - x.rate || x.model.localeCompare(y.model));
 }
 
@@ -42,7 +43,7 @@ function leaderboard(c, board) {
   rows.forEach((r, i) => {
     const medal = ['🥇', '🥈', '🥉'][i] || '  ';
     const bar = '█'.repeat(Math.round(r.rate * 12)).padEnd(12, '·');
-    out.push('  ' + medal + ' ' + r.model.padEnd(wide) + '  ' + (i === 0 ? c.yellow(bar) : c.gray(bar)) + '  ' + c.bold(String(r.w)) + c.gray(' won · ' + r.l + ' lost · ' + Math.round(r.rate * 100) + '%'));
+    out.push('  ' + medal + ' ' + r.model.padEnd(wide) + '  ' + (i === 0 ? c.yellow(bar) : c.gray(bar)) + '  ' + c.bold(String(r.w)) + c.gray(' won · ' + r.l + ' lost · ' + (r.t ? r.t + ' tied · ' : '') + Math.round(r.rate * 100) + '%'));
   });
   return out;
 }
@@ -51,7 +52,7 @@ function leaderboard(c, board) {
 function card(c, r, cols = 80) {
   const w = Math.max(24, Math.min(38, Math.floor((cols - 6) / 2)));
   const side = tag => {
-    const s = r.sides?.[tag === 'A' ? 0 : 1], win = r.winner === tag;
+    const s = r.sides?.[tag === 'A' ? 0 : 1], win = !r.tie && r.winner === tag;
     const head = (win ? '★ ' : '  ') + tag + ' · ' + name(r, tag);
     const body = s ? [s.files + ' file' + (s.files === 1 ? '' : 's') + '  +' + (s.add || 0) + ' −' + (s.del || 0), 'check ' + s.check] : ['did not finish', ''];
     return [head, ...body].map(t => t.slice(0, w - 2).padEnd(w - 2)).map((t, i) => i === 0 ? (win ? c.yellow(c.bold(t)) : c.bold(t)) : c.gray(t));
@@ -60,7 +61,7 @@ function card(c, r, cols = 80) {
   const out = [c.gray('  ' + line + '   ' + line)];
   for (let i = 0; i < A.length; i++) out.push('  ' + A[i] + '  ' + c.gray(' │ ') + ' ' + B[i]);
   out.push(c.gray('  ' + line + '   ' + line));
-  out.push('  ' + c.yellow('★ ' + name(r, r.winner) + ' wins') + (r.why ? c.gray(' — ' + r.why.slice(0, cols - 20)) : ''));
+  out.push(r.tie ? '  ' + c.bold('= Tie') + c.gray(' — both built the same change; it landed once.') : '  ' + c.yellow('★ ' + name(r, r.winner) + ' wins') + (r.why ? c.gray(' — ' + r.why.slice(0, cols - 20)) : ''));
   return out;
 }
 

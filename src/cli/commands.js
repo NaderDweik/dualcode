@@ -117,7 +117,7 @@ const COMMANDS = [
       if (n) out.push(''); // a blank line between accounts
       out.push('  ' + (s.connected ? ctx.c.green('●') : s.connected === false ? ctx.c.yellow('●') : ctx.c.gray('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
-      if (!ws.length) out.push(ctx.c.gray(s.connected === false ? '    Signed out · /accounts signs it in or removes it' : '    This CLI shows no usage numbers.'));
+      if (!ws.length && !(s.connected !== false && /no usage numbers/i.test(s.detail || ''))) out.push(ctx.c.gray(s.connected === false ? '    Signed out · /accounts signs it in or removes it' : '    This CLI shows no usage numbers.'));
       // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
       const cols = ctx.cols?.() || 100, barW = Math.max(8, Math.min(30, cols - 40));
       for (const w of ws) {

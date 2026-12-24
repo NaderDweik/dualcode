@@ -1387,12 +1387,20 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       }
       await say(egg?.text || text); tip(); continue;
     }
-    const word = text.split(/\s+/)[0].slice(1), rest = text.slice(word.length + 1).trim();
+    const word = text.split(/\s+/)[0].slice(1).replace(/^\/+/, ''), rest = text.replace(/^\/+\S*/, '').trim(); // //usage is /usage
     const cmd = commands.find(word) || ({ q: 'exit', '?': 'help', task: 'team' }[word] && commands.find({ q: 'exit', '?': 'help', task: 'team' }[word]));
     // Your own commands (.dualcode/commands, .claude/commands, ~/.dualcode/commands, ~/.claude/commands): the file is the prompt.
     const mine = !cmd && require('./custom').load(cwd, (io.env || process.env).HOME).find(k => k.name === word.toLowerCase());
     if (mine) { echo(text); print([c.gray('  ' + mine.scope + ' command · ' + path.relative(cwd, mine.file).replace(/^(\.\.\/)+/, '~/'))]); await say(require('./custom').expand(mine, rest)); tip(); continue; }
-    if (!cmd) { print([c.yellow('  Unknown command /' + word + '. /help lists them.')]); shakeNext = true; continue; }
+    if (!cmd) {
+      // A near miss names the command it probably was (one typo, a swapped pair, or a known prefix).
+      const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+        for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) { d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); }
+        return d[a.length][b.length] <= 1; };
+      const w = word.toLowerCase(), guess = w.length > 2 && commands.COMMANDS.filter(k => !k.hidden).map(k => k.name).find(n => near(w, n));
+      print([c.yellow('  Unknown command /' + word + '.') + c.gray(guess ? ' Did you mean ' : ' /help lists them.') + (guess ? c.blue('/' + guess + (rest ? ' ' + rest : '')) + c.gray('?') : '')]);
+      shakeNext = true; continue;
+    }
     echo(text);
     try { await cmd.run(ctx, rest); } catch (e) { print([c.red('  ✖ ' + (e.message || e))]); }
   }

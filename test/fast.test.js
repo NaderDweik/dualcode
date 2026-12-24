@@ -250,14 +250,14 @@ test('accounts: pace forecasts, sign-in and pace notices, the CLI queue, per-fol
   const week = { label: 'Weekly · All models', span: '7 days', usedPercent: 80, resetsAt: new Date(now + 3 * 864e5).toISOString() };
   const f = pc.forecast(week, now);
   assert.ok(Math.abs(f.elapsed - 4 / 7) < 1e-9 && f.fullIn > 0 && f.fullIn < 864e5);
-  assert.match(pc.forecastText(week, now), /^at this pace full in \d+h, 2 days before it resets$/);
+  assert.match(pc.forecastText(week, now), /^at this pace it fills up in \d+h \(2 days before the reset\)$/);
   assert.strictEqual(pc.forecastText({ ...week, usedPercent: 20 }, now), 'on pace, with room');
   const global = { get: () => ({ a: { connected: true, windows: [{ ...week, resetsAt: new Date(Date.now() + 3 * 864e5).toISOString() }] }, b: { connected: false } }) };
   const cfg = { chains: { lead: ['cl'], worker: ['cx'] }, profiles: [{ id: 'cl', label: 'Claude', account: 'a', enabled: true }, { id: 'cx', label: 'Codex', account: 'b', enabled: true }] };
   const ctx = { message: { type: 'run', mode: 'workflow' }, cfg, global };
   pc.hooks.request(ctx);
   assert.match(ctx.notices[0], /^Codex is signed out/);
-  assert.match(ctx.notices[1], /^Claude · Weekly · All models: 80% used, 3 days left, at this pace full in/);
+  assert.match(ctx.notices[1], /^Claude · Weekly · All models: 80% used, 3 days left, at this pace it fills up in/);
   const again = { message: { type: 'run' }, cfg, global };
   pc.hooks.request(again);
   assert.strictEqual(again.notices.length, 0, 'the pace and signed-out notices show once a day');

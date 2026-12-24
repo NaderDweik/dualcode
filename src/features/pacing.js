@@ -18,7 +18,7 @@ const human = ms => (ms >= 864e5 ? Math.round(ms / 864e5) + ' day' + (Math.round
 function forecastText(w, now) {
   const f = forecast(w, now);
   if (!f) return '';
-  if (f.fullIn !== null) return 'at this pace full in ' + human(f.fullIn) + ', ' + human(f.left - f.fullIn) + ' before it resets';
+  if (f.fullIn !== null) return 'at this pace it fills up in ' + human(f.fullIn) + ' (' + human(f.left - f.fullIn) + ' before the reset)';
   return f.ahead < -0.1 ? 'on pace, with room' : 'on pace';
 }
 

@@ -1155,7 +1155,9 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   // "?" in an empty box: every shortcut in columns, like Claude Code's.
   const shortcutPanel = () => {
     const W = tui.frameWidth(cols()) - 4, items = commands.SHORTCUTS.map(([k, d]) => [k, d]);
-    const n = W >= 110 ? 3 : W >= 72 ? 2 : 1, colW = Math.floor(W / n);
+    // As many columns as fit without cutting a line off; one column (cut only if it must be) on a narrow terminal.
+    const fits = n => { const rN = Math.ceil(items.length / n), w = Math.floor(W / n); return items.every(([k, d]) => tui.width(k) + 1 + tui.width(d) + 2 <= w) && rN; };
+    const n = [3, 2].find(fits) || 1, colW = Math.floor(W / n);
     const rowsN = Math.ceil(items.length / n), out = [];
     for (let r = 0; r < rowsN; r++) out.push(Array.from({ length: n }, (_, k) => items[k * rowsN + r]).filter(Boolean).map(([k, d]) => tui.pad(c.accent(k) + ' ' + c.gray(tui.truncate(d, Math.max(8, colW - tui.width(k) - 3))), colW)).join('').trimEnd());
     return out;

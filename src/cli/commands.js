@@ -1039,8 +1039,8 @@ async function oneBuilder(ctx, prompt) {
 
 const SHORTCUTS = [
   ['/', 'commands'], ['@', 'mention a file'], ['!', 'run a shell command'], ['#', 'add a project rule'],
-  ['shift+tab', 'switch mode: auto · team · plan · chat'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
-  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['hold space', 'talk (after /voice)'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+r', 'search what you sent'], ['drag', 'select and copy (double-click a word, triple-click a line)'], ['wheel  shift+pgup', 'scroll back · esc jumps to the bottom'], ['middle / right click', 'paste the selection / the clipboard'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
+  ['shift+tab', 'switch mode'], ['esc', 'interrupt a running task'], ['esc esc', 'clear the input'],
+  ['\\ ⏎  alt+⏎', 'new line'], ['↑ ↓', 'history'], ['tab', 'complete'], ['ctrl+k', 'command palette'], ['hold space', 'talk (after /voice)'], ['ctrl+v', 'paste (text or an image)'], ['ctrl+r', 'search what you sent'], ['drag', 'select and copy'], ['wheel  shift+pgup', 'scroll back'], ['middle / right click', 'paste'], ['click a link or path', 'open it'], ['ctrl+l', 'clear the screen'], ['ctrl+c', 'clear the input, then leave'], ['ctrl+d', 'leave']
 ];
 
 // Two columns when they fit; in a narrow window each description goes under its name.
@@ -1109,7 +1109,9 @@ function suggest(cwd, state = () => ({})) {
       // An exact name always comes first, so /mode ⏎ runs /mode and not /model.
       let st = {}; try { st = state() || {}; } catch {}
       const shown = k => k.hidden ? k.name === q : !k.when || k.when(st) || k.name === q;
-      const list = COMMANDS.filter(k => shown(k) && k.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q));
+      // A bare / lists the work first (review, plan, fix-tests…), as Claude Code does; setup commands come after.
+      const RANK = { Work: 0, Task: 1, Git: 2, Session: 3, Providers: 4, DualCode: 5, Fun: 6 }, rank = k => q ? 0 : k.name === 'help' ? -1 : RANK[k.group] ?? 5;
+      const list = COMMANDS.filter(k => shown(k) && k.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q) || rank(a) - rank(b));
       const more = q ? COMMANDS.filter(k => shown(k) && !k.name.startsWith(q) && k.name.includes(q)) : [];
       let mine = []; try { mine = require('./custom').load(cwd).filter(k => !find(k.name) && k.name.includes(q)); } catch {}
       return [...list, ...more, ...mine].sort((a, b) => (b.name === q) - (a.name === q)).map(k => ({ label: '/' + k.name, detail: k.scope ? k.desc + ' (' + k.scope + ')' : k.desc, insert: '/' + k.name + (k.args || k.scope ? ' ' : ''), from: 0, to: caret, kind: 'command' }));

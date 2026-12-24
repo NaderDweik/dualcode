@@ -239,7 +239,7 @@ const COMMANDS = [
   { name: 'review', args: '[PR]', group: 'Work', desc: 'Review your uncommitted changes, or a pull request (#12 or its URL)', run: async (ctx, arg) => {
     const { reference, operations } = require('../shipping');
     const ref = arg && reference(String(arg).trim(), 'pull', true);
-    if (!arg) return ctx.exec('run', PRESETS.review);
+    if (!arg) return ctx.exec('chat', PRESETS.review, { readOnly: true }); // read-only, like /security-review: a review never edits files
     if (!ref) { ctx.print([ctx.c.yellow('  Give a pull request number or URL, like /review 12.')]); return; }
     let m;
     try { m = await operations().review(ctx.cwd, ref, ctx.cfg); } catch (e) { ctx.print([ctx.c.red('  ✖ ' + String(e.message).split('\n').slice(0, 3).join(' '))]); return; }
@@ -607,7 +607,7 @@ const COMMANDS = [
     ctx.overrides.addDirs = [...new Set([...now, dir])];
     ctx.print([c.green('  ✓ ') + 'The team can also work in ' + c.bold(dir) + c.gray(' for this session · "addDirs" in settings keeps it')]);
   } },
-  { name: 'security-review', group: 'Work', desc: 'A security review of your uncommitted changes (reads only)', run: ctx => ctx.exec('chat', PRESETS.security) },
+  { name: 'security-review', group: 'Work', desc: 'A security review of your uncommitted changes (reads only)', run: ctx => ctx.exec('chat', PRESETS.security, { readOnly: true }) },
   { name: 'pr-comments', args: '[PR]', group: 'Work', desc: 'The review comments on this branch\'s pull request (no tokens)', run: (ctx, arg) => {
     const cp = require('node:child_process'), c = ctx.c;
     const gh = a => cp.execFileSync('gh', a, { cwd: ctx.cwd, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -712,10 +712,13 @@ const COMMANDS = [
   { name: 'export', args: '[file]', group: 'Session', desc: 'Save this conversation to a Markdown file', run: (ctx, arg) => {
     const log = ctx.engine.log(ctx.cwd).filter(e => ['user', 'agent', 'plan', 'result', 'blocked', 'notice', 'error'].includes(e.kind));
     if (!log.length) { ctx.print([ctx.c.gray('  Nothing to save yet: this conversation is empty.')]); return; }
-    const file = path.resolve(ctx.cwd, arg || 'dualcode-session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
+    // By default next to DualCode's other files (left out of git), not in the project root where git add . takes it.
+    const file = arg ? path.resolve(ctx.cwd, arg) : path.join(ctx.cwd, '.dualcode', 'exports', 'session-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.md');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (!arg) require('../continuity').excludeRunFiles(ctx.cwd).catch(() => {});
     const md = log.map(e => e.kind === 'user' ? '## ❯ ' + e.text : e.kind === 'plan' ? '**Plan**\n\n' + (e.packages || []).map((p, i) => (i + 1) + '. ' + p.goal).join('\n') : e.kind === 'notice' ? '> ' + e.text : e.text).join('\n\n');
     fs.writeFileSync(file, '# DualCode session\n\n' + md + '\n');
-    ctx.print([ctx.c.green('  ✓ ') + ctx.c.gray('Saved ' + log.length + ' entries to ' + file)]);
+    ctx.print([ctx.c.green('  ✓ ') + ctx.c.gray('Saved ' + log.length + ' entries to ' + path.relative(ctx.cwd, file) + (arg ? '' : ' · /export name.md saves it elsewhere'))]);
   } },
   { name: 'clear', group: 'Session', desc: 'Clear the screen and start a fresh conversation', run: async ctx => { await ctx.engine.forget(ctx.cwd); ctx.clearScreen(); } },
   { name: 'release-notes', args: '[version]', group: 'DualCode', desc: "What's new in DualCode", run: (ctx, arg) => {

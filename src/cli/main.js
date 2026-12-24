@@ -509,7 +509,7 @@ async function main(argv, io = {}, deps = {}) {
         const want = what === 'chat' && overrides.pick ? CHAT_MODEL : overrides.lead || flags.lead;
         const preference = want && settingsNow().profiles.some(p => p.id === want) ? want : 'auto';
         if (flags.lead && preference === 'auto') print([c.yellow('! No profile called ' + flags.lead + '. Using the usual lead.')]);
-        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}), ...(what === 'run' && (flags.team || overrides.team) ? { team: true } : {}), ...(what === 'run' && overrides.message ? overrides.message : {}) });
+        await engine.launch(cwd, { type: 'run', prompt: text, mode: what === 'chat' ? 'direct' : 'workflow', preference, ...(what === 'run' && overrides.duel ? { duel: true } : {}), ...(overrides.readOnly ? { readOnly: true } : {}), ...(what === 'run' && (flags.team || overrides.team) ? { team: true } : {}), ...(what === 'run' && overrides.message ? overrides.message : {}) });
       } else if (what === 'resume') await engine.launch(cwd, { type: 'resume' });
       // A token budget for this task (--budget 100k, /budget): the task stops at the next saved step once it is spent.
       const budget = what === 'chat' ? 0 : overrides.budget || flags.budget || tokensOf(cfg.taskBudget);
@@ -1165,7 +1165,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       print([c.gray('  Closed “' + tui.truncate(String(open.goal || '').replace(/\s+/g, ' '), 60) + '”. /resume still finds it.')]);
     }
     const jobBefore = engine.view(cwd).job;
-    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, style: overrides.style, lead: state.lead, pick: state.pick, duel: !!opts.duel });
+    Object.assign(overrides, { approvePlan: !!opts.approvePlan || state.mode === 'plan', eco: state.eco, style: overrides.style, lead: state.lead, pick: state.pick, readOnly: !!opts.readOnly, duel: !!opts.duel });
     const t0 = Date.now();
     const code = await whileRunning(() => exec(what, text));
     await fxRun?.after();

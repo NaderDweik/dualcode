@@ -257,7 +257,7 @@ function describe(job) {
 
 // Run notes are local: .dualcode/logs, out and PROGRESS.md go to .git/info/exclude (never .gitignore, which is shared), once
 // per repo. The rest of .dualcode (team.json, recipes, memory.md) is meant to be committed, so it stays visible to git.
-const RUN_FILES = ['.dualcode/logs/', '.dualcode/out/', '.dualcode/PROGRESS.md', '.dualcode/cards/'];
+const RUN_FILES = ['.dualcode/logs/', '.dualcode/out/', '.dualcode/PROGRESS.md', '.dualcode/cards/', '.dualcode/exports/'];
 const excluded = new Set();
 async function excludeRunFiles(root) {
   if (excluded.has(root)) return false;

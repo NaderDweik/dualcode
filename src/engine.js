@@ -208,7 +208,7 @@ function createEngine(deps) {
     return cd[p.account];
   }
 
-  const isReadOnly = (step, job) => step.phase !== 'work' && job.mode !== 'direct';
+  const isReadOnly = (step, job) => job.readOnly || (step.phase !== 'work' && job.mode !== 'direct');
 
   // Built-in step roles route by their name; steps owned by a custom role route by its own chain ("custom:<id>").
   const routeKey = step => (step.custom ? 'custom:' + step.custom : step.role);
@@ -557,7 +557,7 @@ function createEngine(deps) {
       if (active || getJob(cwd)?.startedAt !== previous?.startedAt) { log(cwd, { kind: 'notice', text: 'Another task started. Please try again.' }); return; }
       job = { baseline, source: message.source, goal: sent, preference, mode: direct ? 'direct' : 'workflow',
         workflow: direct ? null : message.workflow || createWorkflow(goal, { approve: cfg.approvePlan, roles: { build: (cfg.customRoles || []).filter(r => r.kind === 'build'), check: (cfg.customRoles || []).filter(r => r.kind === 'check') } }),
-        duel: !!message.duel, context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
+        duel: !!message.duel, readOnly: !!message.readOnly, context: memory.summary || '', native: direct ? memory.native || null : null, pending: {}, finished: false, startedAt: now() };
       // A workflow handed in already planned (the fast path) still gets what the plan step adds, such as the project's
       // test command, so DualCode runs the tests itself (free) instead of leaving them to the reviewer.
       if (job.workflow?.fast) { try { job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg, cwd })).workflow; } catch {} }

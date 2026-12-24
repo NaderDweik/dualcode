@@ -175,13 +175,13 @@ test('session: tasks, chat mode, slash commands and leaving', async () => {
   const code = await main([], { stdout: out, stderr: sink(), stdin: { isTTY: true }, env: { DUALCODE_HOME: home, NO_COLOR: '1' }, noSignals: true, readEntry }, { createEngine });
   assert.strictEqual(code, 0);
   assert.deepStrictEqual(launches, ['workflow:fix the bug', 'direct:why is it slow?', 'direct:what is this?', 'workflow:add tests', 'undo']);
-  assert.match(out.text, /Welcome to DualCode/);
+  assert.match(out.text, /DualCode v\d/);
   assert.match(out.text, /v\d+\.\d+\.\d+/);
-  assert.match(out.text, /● Claude Code  haiku/);
+  assert.match(out.text, /● Claude Code haiku/);
   assert.match(out.text, /\/approve \[1,3\]\s+Build the plan that is waiting/);
   assert.match(out.text, /\/usage\s+Plan usage for every account/);
   assert.match(out.text, /shift\+tab\s+switch mode/);
-  assert.match(out.text, /╭─+╮/);
+  assert.match(out.text, /ask a question or describe a task/);
   assert.match(out.text, /Unknown command \/nope/);
   assert.match(out.text, /Press Ctrl-C again to leave[\s\S]*Press Ctrl-C again to leave[\s\S]*Bye\./, 'an empty line in between disarms the first Ctrl-C');
   assert.strictEqual(inputs.length, 0);
@@ -703,4 +703,14 @@ test('/usage: signed-out accounts can be removed right there; /accounts lists ev
   script.push(opts => { rows = opts.rows; return null; });
   await commands.find('accounts').run(ctx, '');
   assert.deepStrictEqual(rows.map(r => r.group + ':' + r.label), ['Working:Claude Code', 'Working:Codex', 'More:Add an account or provider']);
+});
+
+test('intent: questions get a quick answer, requests to change code go to the team', () => {
+  const { intent } = require('../src/cli/tui');
+  const chat = ['in two short bullets, what does total in src/cart.js do? use `code`', 'can you explain how routing works?', 'how does the login flow work',
+    'what is the difference between these two functions?', 'quick question, where is the config loaded?', 'why does this test fail sometimes?'];
+  const task = ['the login page is broken, can you fix it?', 'could you add a test for the cart', 'fix the failing tests', 'add a dark mode toggle',
+    'can u refactor src/cart.js', 'please rename total to subtotal'];
+  for (const t of chat) assert.equal(intent(t), 'chat', t);
+  for (const t of task) assert.equal(intent(t), 'task', t);
 });

@@ -826,31 +826,31 @@ function banner({ cfg, cwd, engine, c, cols, store, pick, logoT = 1, scene = nul
   let where = cwd;
   try { where = fs.realpathSync(cwd); } catch {}
   if (where === homeDir || where.startsWith(homeDir + path.sep)) where = '~' + where.slice(homeDir.length);
-  // Four layouts: the block wordmark from 42 columns, a one-line title below that; text wraps or shortens to fit.
-  const inner = tui.frameWidth(cols) - 4, rows = [];
-  // On a holiday the wordmark and the greeting wear its colours (vibes.js).
-  const vibes = require('./vibes'), sc = scene && vibes.SCENES[scene.id], stops = sc && !sc.sky && c.fx?.color ? sc.colors : null;
-  if (inner >= 44) { const l = logo(c, logoT, stops); rows.push(l[0], l[1], l[2] + '   ' + c.gray('v' + pkg.version), ''); }
-  else if (inner >= 35) { const l = logo(c, logoT, stops); rows.push(...l, c.gray('v' + pkg.version), ''); }
-  else rows.push(c.accent('✻ ') + c.bold('DualCode') + c.gray(' v' + pkg.version), '');
-  rows.push(inner >= 52 ? c.bold('Welcome to DualCode') + c.gray(' · your coding CLIs as one team') : c.bold('Welcome to DualCode'));
-  rows.push(c.gray(tui.tail((inner >= 30 ? 'cwd: ' : '') + where, inner)), '');
+  // Compact, like Claude Code's: the wordmark with three lines beside it (name, providers, folder), then one line of keys.
+  // No box: the welcome scrolls away with the first answer and should not cost a screen.
+  const W = tui.frameWidth(cols), vibes = require('./vibes'), sc = scene && vibes.SCENES[scene.id], stops = sc && !sc.sky && c.fx?.color ? sc.colors : null;
   const hello = sc ? greet(scene, sc) : '';
-  if (hello) rows.push(c.fx?.color ? '\x1b[1m' + require('./fx').gradient(c.fx, hello, sc.colors) + '\x1b[22m' : c.bold(hello), '');
-  for (const [name, list] of accounts) {
+  const helloText = hello ? (c.fx?.color ? '\x1b[1m' + require('./fx').gradient(c.fx, hello, sc.colors) + '\x1b[22m' : c.bold(hello)) : '';
+  const wide = W >= 76, room = wide ? W - 2 - tui.width(LOGO[0].join(' ')) - 3 : W - 2;
+  const fit = t => tui.truncate(t, room);
+  const many = accounts.size > 2;
+  const provs = [...accounts].map(([name, list]) => {
     const more = counts.get(name) > new Set(list).size ? ' · ' + counts.get(name) + ' models' : '';
-    rows.push((state.get(name) === true ? c.green('● ') : c.gray('● ')) + name + (inner >= name.length + 12 ? '  ' + c.gray([...new Set(list)].join(' · ') + more) : ''));
-  }
-  if (signedOut.size) rows.push(c.gray('○ ' + [...signedOut].join(', ') + (inner >= 60 ? ' signed out · /accounts signs in or removes them' : ' · /accounts')));
-  rows.push('', c.gray('chat model: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(inner >= 60 ? '  · /model to change' : ''));
-  if (!accounts.size) rows.push(c.yellow('No coding CLI connected yet.'), c.accent('/connect') + c.gray(inner >= 50 ? ' adds Claude Code, Codex, Qwen, Antigravity…' : ' adds one'));
-  else rows.push(c.accent('/connect') + c.gray(inner >= 66 ? ' to add Claude Code, Codex, Qwen, Antigravity… with your own plan' : inner >= 36 ? ' to add a provider' : ''));
-  const out = ['', ...tui.card(rows, c, cols, stops || undefined)];
-  const W = tui.frameWidth(cols);
-  const tip = W >= 50 ? tui.wrap('Tips: ask a question for a quick answer · describe a task and the team plans, builds and reviews it', W - 2, '  ', '  ').map(l => c.gray(l)) : [];
-  const keys = [[c.accent('/'), 'commands'], [c.accent('/connect'), 'providers'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
+    return (state.get(name) === true ? c.green('●') : c.gray('●')) + ' ' + name + (many ? '' : c.gray(' ' + [...new Set(list)].join(' · ') + more));
+  });
+  const right = [
+    c.bold('DualCode') + c.gray(' v' + pkg.version) + (helloText ? c.gray(' · ') + helloText : c.gray(' · your coding CLIs as one team')),
+    accounts.size ? provs.join('  ') : c.yellow('No coding CLI connected yet · ') + c.accent('/connect') + c.gray(' adds one'),
+    c.gray(tui.tail(where, Math.max(12, room - 24))) + c.gray(' · chat: ') + c.accent(pick ? pick.group + ' · ' + pick.label + (pick.effort ? ' (' + pick.effort + ')' : '') : 'auto') + c.gray(' · /model')
+  ].map(fit);
+  const out = [''];
+  if (wide) { const l = logo(c, logoT, stops); for (let i = 0; i < 3; i++) out.push('  ' + l[i] + '   ' + right[i]); }
+  else out.push(...right.map(r => '  ' + r));
+  if (signedOut.size) out.push('  ' + c.gray(tui.truncate('○ ' + [...signedOut].join(', ') + ' signed out · /accounts signs in or removes them', W - 2)));
+  out.push('');
+  const keys = [[c.gray('ask a question or describe a task'), ''], [c.accent('/'), 'commands'], [c.accent('@'), 'files'], [c.accent('!'), 'shell'], [c.accent('#'), 'rules'], [c.accent('shift+tab'), 'modes'], [c.accent('/help'), '']]
     .map(([k, d]) => k + (d ? c.gray(' ' + d) : ''));
-  out.push('', ...tip, ...tui.flow(keys, W, c.gray(' · ')));
+  out.push(...tui.flow(keys, W, c.gray(' · ')));
   const v = engine.view(cwd);
   if (v.job && !v.job.finished && !engine.isRunning?.()) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(String(v.job.goal || '').replace(/\s+/g, ' '), cols - 40) + c.gray('  /resume · /close'));
   out.push('');
@@ -932,11 +932,11 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     if (global?.get?.('cli.introDay') === today && !process.env.DUALCODE_INTRO) return;
     const frame = t => banner({ cfg, cwd, engine, c, cols: cols(), store: global, pick: state.pick, logoT: t, scene: sceneNow() });
     const L = frame(1).length;
-    if ((stdout.rows || 0) < L + 2 || tui.frameWidth(cols()) - 4 < 35) return;
+    if ((stdout.rows || 0) < L + 2 || tui.frameWidth(cols()) < 76) return;
     try { global?.update?.('cli.introDay', today); } catch {}
     stdout.write('\x1b[?25l');
     for (let k = 0, N = 18; k <= N; k++) {
-      stdout.write(fx.SYNC_ON + '\x1b[' + (L - 2) + 'A\r' + frame(fx.ease.inOut(k / N)).slice(2, 5).map(l => '\x1b[2K' + l).join('\n') + '\x1b[' + (L - 4) + 'B\r' + fx.SYNC_OFF);
+      stdout.write(fx.SYNC_ON + '\x1b[' + (L - 1) + 'A\r' + frame(fx.ease.inOut(k / N)).slice(1, 4).map(l => '\x1b[2K' + l).join('\n') + '\x1b[' + (L - 3) + 'B\r' + fx.SYNC_OFF);
       await new Promise(res => setTimeout(res, 32));
     }
     stdout.write('\x1b[?25h');

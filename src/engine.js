@@ -277,11 +277,13 @@ function createEngine(deps) {
       const handle = { profile: p.id, restart: () => { handle.restarting = true; own.abort(); } };
       if (step.index != null) runState.steps.set(step.index, handle);
       let result;
+      const meterKey = {}; // this CLI run's live token figure, until its real cost is added to the job
       try {
         result = await run(cfg.addDirs?.length ? { ...p, addDirs: cfg.addDirs } : p, prompt.text, {
           cwd, session: prompt.session, readOnly: isReadOnly(step, job), signal: own.signal,
           idleMs: cfg.idleMs,
           onEvent: (type, data) => {
+            if (type === 'meter') { (runState.meters ||= new Map()).set(meterKey, Number(data.tokens) || 0); return; }
             if (hooks.has('event') && (type === 'tool' || type === 'command' || type === 'command-update')) events.push(hooks.run('event', { step, job, cwd, home, cfg, store, type, data, log: e => log(home, e), halt: decision => { if (handle.halt) return false; handle.halt = decision; own.abort(); return true; } }));
             if (live) {
               if (type === 'message') tailAppend(home, step, p, data.text);
@@ -296,6 +298,7 @@ function createEngine(deps) {
         });
       } finally {
         controller.signal.removeEventListener('abort', onStop);
+        runState.meters?.delete(meterKey);
         if (runState.steps.get(step.index) === handle) runState.steps.delete(step.index);
         if (live) tailFlush(home, step.index);
         await Promise.all(events);
@@ -722,6 +725,8 @@ function createEngine(deps) {
     live: cwd => (active?.cwd === cwd ? active.job : null),
     restartStep: (cwd, index) => { const h = active?.cwd === cwd && active.steps.get(index); if (!h) return null; h.restart(); return h.profile; },
     isRunning: () => !!active,
+    // Tokens the running CLIs have used so far and not yet counted in the job's cost (for the live counter).
+    meter: cwd => { if (active?.cwd !== cwd || !active.meters) return 0; let n = 0; for (const v of active.meters.values()) n += v; return n; },
     dispose: () => { clearTimer(timer); active?.controller.abort(); }
   };
 }

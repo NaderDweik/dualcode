@@ -254,8 +254,11 @@ async function main(argv, io = {}, deps = {}) {
   // Who did what, from the route entries: the lead, and per package its builder and reviewer.
   const team = { lead: '', step: new Map() };
   const seenErrors = [];
+  // /race's live track and the live token counter (drawn in the run panel).
+  const raceTrack = require('./racetrack').create(), meterShown = { value: 0, target: 0 };
   const onEntry = entry => {
     io.tap?.(entry);
+    raceTrack.entry(entry);
     if (entry.kind === 'error') { seenErrors.push(entry.text); motion.glitchAt = Date.now(); }
     const tk = entry.cost?.tokens;
     if (tk) { totals.fresh += tk.read || 0; totals.cached += tk.cached || 0; totals.written += tk.written || 0; }
@@ -412,9 +415,17 @@ async function main(argv, io = {}, deps = {}) {
     const view = engine.view(cwd), now = Date.now();
     if (cap.color) sample(view, now);
     const fxs = cap.color ? { cap, now, tint, beats: motion.beats, doneAt: motion.doneAt, gauges: motion.gauges, feed: motion.watch?.feed || [], stamps: motion.stamps, handoffs: motion.handoffs, glitchAt: motion.glitchAt, train: { x: motion.trainX, cars: motion.cars || [] } } : null;
+    // The live token counter: real costs of finished steps plus what the running CLIs report so far. It counts up
+    // smoothly toward that figure and never goes back (an estimate corrected at a step's end does not show a drop).
+    const want = taskTokens(view.job) + (engine.meter?.(cwd) || 0);
+    if (want > meterShown.target) meterShown.target = want;
+    meterShown.value += Math.max(meterShown.target > meterShown.value ? 1 : 0, (meterShown.target - meterShown.value) * 0.22);
+    meterShown.value = Math.min(meterShown.value, meterShown.target);
+    team.tokens = Math.round(meterShown.value);
+    const raceRows = raceTrack.lines(view, { c, cols: cols(), now, tint: id => (cap.color && tint(id) ? s2 => fx.paint(cap, tint(id), s2) : null), color: cap.color });
     const p = tui.panel(view, team, { tick: advance ? tick++ : tick, elapsed: now - began, c, cols: cols(), label, sel: liveUI.sel, open: liveUI.open, maxRows: height - 1, fx: fxs });
-    const rows = ['', ...p];
-    liveUI.pkRows = [-1, ...(p.pkRow || [])];
+    const rows = ['', ...raceRows, ...p];
+    liveUI.pkRows = [-1, ...raceRows.map(() => -1), ...(p.pkRow || [])];
     let at = rows.length - 1;
     if (f) { at = rows.length + f.caretRow; rows.push(...f.lines); }
     const up = rows.length - 1 - at;
@@ -468,6 +479,7 @@ async function main(argv, io = {}, deps = {}) {
 
   // One command: run, chat, resume, approve, undo, close or status. Returns the exit code.
   async function exec(what, text = '') {
+    raceTrack.reset(); meterShown.value = meterShown.target = 0; team.tokens = 0;
     stopping = false; seenErrors.length = 0; began = Date.now(); team.lead = ''; team.step.clear(); resetMotion(); celebrate = false; fxRun.last = null;
     const locks = what !== 'status';
     if (locks && !takeLock(lockFile)) { print([c.yellow('! ' + BUSY)]); return 3; }
@@ -550,7 +562,8 @@ async function main(argv, io = {}, deps = {}) {
     if (!profile) return null;
     let frame = 0, started = false, col = 0, shown = '';
     const W = tui.frameWidth(cols()) - 1;
-    const think = () => (cap.color ? fx.paint(cap, fx.ACCENT, '·✢✳✶✻✽✽✻✶✳✢'[Math.floor(Date.now() / 120) % 12]) + ' ' + fx.shimmer(cap, 'Thinking…', Date.now()) : tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c));
+    const qStart = Date.now(), qClock = () => c.gray(' ' + ((Date.now() - qStart) / 1000).toFixed(1) + 's');
+    const think = () => (cap.color ? fx.paint(cap, fx.ACCENT, '·✢✳✶✻✽✽✻✶✳✢'[Math.floor(Date.now() / 120) % 12]) + ' ' + fx.shimmer(cap, 'Thinking…', Date.now()) : tui.star(frame++, c) + ' ' + tui.shimmer('Thinking…', frame, c)) + qClock();
     const spin = live ? setInterval(() => { if (!started) stderr.write('\r\x1b[2K' + think()); }, cap.motion >= 2 ? 50 : 80) : null;
     const write = chunk => {
       const out = s2 => { shown += s2; stdout.write(s2); };
@@ -945,6 +958,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
 
   // Messages typed while something runs that wait for it to finish (commands, shell lines, the next chat message).
   const queued = [];
+  const RUN_NOW = new Set(['usage', 'help', 'cost', 'status', 'context', 'copy', 'diff', 'why', 'todos', 'stats', 'agents', 'permissions', 'mcp', 'memory', 'report', 'doctor', 'pr-comments', 'add-dir', 'style', 'eco', 'budget', 'pet']);
   // -c continues the open task or the last conversation; -r picks one (--resume=word filters the list).
   if (flags.continue) queued.push('/resume last');
   else if (flags.resume !== undefined) queued.push('/resume ' + flags.resume);
@@ -975,6 +989,13 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
         const index = ui.sel >= 0 && job.workflow.packages[ui.sel] ? ui.sel : null;
         job.notes = (job.notes || []).filter(n => !n.done).concat({ text: text.slice(0, 2000), index, at: Date.now() }).slice(-20);
         print([c.accent('  ↳ ') + c.gray('Note for ' + (index == null ? 'the team' : 'package ' + (index + 1)) + ': ') + tui.truncate(text, cols() - 30) + c.gray('  · its next step reads it')]);
+        return;
+      }
+      // Commands that only show something (or change a setting for later) run at once, as in Claude Code; the rest wait.
+      const word = text.startsWith('/') ? text.slice(1).split(/\s+/)[0] : '', now = word && commands.find(word);
+      if (now && RUN_NOW.has(now.name)) {
+        print([c.accent('  ❯ ') + tui.truncate(text, cols() - 6)]);
+        Promise.resolve().then(() => now.run({ ...ctx, stdin: { isTTY: false } }, text.slice(word.length + 1).trim())).catch(e => print([c.red('  ✖ ' + (e.message || e))]));
         return;
       }
       queued.push(text);
@@ -1182,8 +1203,16 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, palette: true, scene: vibeLines, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
       decorate: m => ({
         prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
-        accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
+        accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : /^\/[\w:-]+/.test(m.text) && commands.find(m.text.slice(1).split(/\s/)[0]) ? 'blue' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',
         placeholder: PLACEHOLDERS[turn % PLACEHOLDERS.length],
+        // A command that will run is coloured as one: /name at the start (built-in or your own), or /race, /team or
+        // /plan at the end of a message. Anything else that starts with / (a path) stays plain.
+        highlight: (row, i) => row.replace(/(^|\s)(\/[\w:-]+)(?=\s|$)/g, (all, sp, w, at) => {
+          const name = w.slice(1).toLowerCase(), first = i === 0 && at === 0 && m.text.startsWith(w);
+          const known = commands.find(name) || ({ q: 1, '?': 1 })[name] || (first && require('./custom').load(cwd).some(k => k.name === name));
+          const tail = !first && /^(race|team|plan)$/.test(name) && new RegExp('\\s\\/' + name + '\\b').test(m.text);
+          return known && (first || tail) ? sp + c.accent(c.bold(w)) : all;
+        }),
         hint: m.text === '?' ? commands.SHORTCUTS.slice(0, 7).map(([k, d]) => c.accent(k) + c.gray(' ' + d)).join(c.gray(' · ')) : m.text.startsWith('!') ? c.magenta('! shell mode') + c.gray(' · runs in ' + path.basename(cwd)) : m.text.startsWith('#') ? c.cyan('# remember') + c.gray(' · saved to .dualcode/RULES.md, every agent reads it') : '',
         status: withStatus(withUpdate((settingsIO.conf?.()?.get('fullAccess') === true ? modeLines(state.mode, c).map(l => c.red('⚠ full access') + c.gray(' · ') + l) : modeLines(state.mode, c)).map((l, i) => (i || !progressTag() ? l : l + c.gray(' · ') + c.yellow(progressTag()))))), right: (() => {
           const m = state.pick ? state.pick.label + (state.pick.effort ? ' ' + state.pick.effort : '') : 'auto model';

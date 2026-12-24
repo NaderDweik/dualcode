@@ -95,3 +95,11 @@ test('stdio: plain output is the answer', async () => {
   assert.equal(r.ok, true);
   assert.equal(r.answer, 'plain answer');
 });
+
+test('live meter: tokens are reported while the CLI works', async () => {
+  const { events } = await go('claude', 'claude-ok');
+  const m = events.filter(([t]) => t === 'meter').map(([, d]) => d);
+  assert.ok(m.length >= 1, 'meter events');
+  assert.ok(m.every(d => Number.isFinite(d.tokens) && d.tokens > 0));
+  for (let i = 1; i < m.length; i++) if (m[i].real === m[i - 1].real) assert.ok(m[i].tokens >= m[i - 1].tokens, 'grows');
+});

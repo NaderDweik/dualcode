@@ -18,19 +18,28 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
   const out = { touched: false, completed: false, limit: null, answer: '', final: '', errors: '', sessionId: undefined,
     model: '', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: 0, windows: [], tools: 0, denied: [] };
   const emit = (type, fields) => { try { onEvent(type, { profile: profile.id, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, clean(v)])) }); } catch {} };
+  // The live meter: tokens this run has used so far, sent as 'meter' events (at most 4 a second) for the counter.
+  // Claude Code reports its context after every turn, so the sum is real; for the others it is estimated the same way
+  // the bill grows: the CLI's own system prompt and tools plus the prompt are read on the first turn, then every tool
+  // call is another turn that re-reads a context grown by what the tool returned. The exact usage replaces it at the end.
+  const meter = { base: 9000 + Math.ceil(String(prompt || '').length / 4), ctx: 0, sum: 0, out: 0, real: false, lastN: 0, at: 0, timer: null };
+  const meterSend = () => { meter.at = Date.now(); meter.timer = null; emit('meter', { tokens: Math.round(meter.sum + meter.out), real: meter.real }); };
+  const meterTick = () => { if (Date.now() - meter.at >= 250) meterSend(); else if (!meter.timer) meter.timer = setTimeout(meterSend, 250); };
+  const meterTurn = () => { if (meter.real) return; meter.ctx = (meter.ctx || meter.base) + 900; meter.sum += meter.ctx; meterTick(); };
+  meter.sum = meter.base; meter.ctx = meter.base;
   let pending = '';
   const flushDelta = () => { if (pending.trim()) emit('message', { text: pending }); pending = ''; };
   const r = {
     session: id => { out.sessionId = String(id); },
     model: m => { out.model = String(m); },
-    text: t => { if (typeof t !== 'string' || !t) return; flushDelta(); out.answer = (out.answer + t + '\n').slice(-MAX_ANSWER); emit('message', { text: t }); },
-    delta: t => { out.answer = (out.answer + t).slice(-MAX_ANSWER); pending += t; if (/\n\s*$/.test(pending) || pending.length > 400) flushDelta(); },
+    text: t => { if (typeof t !== 'string' || !t) return; meter.out += t.length / 4; meterTick(); flushDelta(); out.answer = (out.answer + t + '\n').slice(-MAX_ANSWER); emit('message', { text: t }); },
+    delta: t => { meter.out += String(t).length / 4; meterTick(); out.answer = (out.answer + t).slice(-MAX_ANSWER); pending += t; if (/\n\s*$/.test(pending) || pending.length > 400) flushDelta(); },
     final: t => { out.final = String(t).slice(-MAX_ANSWER); },
-    tool: (name, detail) => { out.tools++; emit('tool', { name: String(name || 'Tool'), detail: String(detail || '').slice(0, 200) }); },
+    tool: (name, detail) => { out.tools++; meterTurn(); emit('tool', { name: String(name || 'Tool'), detail: String(detail || '').slice(0, 200) }); },
     touch: () => { out.touched = true; },
     command: (id, text) => {
       if (!id || commands.has(id)) return;
-      commands.add(id);
+      commands.add(id); meterTurn();
       emit('command', { id: streamId + ':' + id, command: String(text || '').slice(0, 4000), status: 'running' });
     },
     commandEnd: (id, output, exitCode, failed) => {
@@ -38,7 +47,12 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
       emit('command-update', { id: streamId + ':' + id, output: String(output || '').slice(-16000), exitCode, status: failed ? 'failed' : 'done' });
     },
     usage: u => { for (const k of Object.keys(out.usage)) out.usage[k] += u[k] || 0; },
-    context: n => { if (n > 0) out.contextTokens = n; },
+    context: n => {
+      if (!(n > 0)) return;
+      out.contextTokens = n;
+      if (!meter.real) { meter.real = true; meter.sum = 0; } // the first real figure replaces the estimate
+      if (n !== meter.lastN) { meter.lastN = n; meter.sum += n; meterTick(); } // one figure per turn (its blocks repeat it)
+    },
     window: w => { out.windows.push(w); },
     limit: (resetsAt, type) => { out.limit = { resetsAt: resetsAt || null, type: type || null }; },
     complete: () => { out.completed = true; },
@@ -98,7 +112,7 @@ function runCli(profile, prompt, { cwd, session, readOnly, signal, onEvent = () 
     child.on('error', err => { spawnError = err; out.errors += err.message; });
     child.on('close', code => {
       signal?.removeEventListener('abort', abort);
-      clearTimeout(killTimer); clearTimeout(idleTimer);
+      clearTimeout(killTimer); clearTimeout(idleTimer); clearTimeout(meter.timer);
       if (buffer && !oversized) line(buffer);
       flushDelta();
       if (adapter.plain) out.completed = code === 0 && !!out.answer.trim();

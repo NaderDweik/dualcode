@@ -86,3 +86,25 @@ test('statusLine: runs your command in the background with the session on stdin,
   assert.strictEqual(sl.text({ mode: 'team' }), '"mode":"team"');
   assert.strictEqual(require('../src/cli/statusline').create({ setting: null, cwd: '.' }).text(), '');
 });
+
+test('race track: lanes move with each model\'s work, cross the line when judged, the winner lights up', () => {
+  const t = require('../src/cli/racetrack').create();
+  const c = new Proxy({}, { get: () => s => s });
+  const view = r => ({ job: { workflow: { packages: [{ goal: 'feature cards', duelInfo: { a: { profile: 'cc', label: 'Claude' }, b: { profile: 'cx', label: 'Codex' } }, duelResult: r }] } } });
+  for (let i = 0; i < 30; i++) t.entry({ kind: 'tool', profile: 'cc', text: 'Edit · Hero.tsx' });
+  t.entry({ kind: 'command', profile: 'cx', text: 'npm test' });
+  let lines;
+  for (let f = 0; f < 60; f++) lines = t.lines(view(null), { c, cols: 100, now: 1000 + f * 100 });
+  const pos = l => l.indexOf('▶');
+  assert.match(lines[0], /RACE · feature cards/);
+  assert.ok(pos(lines[1]) > pos(lines[2]) + 10, 'the busier model is ahead');
+  assert.match(lines[1], /30 steps · Edit · Hero.tsx/);
+  assert.match(lines[2], /1 steps · \$ npm test/);
+  t.entry({ kind: 'route', phase: 'review', text: 'judging' });
+  for (let f = 0; f < 60; f++) lines = t.lines(view(null), { c, cols: 100, now: 9000 + f * 100 });
+  assert.match(lines.join('\n'), /reviewer is judging/);
+  lines = t.lines(view({ winner: 'B', why: 'Cleaner markup.' }), { c, cols: 100, now: 20000 });
+  assert.match(lines[2], /★ wins/);
+  assert.match(lines.join('\n'), /★ Codex wins — Cleaner markup\./);
+});
+

@@ -187,7 +187,7 @@ function layout(text, caret, inner, prefix) {
 }
 
 // The composer's lines and the caret position inside them (row index, column).
-function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null }) {
+function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'blue', status = '', right = '', hint = '', border = null, highlight = null }) {
   const W = tui.frameWidth(cols), inner = W - 4;
   const m = model.m;
   const color = border || c[accent] || c.blue;
@@ -196,7 +196,7 @@ function render(model, { c, cols, prompt = '❯ ', placeholder = '', accent = 'b
   const lines = [color('╭' + '─'.repeat(W - 2) + '╮')];
   rows.forEach((r, i) => {
     const lead = i === 0 ? color(prompt) : ' '.repeat(tui.width(prompt));
-    const body = !m.text && i === 0 && placeholder ? c.gray(placeholder) : r;
+    const body = !m.text && i === 0 && placeholder ? c.gray(placeholder) : highlight && !m.search ? highlight(r, i) : r;
     lines.push(color('│') + ' ' + tui.pad(lead + body, inner) + ' ' + color('│'));
   });
   lines.push(color('╰' + '─'.repeat(W - 2) + '╯'));

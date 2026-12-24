@@ -124,8 +124,26 @@ const COMMANDS = [
       }
     }
     if (!list.length) out.push(ctx.c.yellow('  Nothing connected yet. /connect adds a provider.'));
-    else if (list.some(a => a.state.connected === false)) out.push('', ctx.c.gray('  /connect signs an account in again.'));
     ctx.print([...out, '']);
+    // Signed-out accounts: deal with them right here (remove, sign in again, or manage) instead of a hint to go elsewhere.
+    const cn = require('./connect'), gone = cn.stale(ctx);
+    if (!gone.length) { if (list.length) ctx.print([ctx.c.gray('  /accounts manages your subscriptions.'), '']); return; }
+    const who = gone.map(a => a.name), say = who.length <= 2 ? who.join(' and ') : who.slice(0, -1).join(', ') + ' and ' + who.at(-1);
+    if (!interactive(ctx)) { ctx.print([ctx.c.yellow('  ' + say + (who.length === 1 ? ' is' : ' are') + ' signed out.') + ctx.c.gray(' /accounts signs them in again or removes them.'), '']); return; }
+    const got = await ask(ctx, { title: say + (who.length === 1 ? ' is' : ' are') + ' signed out', verbs: { enter: 'choose' }, rows: [
+      { label: 'Sign ' + (who.length === 1 ? 'it' : 'them') + ' in again', note: 'one login after another', value: 'signin' },
+      { label: 'Remove ' + (who.length === 1 ? 'it' : 'them'), note: 'they leave every role; /connect adds them back any time', value: 'remove', tone: 'red' },
+      { label: 'Manage all accounts…', note: 'turn off, change models, remove one', value: 'all' },
+      { label: 'Leave them', note: 'their steps keep going to the others', value: null }] });
+    const v = got?.row.value;
+    if (v === 'remove') await cn.removeMany(ctx, gone);
+    else if (v === 'signin') { for (const a of gone) await cn.signIn(ctx, a.profiles[0]); ctx.reload?.(); }
+    else if (v === 'all') await cn.manageAll(ctx);
+  } },
+  { name: 'accounts', group: 'Providers', desc: 'Your subscriptions: sign in, turn off, change models, remove, add', run: async ctx => {
+    if (!interactive(ctx)) return find('usage').run(ctx, '');
+    await ctx.engine.refreshUsage?.(false);
+    return require('./connect').manageAll(ctx);
   } },
   { name: 'agents', group: 'Providers', desc: 'Who plays each role: lead, builders, reviewers', run: async ctx => {
     const c = ctx.c, { CLI_INFO } = require('../profiles'), { entries, store } = require('../roles');

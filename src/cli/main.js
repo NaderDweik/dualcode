@@ -958,7 +958,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
 
   // Messages typed while something runs that wait for it to finish (commands, shell lines, the next chat message).
   const queued = [];
-  const RUN_NOW = new Set(['usage', 'help', 'cost', 'status', 'context', 'copy', 'diff', 'why', 'todos', 'stats', 'agents', 'permissions', 'mcp', 'memory', 'report', 'doctor', 'pr-comments', 'add-dir', 'style', 'eco', 'budget', 'pet']);
+  const RUN_NOW = new Set(['usage', 'accounts', 'help', 'cost', 'status', 'context', 'copy', 'diff', 'why', 'todos', 'stats', 'agents', 'permissions', 'mcp', 'memory', 'report', 'doctor', 'pr-comments', 'add-dir', 'style', 'eco', 'budget', 'pet']);
   // -c continues the open task or the last conversation; -r picks one (--resume=word filters the list).
   if (flags.continue) queued.push('/resume last');
   else if (flags.resume !== undefined) queued.push('/resume ' + flags.resume);

@@ -231,4 +231,65 @@ async function manage(ctx, account) {
   }
 }
 
-module.exports = { modelOf, install, connect, providerRows, accounts, signIn, chooseModel, manage, add, LOGIN, PLAN, ORDER };
+// /accounts: every subscription in one place. Each row shows its state and how full its plan is; signed-out accounts
+// get a tidy-up row at the top (remove them all, or sign them all in again); ⏎ on an account opens what you can do
+// with it. The list stays open after each change, so several changes take one visit. Esc leaves.
+const names = list => (list.length <= 2 ? list.join(' and ') : list.slice(0, -1).join(', ') + ' and ' + list.at(-1));
+function stale(ctx) { return accounts(ctx).filter(a => a.state.connected === false && !a.profiles.every(p => !p.enabled)); }
+
+async function removeMany(ctx, list) {
+  const d = deps(ctx), c = ctx.c, { removeSubscription, validateList } = require('../teamedit');
+  let raw = ctx.conf.get('profiles');
+  for (const a of list) raw = removeSubscription(raw, a.account, d.findCli).list;
+  const problems = validateList(raw);
+  if (problems.length) { ctx.print([c.yellow('  ' + problems[0])]); return false; }
+  saveTeam(ctx, raw, ctx.conf.get('roles'), ctx.conf.get('customRoles'));
+  if (list.some(a => ctx.state.pick?.account === a.account)) { ctx.state.pick = null; try { ctx.store?.update('cli.chatModel', null); } catch {} }
+  ctx.print([c.green('  ✓ ') + 'Removed ' + names(list.map(a => a.name)) + '.' + c.gray(' Their CLI sign-ins on disk are not touched.')]);
+  return true;
+}
+
+// The busiest plan window of an account as a short meter: ▰▰▰▱▱▱ 47% · resets 3d 21h.
+function meter(ctx, a) {
+  const ws = (a.state.windows || []).filter(w => Number.isFinite(w.usedPercent));
+  if (!ws.length) return '';
+  const w = ws.reduce((x, y) => (y.usedPercent > x.usedPercent ? y : x)), pct = Math.round(w.usedPercent), n = Math.round(pct / 100 * 8);
+  const left = w.resetsAt ? Math.max(0, Date.parse(w.resetsAt) - Date.now()) : 0;
+  const reset = left ? ' · resets ' + (left > 864e5 ? Math.floor(left / 864e5) + 'd ' + Math.floor(left % 864e5 / 36e5) + 'h' : Math.floor(left / 36e5) + 'h ' + Math.floor(left % 36e5 / 6e4) + 'm') : '';
+  return '▰'.repeat(n) + '▱'.repeat(8 - n) + ' ' + pct + '%' + reset;
+}
+
+async function manageAll(ctx) {
+  const c = ctx.c;
+  for (let round = 0; round < 50; round++) {
+    const all = accounts(ctx), out = stale(ctx), rows = [];
+    if (out.length) {
+      rows.push({ group: 'Tidy up', label: 'Remove ' + (out.length === 1 ? out[0].name : 'the ' + out.length + ' signed-out accounts'), note: names(out.map(a => a.name)), value: { kind: 'remove-stale' }, tone: 'red' });
+      rows.push({ group: 'Tidy up', label: 'Sign ' + (out.length === 1 ? 'it' : 'them') + ' in again', note: 'one login after another', value: { kind: 'signin-stale' } });
+    }
+    const rank = a => (a.profiles.every(p => !p.enabled) ? 2 : a.state.connected === false ? 1 : 0);
+    for (const a of [...all].sort((x, y) => rank(x) - rank(y))) {
+      const off = a.profiles.every(p => !p.enabled), bad = a.state.connected === false;
+      const models = [...new Set(a.profiles.map(modelOf))].join(', ');
+      rows.push({ group: off ? 'Off' : bad ? 'Signed out' : 'Working', label: a.name, tone: off ? 'gray' : bad ? 'yellow' : 'green',
+        note: off ? 'Off · ' + models : bad ? 'Signed out · its steps go to the others' : [meter(ctx, a) || stateText(a.state), models].filter(Boolean).join(' · '),
+        value: { kind: 'account', account: a.account } });
+    }
+    rows.push({ group: 'More', label: 'Add an account or provider', note: 'another subscription; DualCode moves on when one is full', value: { kind: 'add' } });
+    const got = await ask(ctx, { title: 'Your accounts · ' + all.length + ' connected' + (out.length ? ' · ' + out.length + ' signed out' : ''), rows, verbs: { enter: 'open' },
+      hint: 'DualCode never reads your credentials: each CLI keeps its own sign-in. Removing an account leaves that sign-in on disk.' });
+    if (!got) return;
+    const v = got.row.value;
+    if (v.kind === 'add') return connect(ctx, '');
+    if (v.kind === 'account') { await manage(ctx, v.account); continue; }
+    if (v.kind === 'signin-stale') { for (const a of out) await signIn(ctx, a.profiles[0]); ctx.reload?.(); continue; }
+    if (v.kind === 'remove-stale') {
+      const yes = await ask(ctx, { title: 'Remove ' + names(out.map(a => a.name)) + '?', verbs: { enter: 'choose' }, rows: [
+        { label: 'Keep them', value: false }, { label: 'Remove ' + (out.length === 1 ? 'it' : 'all ' + out.length), note: 'they leave every role; add them again any time with /connect', value: true, tone: 'red' }] });
+      if (yes?.row.value) await removeMany(ctx, out);
+    }
+  }
+  void c;
+}
+
+module.exports = { manageAll, removeMany, stale, meter, modelOf, install, connect, providerRows, accounts, signIn, chooseModel, manage, add, LOGIN, PLAN, ORDER };

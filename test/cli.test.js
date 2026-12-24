@@ -685,3 +685,22 @@ test('session: a new message while a task is open closes it and starts the new o
   assert.deepStrictEqual(calls, ['close', 'launch:add feature cards']);
   assert.match(out.text, /Closed “old task”/);
 });
+
+test('/usage: signed-out accounts can be removed right there; /accounts lists every subscription', async () => {
+  const script = [];
+  const { ctx, printed, saved } = menuCtx(script, [
+    { id: 'c1', cli: 'claude', model: 'sonnet' }, { id: 'x1', cli: 'codex' }, { id: 'x2', cli: 'codex', configDir: '~/.codex-2' }, { id: 'x3', cli: 'codex', configDir: '~/.codex-3' }]);
+  const view = ctx.engine.view;
+  ctx.engine.view = () => { const v = view(); for (const p of ctx.cfg.profiles) if (p.configDir) v.accounts[p.account] = { connected: false, detail: 'Sign in required' }; return v; };
+  const commands = require('../src/cli/commands');
+  let title = '';
+  script.push(opts => { title = opts.title; return choose(r => r.value === 'remove')(opts); });
+  await commands.find('usage').run(ctx, '');
+  assert.strictEqual(title, 'Codex 2 and Codex 3 are signed out');
+  assert.deepStrictEqual(saved().profiles.map(p => p.id), ['c1', 'x1']);
+  assert.match(printed.join('\n'), /Removed Codex 2 and Codex 3\./);
+  let rows = [];
+  script.push(opts => { rows = opts.rows; return null; });
+  await commands.find('accounts').run(ctx, '');
+  assert.deepStrictEqual(rows.map(r => r.group + ':' + r.label), ['Working:Claude Code', 'Working:Codex', 'More:Add an account or provider']);
+});

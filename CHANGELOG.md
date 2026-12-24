@@ -14,6 +14,11 @@ A full review pass: every command was run in a real terminal, side by side with 
 - `/mode` no longer opens `/model` (exact names win). `/sound` and `/gc` no longer crash. `/hook` asks before installing. `/export` refuses to write an empty file. `/replay` plays this folder's runs.
 - Questions behind a lead-in ("in two bullets, what does…?") get a quick answer instead of a team run; "can you fix it?" is work.
 - A pasted DualCode answer asks before it is sent back as a task.
+- **Commands typed while a task or replay runs** stay separate. Before, two typed-ahead commands could merge into one and start the wrong thing. Esc stops `/replay`.
+- **The plan question takes commands.** At "Build this plan?", `/approve` builds the plan, `/todos` lists it and `/close` keeps it for later. Before, the lead read them as changes and wrote a new plan.
+- `/review` and `/security-review` run read-only and answer in place, without a "Shipped" card. `/ci` explains an empty diff (you are on the base branch, or there are no commits beyond it).
+- The fast path runs the project's tests itself, so it no longer ends with "no test command ran". The spinner no longer shows "undefined".
+- `/init` counts `.dualcode/RULES.md` as a change. Docs-only tasks are no longer marked down for running no tests. A fix that puts the code back as committed is no longer reported as "new tests do not fail without the change".
 
 **Fewer tokens**
 - `/fix-tests` runs the suite here first: nothing is spent when it passes, and the team gets the failures up front.
@@ -24,13 +29,16 @@ A full review pass: every command was run in a real terminal, side by side with 
 - A compact welcome like Claude Code's: the wordmark with the version, providers and folder beside it. No box.
 - **Celebrations** (`/config`): subtle by default, with a short confetti and at most one line for a level or badge. Boss fights and jackpots only with "full".
 - `?` shows every shortcut in columns. "Left for later" drops housekeeping (commit, push, logs). The race replaces the team map while it runs.
-- Signed-out accounts leave `/model`, `/agents` and the welcome list; `/accounts` signs them in or removes them, and the reminder shows once a day.
+- Signed-out accounts leave `/model`, `/agents` and the welcome list; `/accounts` signs them in or removes them, and the reminder shows once a day, also across sessions.
+- **A shorter menu.** Task commands (`/approve`, `/pause`, `/why`, `/todos`…) show only when they apply. Extras (`/boss`, `/office`, `/coffee`, `/wrapped`…) still work, but stay out of the list until you type their full name. `/replay chat|office|boss` replays those views. `/model` lists each model once when two accounts of the same CLI have it, and picks the account with the most room.
+- `/usage` no longer repeats "shows no usage numbers". Pace reads "at this pace it fills up in 3 days (18h before the reset)".
 
 **Better commands**
 - `/accounts` manages every subscription in one list. `/usage` offers to sign in or remove signed-out accounts.
+- `//usage` works like `/usage`, and a typo suggests the command ("/stauts · Did you mean /status?"). `/export` saves to `.dualcode/exports/`, which git ignores, so `git add .` does not commit it.
 - `/diff` shows your own uncommitted changes when no task changed files. `/commit` offers an earlier task's changes that are still uncommitted.
 - `/release-notes` shows this version's notes. `/tab` opens a real tab in Ptyxis, GNOME Terminal, Konsole, WezTerm, kitty, iTerm and Terminal.app.
-- `/config` gains answer style, builder context, notifications and celebrations. `/permissions` folds the common dev tools into one row. `/pr-comments` explains what is missing (gh, sign-in, remote, pull request). `/map` hides tool folders.
+- `/config` gains answer style, builder context, notifications and celebrations. `/permissions` folds the common dev tools into one row, and read-only commands (grep, head, cut…) into another; with full access on, your rules are one row. `/pr-comments` explains what is missing (gh, sign-in, remote, pull request). `/map` hides tool folders.
 
 ## 1.4.0
 

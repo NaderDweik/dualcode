@@ -151,7 +151,8 @@ async function fileHash(file) {
   } catch (e) { return e.code === 'ENOENT' ? 'deleted' : 'unreadable'; }
 }
 
-const internal = file => /^\.dualcode[\\/]/.test(file);
+// DualCode's own files, except RULES.md: /init and # write it for the project, so it counts as a change (and /undo restores it).
+const internal = file => /^\.dualcode[\\/]/.test(file) && !/^\.dualcode[\\/]RULES\.md$/i.test(file);
 
 // Files this task changed: dirty now with a different hash than at the start (or new), plus files that were dirty and became clean.
 function diffSnapshots(before, after, cap = 200) {

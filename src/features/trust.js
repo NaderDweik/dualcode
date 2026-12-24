@@ -158,7 +158,8 @@ function confidence(job) {
   if (!pk.length || job.workflow?.phase !== 'done') return null;
   const why = [], against = [];
   const checked = pk.some(p => p.checkPassed);
-  if (checked) why.push('checks ran'); else against.push('no test command ran');
+  const docsOnly = pk.every(p => Array.isArray(p.files) && p.files.length && p.files.every(f => /\.(?:md|mdx|txt|rst|png|jpe?g|gif|svg)$/i.test(f)));
+  if (checked) why.push('checks ran'); else if (docsOnly) why.push('docs only, nothing to test'); else against.push('no test command ran');
   const repaired = pk.filter(p => (p.failures || 0) > 0).length;
   if (!repaired) why.push('every review passed first time'); else against.push(repaired + ' package' + (repaired > 1 ? 's' : '') + ' needed repair');
   const found = job.trustFound || [];

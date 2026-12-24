@@ -115,18 +115,27 @@ async function command(ctx) {
     // The common dev tools are one row while all of them are allowed, so your own rules stand out.
     const presetOn = PRESET.every(r => rules.includes(r));
     if (presetOn) rows.push({ group: 'Allowed without asking', label: 'Common dev tools (' + PRESET.length + ')', note: 'npm, node, python3, cargo, go, make, git status/diff/log… · ⏎ removes them all', value: { removeAll: PRESET } });
-    rows.push(...rules.filter(r => !presetOn || !PRESET.includes(r)).map(r => ({ group: presetOn ? 'Also allowed' : 'Allowed without asking', label: plain(r), note: r + ' · ⏎ to remove', value: { remove: r } })));
+    // Rules allowed one at a time pile up (grep, head, cut…). Read-only ones are one row; with full access on, all of them are.
+    const own = rules.filter(r => !presetOn || !PRESET.includes(r));
+    const READ = /^Bash\((?:cd|ls|cat|head|tail|grep|rg|find|cut|sort|uniq|wc|sed|awk|echo|printf|diff|file|stat|strings|sha1sum|sha256sum|md5sum|tree|pwd|which|git (?:show|ls-files|ls-tree|check-ignore|rev-parse|blame|branch|remote))(?::\*)?\)$/;
+    const readOnly = own.filter(r => READ.test(r)), rest = own.filter(r => !READ.test(r));
+    const group = presetOn ? 'Also allowed' : 'Allowed without asking';
+    if (on && own.length > 3) rows.push({ group, label: 'Your rules (' + own.length + ')', note: 'not used while full access is on · ⏎ removes them all', value: { removeAll: own } });
+    else {
+      if (readOnly.length > 3) rows.push({ group, label: 'Read-only commands (' + readOnly.length + ')', note: readOnly.slice(0, 6).map(r => r.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1')).join(', ') + '… · ⏎ removes them all', value: { removeAll: readOnly } });
+      rows.push(...(readOnly.length > 3 ? rest : own).map(r => ({ group, label: plain(r), note: r + ' · ⏎ to remove', value: { remove: r } })));
+    }
     const missing = PRESET.filter(r => !rules.includes(r));
-    if (missing.length) rows.push({ group: 'Add', label: 'Common dev tools', note: 'npm, npx, node, pnpm, yarn, bun, python3, pytest, cargo, go, make, git status/diff/log', value: { add: missing }, tone: 'green' });
-    if (!rules.includes('Bash')) rows.push({ group: 'Add', label: 'Every shell command', note: 'Builders run anything without asking', value: { add: ['Bash'] }, tone: 'yellow' });
+    if (missing.length && !on) rows.push({ group: 'Add', label: 'Common dev tools', note: 'npm, npx, node, pnpm, yarn, bun, python3, pytest, cargo, go, make, git status/diff/log', value: { add: missing }, tone: 'green' });
+    if (!rules.includes('Bash') && !on) rows.push({ group: 'Add', label: 'Every shell command', note: 'Builders run anything without asking', value: { add: ['Bash'] }, tone: 'yellow' });
     const got = await ask(ctx, { title: 'Permissions', rows, verbs: { enter: 'choose' },
-      hint: on ? 'Full access is on: builders run everything without asking, and the rules below are not needed. They apply again when you turn it off.'
+      hint: on ? 'Full access is on: builders run everything without asking. Your rules apply again when you turn it off.'
         : 'What Claude Code builders may run without asking. Anything else is refused, and DualCode offers to allow it when that happens. File edits are always allowed inside the project.' });
     if (!got) return;
     const v = got.row.value;
     if ('full' in v) { await setFull(ctx, v.full); continue; }
     if (v.add) { allow(ctx, v.add); ctx.print([c.green('  ✓ ') + 'Allowed ' + (v.add.length > 2 ? 'the common dev tools' : v.add.map(plain).join(', '))]); continue; }
-    if (v.removeAll) { ctx.save({ claudeAllowedTools: rules.filter(r => !v.removeAll.includes(r)) }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Removed the common dev tools']); continue; }
+    if (v.removeAll) { ctx.save({ claudeAllowedTools: rules.filter(r => !v.removeAll.includes(r)) }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Removed ' + (v.removeAll === PRESET ? 'the common dev tools' : v.removeAll.length + ' rules')]); continue; }
     if (v.remove) { ctx.save({ claudeAllowedTools: rules.filter(r => r !== v.remove) }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Removed ' + plain(v.remove)]); }
   }
 }

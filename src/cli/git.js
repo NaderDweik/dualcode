@@ -13,10 +13,10 @@ const git = (cwd, args, run) => sh(cwd, 'git', args, run);
 const MAX_DIFF = 60000;
 
 // The last report that has changes to ship.
-function lastShippable(entries = []) {
+function lastShippable(entries = [], { any = false } = {}) {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
-    if (e.kind === 'user' && !e.quick) return null; // a newer task started and shipped nothing
+    if (e.kind === 'user' && !e.quick && !any) return null; // a newer task started and shipped nothing
     if ((e.kind === 'result' || e.kind === 'changes') && e.shipping && e.files?.length) return e;
   }
   return null;

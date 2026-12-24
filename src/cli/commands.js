@@ -321,8 +321,19 @@ const COMMANDS = [
     ctx.print(['', ...out.slice(0, max).map(l => '  ' + l), ...(out.length > max ? [c.gray('  … ' + (out.length - max) + ' more lines. /diff <file> shows one file.')] : []), '', c.gray(yours ? '  These are your own edits; /undo only reverts what a task changed.' : '  /undo restores them all · /commit commits them'), '']);
   } },
   { name: 'commit', args: '[split|message]', group: 'Git', desc: 'Commit what the last task changed (split: one commit per package)', run: async (ctx, arg) => {
-    const g = require('./git'), c = ctx.c, e = g.lastShippable(ctx.engine.log(ctx.cwd));
-    if (!e) { ctx.print([c.gray('  The last task has no changes to commit.')]); return; }
+    const g = require('./git'), c = ctx.c;
+    let e = g.lastShippable(ctx.engine.log(ctx.cwd));
+    if (!e) {
+      // The last task changed nothing (or was stopped): an earlier task's changes that are still uncommitted can go instead.
+      const old = g.lastShippable(ctx.engine.log(ctx.cwd), { any: true });
+      const dirty = old && await g.git(ctx.cwd, ['status', '--porcelain', '--', ...old.files.map(f => f.path)]).catch(() => '');
+      const log = ctx.engine.log(ctx.cwd), at = old ? log.indexOf(old) : -1;
+      const goal = at > 0 ? log.slice(0, at).reverse().find(x => x.kind === 'user' && !x.quick)?.text : '';
+      if (!dirty?.trim() || !interactive(ctx) || !await sure(ctx, 'The last task changed nothing. Commit an earlier one?', 'Commit ' + old.files.length + ' file' + (old.files.length === 1 ? '' : 's'), tui.truncate(String(goal || old.shipping.message).replace(/\s+/g, ' '), 70), 'green')) {
+        ctx.print([c.gray('  The last task has no changes to commit.' + (dirty?.trim() ? '' : ' Your own edits: git commit, or /diff to see them.'))]); return;
+      }
+      e = old;
+    }
     const split = /^split$/i.test(String(arg || '').trim());
     try {
       if (split) {

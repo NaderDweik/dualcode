@@ -34,7 +34,7 @@ function request(ctx) {
   const outKey = 'out/' + out.join(',') + '/' + new Date().toISOString().slice(0, 10);
   // Remembered across sessions too: the welcome screen already says it each time DualCode opens.
   const said = seen.has(outKey) || global.get('pacing:signedOutSaid', '') === outKey;
-  if (out.length && !said) { seen.set(outKey, 1); try { global.update?.('pacing:signedOutSaid', outKey); } catch {} notes.push((out.length > 2 ? out.slice(0, -1).join(', ') + ' and ' + out.at(-1) : out.join(' and ')) + (out.length > 1 ? ' are' : ' is') + ' signed out; the other accounts take their steps. /accounts signs in or removes them.'); }
+  if (out.length && !said) { seen.set(outKey, 1); Promise.resolve(global.update?.('pacing:signedOutSaid', outKey)).catch(() => {}); notes.push((out.length > 2 ? out.slice(0, -1).join(', ') + ' and ' + out.at(-1) : out.join(' and ')) + (out.length > 1 ? ' are' : ' is') + ' signed out; the other accounts take their steps. /accounts signs in or removes them.'); }
   if (cfg.pacing === false || cfg.eco === 'eco') return;
   const day = new Date().toISOString().slice(0, 10);
   for (const acct of new Set(used.map(p => p.account))) {

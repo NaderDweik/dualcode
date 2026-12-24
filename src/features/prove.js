@@ -28,6 +28,10 @@ async function prove(cwd, command, files) {
   if (!args || !files.length) return null;
   const tracked = await run(cwd, 'git', ['ls-files']);
   if (tracked.code || tracked.out.split('\n').length > MAX_TRACKED) return null;
+  // Only the tests differ from the last commit (a fix that put the code back as committed): nothing to prove against.
+  const st = await run(cwd, 'git', ['status', '--porcelain', '-uall', '-z']);
+  const code = st.out.split('\0').filter(x => x.length > 3).map(x => x.slice(3)).filter(f => !TEST.test(f) && !f.startsWith('.dualcode/'));
+  if (!st.code && !code.length) return null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dualcode-prove-'));
   const wt = path.join(dir, 'tree');
   try {

@@ -364,7 +364,12 @@ const COMMANDS = [
   { name: 'ci', args: '[base]', group: 'Git', desc: 'Cheap read-only review of this branch; fails on a blocking bug', run: async (ctx, arg) => {
     const g = require('./git'), c = ctx.c;
     const d = await g.branchDiff(ctx.cwd, String(arg || '').trim() || undefined).catch(() => null);
-    if (!d?.diff.trim()) { ctx.print([c.gray('  Nothing to review against ' + (d?.base || 'the base') + '.')]); return; }
+    if (!d?.diff.trim()) {
+      let branch = ''; try { branch = require('node:child_process').execFileSync('git', ['branch', '--show-current'], { cwd: ctx.cwd, encoding: 'utf8', timeout: 3000 }).trim(); } catch {}
+      const base = d?.base || 'the base';
+      ctx.print([c.gray(branch && branch === String(base).replace(/^origin\//, '') ? '  You are on ' + branch + ' itself. /ci reviews a branch\'s commits against ' + base + '; for uncommitted work use /review.' : '  This branch has no commits beyond ' + base + '. Uncommitted work: /review.')]);
+      return;
+    }
     const r = ctx.quick ? await ctx.quick(g.ciPrompt(d), [], undefined, null, 'ask') : null;
     if (!r) return ctx.exec('run', g.ciPrompt(d));
     const v = g.verdict(r.text);

@@ -30,6 +30,7 @@ A full review pass: every command was run in a real terminal, side by side with 
 - **Celebrations** (`/config`): subtle by default, with a short confetti and at most one line for a level or badge. Boss fights and jackpots only with "full".
 - `?` shows every shortcut in columns. "Left for later" drops housekeeping (commit, push, logs). The race replaces the team map while it runs.
 - Signed-out accounts leave `/model`, `/agents` and the welcome list; `/accounts` signs them in or removes them, and the reminder shows once a day, also across sessions.
+- A bare `/` lists the work commands first (`/review`, `/explain`, `/fix-tests`, `/init`), and setup commands after them. `?` fits its columns on an 80-column terminal without cutting lines off.
 - **A shorter menu.** Task commands (`/approve`, `/pause`, `/why`, `/todos`…) show only when they apply. Extras (`/boss`, `/office`, `/coffee`, `/wrapped`…) still work, but stay out of the list until you type their full name. `/replay chat|office|boss` replays those views. `/model` lists each model once when two accounts of the same CLI have it, and picks the account with the most room.
 - `/usage` no longer repeats "shows no usage numbers". Pace reads "at this pace it fills up in 3 days (18h before the reset)".
 

@@ -198,7 +198,17 @@ async function main(argv, io = {}, deps = {}) {
     if (overrides.style) s.answerStyle = overrides.style;
     if (overrides.addDirs?.length) s.addDirs = [...new Set([...(s.addDirs || []), ...overrides.addDirs])];
     // The model picked with /model, as a profile on the same account (same sign-in, usage and limits).
-    const pk = overrides.pick, base = pk && (s.profiles.find(p => p.id === pk.base && p.account === pk.account) || s.profiles.find(p => p.account === pk.account && p.enabled));
+    let pk = overrides.pick;
+    // Picked on a CLI you have two accounts of: the signed-in one with the most room this time.
+    if (pk?.accounts?.length > 1) {
+      try {
+        const st = engine.view(cwd).accounts || {}, used = a => Math.max(0, ...(st[a]?.windows || []).map(w => w.usedPercent || 0));
+        const ok = pk.accounts.filter(a => st[a]?.connected !== false && s.profiles.some(p => p.account === a && p.enabled));
+        const best = ok.sort((a, b) => used(a) - used(b))[0];
+        if (best && best !== pk.account) pk = { ...pk, account: best, base: (s.profiles.find(p => p.account === best && p.cli === pk.cli && p.enabled) || {}).id };
+      } catch {}
+    }
+    const base = pk && (s.profiles.find(p => p.id === pk.base && p.account === pk.account) || s.profiles.find(p => p.account === pk.account && p.enabled));
     if (base) s.profiles = [...s.profiles, { ...base, id: CHAT_MODEL, label: pk.group + ' · ' + pk.label, model: pk.model || base.model, effort: pk.effort || '' }];
     if (env.DUALCODE_SELF) s.profiles = s.profiles.map(p => (p.cli === 'lmstudio' && p.command === 'node' ? { ...p, command: process.execPath } : p));
     return s;
@@ -987,13 +997,14 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   // While something runs the input stays live, as in Claude Code: text goes to the team as a note (to the package picked
   // with ↑↓ or a click, else to the whole team) and reaches it at its next step; commands queue until the run ends.
   // ↑↓ with an empty input pick a package, ⏎ opens it to show what its agent is doing; esc closes it, then interrupts.
+  const suggestState = () => ({ job: engine.view(cwd).job, running: !!engine.isRunning?.() });
   const whileRunning = async (fn, { input = true, quickAnswer = false } = {}) => {
     whileRunning.aborted = false;
     const raw = !!stdin.isTTY && typeof stdin.setRawMode === 'function';
     const ctl = new AbortController();
     const ui = input && raw && liveUI ? liveUI : null;
     const mouse = require('./mouse');
-    const model = ui ? editor.createModel({ history, suggest: commands.suggest(cwd) }) : null;
+    const model = ui ? editor.createModel({ history, suggest: commands.suggest(cwd, suggestState) }) : null;
     const twice = mouse.clicker();
     let held = '', heldTimer = null;
     const pasteState = { paste: null };
@@ -1289,7 +1300,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
   const readOne = io.readEntry
     ? () => io.readEntry({ stdin, stdout, c }, c.accent('❯ '), history)
     : () => editor.prompt({
-      stdin, stdout, c, history, suggest: commands.suggest(cwd), ticker: 1000, palette: true, scene: vibeLines, voice: voiceIO, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
+      stdin, stdout, c, history, suggest: commands.suggest(cwd, suggestState), ticker: 1000, palette: true, scene: vibeLines, voice: voiceIO, aura: (() => { try { return progress.load(global).aura || 0; } catch { return 0; } })(), shake: (() => { const s = shakeNext; shakeNext = false; return s; })(),
       decorate: m => ({
         prompt: m.text.startsWith('!') ? '! ' : m.text.startsWith('#') ? '# ' : '❯ ',
         accent: m.text.startsWith('!') ? 'magenta' : m.text.startsWith('#') ? 'cyan' : /^\/[\w:-]+/.test(m.text) && commands.find(m.text.slice(1).split(/\s/)[0]) ? 'blue' : state.mode === 'plan' ? 'yellow' : state.mode === 'team' ? 'accent' : 'gray',

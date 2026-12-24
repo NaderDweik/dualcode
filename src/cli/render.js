@@ -132,7 +132,7 @@ function renderPlain(e, { color = true, verbose = false, label = id => id, cols 
       let body = markdown(e.text || '', c, cols - 2, '  ');
       // Housekeeping DualCode does itself or never does unasked (commit, push, its own logs, "DualCode will run the tests")
       // is not work left for you: only real follow-ups are listed.
-      const later = dedupe(e.deferred).filter(d => !/^(?:the )?(?:commit|push|cleanup|clean[- ]up|staging)\b|\b(?:commit(?:ting)?|push(?:ing)?)\b.*\b(?:left to|for) (?:dualcode|the user|you)\b|\.dualcode\/(?:out|logs)|^dualcode will\b/i.test(String(d).trim()));
+      const later = dedupe(e.deferred).filter(d => !/^(?:the )?(?:commit|push|cleanup|clean[- ]up|staging)\b|\b(?:commit(?:ting)?|push(?:ing)?)\b.*\b(?:left to|for) (?:dualcode|the user|you)\b|\.dualcode\/(?:out|logs)|^dualcode will\b|\(dualcode (?:runs|will run|ran) (?:it|them)\)|^(?:run(?:ning)? )?(?:the )?(?:npm|pnpm|yarn) (?:run )?test\b.*\b(?:dualcode|checks?)\b/i.test(String(d).trim()));
       if (live && !full && body.length > FOLD) body = [...body.slice(0, FOLD_KEEP), c.gray('  … ' + (body.length - FOLD_KEEP) + ' more lines · ') + (c.accent || c.blue)('/report') + c.gray(' shows the whole report')];
       const out = ['', ok ? c.green(c.bold('✔ Done')) : c.red(c.bold('✖ Blocked')), '', ...body];
       if (e.firstLook) out.push('', ...markdown(c.bold('Look at first: ') + e.firstLook, c, cols - 2, '  '));

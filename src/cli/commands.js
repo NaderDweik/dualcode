@@ -117,7 +117,7 @@ const COMMANDS = [
       if (n) out.push(''); // a blank line between accounts
       out.push('  ' + (s.connected ? ctx.c.green('●') : s.connected === false ? ctx.c.yellow('●') : ctx.c.gray('●')) + ' ' + ctx.c.bold(a.name) + ctx.c.gray('  ' + (s.detail || '')));
       const ws = (s.windows || []).filter(w => Number.isFinite(w.usedPercent));
-      if (!ws.length) out.push(ctx.c.gray('    No usage numbers from this CLI.'));
+      if (!ws.length) out.push(ctx.c.gray(s.connected === false ? '    Signed out · /accounts signs it in or removes it' : '    This CLI shows no usage numbers.'));
       // Wide: label, bar, percent and reset on one line. Narrow: the label on its own line, the bar under it.
       const cols = ctx.cols?.() || 100, barW = Math.max(8, Math.min(30, cols - 40));
       for (const w of ws) {
@@ -185,7 +185,7 @@ const COMMANDS = [
       ctx.print([c.green('  ✓ ') + c.bold(role) + '  ' + moved.map(e => lab(e.id)).join(c.gray(' → '))]);
     }
   } },
-  { name: 'login', args: '[provider]', group: 'Providers', desc: 'Sign an account in again', run: async (ctx, arg) => {
+  { name: 'login', hidden: true, args: '[provider]', group: 'Providers', desc: 'Sign an account in again', run: async (ctx, arg) => {
     const connect = require('./connect'), c = ctx.c;
     const list = connect.accounts(ctx).filter(a => !['ollama', 'lmstudio', 'stdio', 'aider'].includes(a.cli));
     if (!list.length) { ctx.print([c.yellow('  Nothing to sign in to. /connect adds a provider.')]); return; }
@@ -288,7 +288,7 @@ const COMMANDS = [
     const ok = require('./clipboard').copy(e.text);
     ctx.print([ok ? c.green('  ✔ Copied') + c.gray(' ' + e.text.length + ' characters') : c.yellow('  No clipboard tool found (install wl-clipboard or xclip).')]);
   } },
-  { name: 'card', group: 'Task', desc: 'Copy a markdown summary of the last task, for a PR or a chat', run: ctx => {
+  { name: 'card', when: s => !!s.job, group: 'Task', desc: 'Copy a markdown summary of the last task, for a PR or a chat', run: ctx => {
     const k = require('./card'), md = k.card(ctx.engine.log(ctx.cwd)), c = ctx.c;
     if (!md) { ctx.print([c.gray('  No finished task yet.')]); return; }
     const fs = require('node:fs'), path = require('node:path'), dir = path.join(ctx.cwd, '.dualcode', 'cards'), file = path.join(dir, new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.md');
@@ -426,13 +426,13 @@ const COMMANDS = [
   { name: 'chat', args: '[question]', group: 'Work', desc: 'A quick answer, or answer everything', run: (ctx, arg) => arg ? ctx.exec('chat', arg) : ctx.setMode('chat') },
   { name: 'team', args: '[task]', group: 'Work', desc: 'Run with the team, or send everything to the team', run: (ctx, arg) => arg ? ctx.exec('run', arg) : ctx.setMode('team') },
   { name: 'plan', args: '[task]', group: 'Work', desc: 'Plan first and ask before building', run: (ctx, arg) => arg ? ctx.exec('run', arg, { approvePlan: true }) : ctx.setMode('plan') },
-  { name: 'auto', group: 'Work', desc: 'Decide per message (the default)', run: ctx => ctx.setMode('auto') },
-  { name: 'todos', group: 'Task', desc: 'The current plan and where each package is', run: ctx => {
+  { name: 'auto', hidden: true, group: 'Work', desc: 'Decide per message (the default)', run: ctx => ctx.setMode('auto') },
+  { name: 'todos', when: s => !!s.job, group: 'Task', desc: 'The current plan and where each package is', run: ctx => {
     const w = ctx.engine.view(ctx.cwd).job?.workflow, c = ctx.c;
     if (!w?.packages?.length) { ctx.print([c.gray('  No plan yet.')]); return; }
     ctx.print(['', ...w.packages.map((p, i) => '  ' + (p.status === 'done' ? c.green('✓') : p.running ? c.blue('◐') : c.gray('○')) + ' ' + c.gray(String(i + 1).padStart(2)) + '  ' + p.goal), '']);
   } },
-  { name: 'approve', args: '[1,3]', group: 'Task', desc: 'Build the plan that is waiting, or only some packages', run: async (ctx, arg) => {
+  { name: 'approve', when: s => !!s.job?.awaitingApproval, args: '[1,3]', group: 'Task', desc: 'Build the plan that is waiting, or only some packages', run: async (ctx, arg) => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c;
     if (!v.job?.awaitingApproval) { ctx.print([c.gray('  No plan is waiting. /plan <task> makes one.')]); return; }
     const pk = v.job.workflow?.packages || [];
@@ -460,7 +460,7 @@ const COMMANDS = [
     const mark = { waiting: c.gray('○'), running: c.accent('◐'), done: c.green('✔'), blocked: c.yellow('!'), failed: c.red('✖') };
     ctx.print(['', ...list.map(i => '  ' + (mark[i.status] || '·') + ' ' + tui.truncate(i.prompt.split('\n')[0], (ctx.cols?.() || 100) - 8)), '', c.gray('  /queue run · /queue clear'), '']);
   } },
-  { name: 'mine', args: '<N>', group: 'Task', desc: "Take a package yourself: the team builds the rest", run: async (ctx, arg) => {
+  { name: 'mine', when: s => !!s.job?.awaitingApproval, args: '<N>', group: 'Task', desc: "Take a package yourself: the team builds the rest", run: async (ctx, arg) => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, pk = v.job?.workflow?.packages || [];
     if (!v.job?.awaitingApproval) { ctx.print([c.gray('  This works on a plan that waits for approval (/plan <task>).')]); return; }
     const ctl = require('./control'), take = ctl.pickList(arg, pk.length);
@@ -471,7 +471,7 @@ const COMMANDS = [
     ctx.overrides.edits = ctl.keep(pk, rest);
     return ctx.exec('approve');
   } },
-  { name: 'edit', group: 'Task', desc: 'Edit the waiting plan in your $EDITOR, then build it', run: async ctx => {
+  { name: 'edit', when: s => !!s.job?.awaitingApproval, group: 'Task', desc: 'Edit the waiting plan in your $EDITOR, then build it', run: async ctx => {
     const v = ctx.engine.view(ctx.cwd), c = ctx.c, pk = v.job?.workflow?.packages || [];
     if (!v.job?.awaitingApproval) { ctx.print([c.gray('  No plan is waiting. /plan <task> makes one.')]); return; }
     const r = await (ctx.suspend ? ctx.suspend(() => require('./control').editInEditor(pk)) : require('./control').editInEditor(pk));
@@ -480,13 +480,13 @@ const COMMANDS = [
     ctx.print(['', '  ' + c.bold('Edited plan') + c.gray(' · ' + r.edits.length + ' packages'), ...r.edits.map((e, i) => '  ' + c.gray(String(i + 1).padStart(2)) + '  ' + e.goal), '']);
     if (await sure(ctx, 'Build the edited plan?', 'Build it', r.edits.length + ' packages', 'green')) { ctx.overrides.edits = r.edits; return ctx.exec('approve'); }
   } },
-  { name: 'why', group: 'Task', desc: 'Why each step went to the model it did', run: ctx => {
+  { name: 'why', when: s => !!s.job, group: 'Task', desc: 'Why each step went to the model it did', run: ctx => {
     const c = ctx.c, lab = id => ctx.cfg.profiles?.find(p => p.id === id)?.label || id;
     const rows = require('./control').why(ctx.engine.log(ctx.cwd), lab);
     if (!rows.length) { ctx.print([c.gray('  No team steps yet in this task.')]); return; }
     ctx.print(['', ...rows.map(r => '  ' + require('./tui').pad(r.step, 11) + c.bold(r.who) + c.gray('  ' + r.reason)), '']);
   } },
-  { name: 'pause', group: 'Task', desc: 'Stop the running task; /resume continues from the last finished step', run: async ctx => {
+  { name: 'pause', when: s => !!s.running, group: 'Task', desc: 'Stop the running task; /resume continues from the last finished step', run: async ctx => {
     if (!ctx.engine.isRunning?.()) { ctx.print([ctx.c.gray('  Nothing is running.')]); return; }
     ctx.engine.stop();
     ctx.print([ctx.c.gray('  Pausing. /resume continues; finished steps are kept.')]);
@@ -509,7 +509,7 @@ const COMMANDS = [
     for (const [bin, args] of tries) { const r = cp.spawnSync(bin, args, { stdio: 'ignore', timeout: 8000 }); if (!r.error && !r.status) { ctx.print([c.green('  ✔ A new tab opened with DualCode in ' + dir)]); return; } }
     ctx.print([c.gray('  Open a new terminal tab and run ') + c.accent('dualcode') + c.gray(' in ' + dir + '. Each folder keeps its own session.')]);
   } },
-  { name: 'tmux', group: 'Session', desc: 'Watch this run live in a tmux pane beside you', run: ctx => {
+  { name: 'tmux', hidden: true, group: 'Session', desc: 'Watch this run live in a tmux pane beside you', run: ctx => {
     const c = ctx.c;
     if (!process.env.TMUX) { ctx.print([c.gray('  Run DualCode inside tmux, or run ') + c.accent('dualcode watch') + c.gray(' in another terminal.')]); return; }
     const r = require('node:child_process').spawnSync('tmux', ['split-window', '-h', '-d', '-c', ctx.cwd, process.execPath + ' ' + JSON.stringify(require.main?.filename || 'dualcode') + ' watch'], { stdio: 'ignore' });
@@ -554,7 +554,7 @@ const COMMANDS = [
     if (await sure(ctx, 'Undo the last task?', 'Restore ' + (u.count || '') + ' file' + (u.count === 1 ? '' : 's'), 'Puts them back as they were before it ran', 'yellow')) return ctx.exec('undo');
   } },
   { name: 'rewind', hidden: true, group: 'Task', desc: 'Same as /undo', run: ctx => find('undo').run(ctx, '') },
-  { name: 'close', group: 'Task', desc: 'Close the open task', run: async ctx => {
+  { name: 'close', when: s => !!s.job, group: 'Task', desc: 'Close the open task', run: async ctx => {
     const j = ctx.engine.view(ctx.cwd).job;
     if (!j || (j.finished && interactive(ctx))) { ctx.print([ctx.c.gray('  No open task.')]); return; }
     if (await sure(ctx, 'Close the open task?', 'Close it', j.goal, 'yellow')) return ctx.exec('close');
@@ -745,7 +745,7 @@ const COMMANDS = [
     if (on && !s.missing.length && !/^on$/i.test(a)) {
       ctx.print(['', '  ' + c.green('● ') + c.bold('Voice is on') + c.gray(' · hold Space in an empty box and talk; let go and edit the text before Enter'),
         c.gray('    A tap records until the next Space or Enter · Esc cancels · /voice off turns it off'),
-        c.gray('    Recorder ' + path.basename(s.recorder[0]) + ' · speech to text ' + path.basename(s.whisper) + ' · model ' + path.basename(s.model) + ' · language ' + (ctx.conf.get('voiceLanguage') || 'auto')), '']);
+        c.gray('    Recorder ' + path.basename(s.recorder[0]) + ' · speech to text whisper.cpp' + (s.server ? ', kept loaded while you talk' : '') + (s.vad ? ' · noise filter on' : '') + ' · model ' + path.basename(s.model) + ' · language ' + (ctx.conf.get('voiceLanguage') || 'auto')), '']);
       return;
     }
     // Setup: what is missing, one step at a time, nothing installed without a yes.
@@ -782,17 +782,21 @@ const COMMANDS = [
   { name: 'pet', args: '[name …|kind …|colour …|style …|on|off]', group: 'Fun', desc: 'Your pet: pet it, feed it, rename it, change its kind and colour', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'bit', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
   { name: 'buddy', hidden: true, desc: 'Your pet', run: (ctx, arg) => petCommand(ctx, arg) },
-  { name: 'feed', group: 'Fun', desc: 'Give your pet a treat', run: async ctx => {
+  { name: 'feed', hidden: true, group: 'Fun', desc: 'Give your pet a treat', run: async ctx => {
     const c = ctx.c, petMod = require('./pet');
     ctx.state.pet = { mood: 'treat', at: Date.now(), say: petMod.line('feed') };
     ctx.print([c.yellow('  ◦ ') + c.bold(ctx.catName()) + c.gray(' eats the treat.')]);
   } },
-  { name: 'rubberduck', args: '[problem]', group: 'Fun', desc: 'Explain the problem to a rubber duck', run: (ctx, arg) => require('./eggs').rubberduck(ctx, arg) },
-  { name: 'coffee', group: 'Fun', desc: 'A coffee break for you and the team', run: ctx => require('./eggs').coffee(ctx) },
-  { name: 'groupchat', group: 'Fun', desc: 'Replay the last run as a team group chat', run: ctx => require('./groupchat').run(ctx) },
-  { name: 'boss', group: 'Fun', desc: 'Replay the last fix as a boss fight', run: ctx => require('./boss').run(ctx) },
-  { name: 'office', group: 'Fun', desc: 'Watch the last run as the team passing work between desks', run: ctx => require('./office').run(ctx) },
-  { name: 'replay', args: '[n|list|export]', group: 'Fun', desc: 'Replay the last run at 10×; /replay export writes an asciinema .cast', run: (ctx, arg) => require('./replay').run(ctx, arg) },
+  { name: 'rubberduck', hidden: true, args: '[problem]', group: 'Fun', desc: 'Explain the problem to a rubber duck', run: (ctx, arg) => require('./eggs').rubberduck(ctx, arg) },
+  { name: 'coffee', hidden: true, group: 'Fun', desc: 'A coffee break for you and the team', run: ctx => require('./eggs').coffee(ctx) },
+  { name: 'groupchat', hidden: true, group: 'Fun', desc: 'Replay the last run as a team group chat', run: ctx => require('./groupchat').run(ctx) },
+  { name: 'boss', hidden: true, group: 'Fun', desc: 'Replay the last fix as a boss fight', run: ctx => require('./boss').run(ctx) },
+  { name: 'office', hidden: true, group: 'Fun', desc: 'Watch the last run as the team passing work between desks', run: ctx => require('./office').run(ctx) },
+  { name: 'replay', args: '[chat|office|boss|n|list|export]', group: 'Fun', desc: 'Replay the last run at 10×, as a group chat, in the office or as a boss fight', run: (ctx, arg) => {
+    const w = String(arg || '').trim().toLowerCase();
+    const as = { chat: 'groupchat', groupchat: 'groupchat', office: 'office', boss: 'boss' }[w];
+    return as ? require('./' + as).run(ctx) : require('./replay').run(ctx, arg);
+  } },
   { name: 'race', args: '[task|reset]', group: 'Fun', desc: 'Two models build the same task in separate worktrees; the better build lands. Keeps a leaderboard', run: (ctx, arg) => require('./race').run(ctx, arg) },
   { name: 'sound', args: '[on|off|test]', group: 'Fun', desc: 'Soft sound cues when a run finishes or gets blocked (off by default)', run: (ctx, arg) => require('./sound').run(ctx, arg) },
   { name: 'map', args: '[folder]', group: 'Fun', desc: 'Your codebase as a galaxy; files the last run touched glow', run: (ctx, arg) => require('./map').run(ctx, arg) },
@@ -809,7 +813,7 @@ const COMMANDS = [
     out.push('', c.gray('  /wrapped plays your year · /share saves a card'));
     ctx.print(out);
   } },
-  { name: 'wrapped', group: 'Fun', desc: 'Your year with DualCode, as a story', run: async ctx => {
+  { name: 'wrapped', hidden: true, group: 'Fun', desc: 'Your year with DualCode, as a story', run: async ctx => {
     const w = require('./wrapped'), s = require('./progress').load(ctx.store), c = ctx.c;
     if (!s.lastDay) { ctx.print([c.gray('  Nothing to wrap yet. Ship a task first.')]); return; }
     const name = process.env.DUALCODE_NAME || require('node:os').userInfo().username;
@@ -817,7 +821,7 @@ const COMMANDS = [
     else ctx.print(w.slides(s, { name }).map(x => '  ' + x.kicker + ': ' + x.big + ' ' + c.gray(x.sub)));
     ctx.print([c.gray('  /share saves this as a card you can post.')]);
   } },
-  { name: 'share', group: 'Fun', desc: 'Save your stats as an image to post', run: async ctx => {
+  { name: 'share', hidden: true, group: 'Fun', desc: 'Save your stats as an image to post', run: async ctx => {
     const w = require('./wrapped'), s = require('./progress').load(ctx.store), c = ctx.c, os = require('node:os'), fs = require('node:fs');
     const name = process.env.DUALCODE_NAME || os.userInfo().username, dir = path.join(os.homedir(), '.dualcode'), year = new Date().getFullYear();
     fs.mkdirSync(dir, { recursive: true });
@@ -827,7 +831,7 @@ const COMMANDS = [
     const made = [['rsvg-convert', ['-o', png, svg]], ['magick', ['-limit', 'memory', '1GiB', '-limit', 'map', '2GiB', svg, png]]].some(([cmd, args]) => { try { return cp.spawnSync(cmd, args, { stdio: 'ignore', timeout: 20000 }).status === 0; } catch { return false; } });
     ctx.print([c.green('  ✓ ') + 'Saved ' + c.bold(made ? png : svg) + (made ? c.gray(' (and the .svg)') : c.gray(' · open it in a browser to export a PNG'))]);
   } },
-  { name: 'birthday', args: '[MM-DD|off]', group: 'Fun', desc: 'Tell DualCode your birthday (it bakes a cake)', run: async (ctx, arg) => {
+  { name: 'birthday', hidden: true, args: '[MM-DD|off]', group: 'Fun', desc: 'Tell DualCode your birthday (it bakes a cake)', run: async (ctx, arg) => {
     const c = ctx.c, now = ctx.conf.get('birthday');
     if (!arg) { ctx.print([c.gray('  ' + (now ? 'Your birthday: ' + now + '. /birthday off forgets it.' : 'No birthday set. /birthday 05-03, for example.'))]); return; }
     if (arg === 'off') { ctx.save({ birthday: undefined }); ctx.reload(); ctx.print([c.green('  ✓ ') + 'Forgotten.']); return; }
@@ -981,7 +985,15 @@ async function modelRows(ctx) {
     const def = cat?.fallback?.model, defEffort = cat?.fallback?.effort || '';
     return { account, base, group: ctx.accountName(base, CLI_INFO), found, def, defEffort };
   }));
-  for (const { account, base, group, found, def, defEffort } of lists) {
+  // Two accounts of one CLI offer the same models: they show once, and the chat uses whichever has the most room.
+  const merged = [];
+  for (const l of lists) {
+    const ids = l.found.map(m => m.id).join('|'), twin = merged.find(x => x.base.cli === l.base.cli && x.ids === ids);
+    if (twin) { twin.accounts.push(l.account); continue; }
+    merged.push({ ...l, ids, accounts: [l.account] });
+  }
+  for (const x of merged) if (x.accounts.length > 1) x.group = (CLI_INFO[x.base.cli]?.label || x.group) + ' · ' + x.accounts.length + ' accounts';
+  for (const { account, accounts: twins, base, group, found, def, defEffort } of merged) {
     for (const m of found) {
       const efforts = m.efforts || [];
       const inProfile = base.model === m.id ? base.effort : '';
@@ -989,8 +1001,8 @@ async function modelRows(ctx) {
       const effort = pick?.account === account && pick.model === m.id ? pick.effort
         : [inProfile, efforts.includes(defEffort) ? defEffort : '', m.defaultEffort, efforts.includes('medium') ? 'medium' : efforts[0] || ''].find(Boolean) || '';
       rows.push({ group, label: m.label, note: [m.id === def ? 'default' : '', m.note].filter(Boolean).join(' · '), efforts, effort,
-        current: !!pick && pick.account === account && pick.model === m.id,
-        value: { account, base: base.id, cli: base.cli, model: m.id, label: m.label, group } });
+        current: !!pick && (twins.includes(pick.account)) && pick.model === m.id,
+        value: { account, ...(twins.length > 1 ? { accounts: twins } : {}), base: base.id, cli: base.cli, model: m.id, label: m.label, group } });
     }
   }
   if (out.length) {
@@ -1078,15 +1090,19 @@ function projectFiles(cwd) {
 }
 
 // Suggestions for the composer: commands while typing the first word after '/', files after '@'.
-function suggest(cwd) {
+// state() → { job, running }: commands with when(state) false stay out of the list (/approve only while a plan
+// waits). Hidden ones (aliases, extras) show only when their full name is typed.
+function suggest(cwd, state = () => ({})) {
   return (text, caret) => {
     const before = text.slice(0, caret);
     const cmd = /^\/([\w-]*)$/.exec(before);
     if (cmd) {
       const q = cmd[1].toLowerCase();
       // An exact name always comes first, so /mode ⏎ runs /mode and not /model.
-      const list = COMMANDS.filter(k => !k.hidden && k.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q));
-      const more = q ? COMMANDS.filter(k => !k.hidden && !k.name.startsWith(q) && k.name.includes(q)) : [];
+      let st = {}; try { st = state() || {}; } catch {}
+      const shown = k => k.hidden ? k.name === q : !k.when || k.when(st) || k.name === q;
+      const list = COMMANDS.filter(k => shown(k) && k.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q));
+      const more = q ? COMMANDS.filter(k => shown(k) && !k.name.startsWith(q) && k.name.includes(q)) : [];
       let mine = []; try { mine = require('./custom').load(cwd).filter(k => !find(k.name) && k.name.includes(q)); } catch {}
       return [...list, ...more, ...mine].sort((a, b) => (b.name === q) - (a.name === q)).map(k => ({ label: '/' + k.name, detail: k.scope ? k.desc + ' (' + k.scope + ')' : k.desc, insert: '/' + k.name + (k.args || k.scope ? ' ' : ''), from: 0, to: caret, kind: 'command' }));
     }

@@ -100,7 +100,7 @@ async function play(ctx, rec) {
     if (listen) { stdin.off('data', onKey); stdin.setRawMode(false); stdin.pause(); for (const d of kept.reverse()) stdin.unshift(d); }
   }
   if (stop) { ctx.print(['', c.gray('  ■ stopped · /replay plays it again')]); return; }
-  ctx.print(['', c.gray('  ■ end of replay · /replay export saves it as a .cast for asciinema'), '']);
+  ctx.print(['', c.gray('  ■ end of replay · /replay chat, office or boss plays it another way · /replay export saves a .cast'), '']);
 }
 
 async function run(ctx, arg = '') {

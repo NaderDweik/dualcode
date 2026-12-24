@@ -39,8 +39,13 @@ async function withIndex(gitdir, cwd, from, fn) {
 
 async function snapshot(root, gitdir, from, prefix) {
   return withIndex(gitdir, root, from, async env => {
-    const add = await git(['add', '-A', '--', '.', ':(exclude,literal)' + prefix + '.dualcode/logs', ':(exclude,literal)' + prefix + '.dualcode/out'], { cwd: root, env });
+    // Everything, then DualCode's own logs and output taken out again. (An exclude pathspec that names an ignored path
+    // makes git add fail, and DualCode lists .dualcode/logs in .git/info/exclude, so excluding them up front broke every
+    // worktree and race in a folder DualCode had run in before.)
+    const add = await git(['add', '-A', '--', '.'], { cwd: root, env });
     if (!add.ok) return fail(add.err);
+    const drop = await git(['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', prefix + '.dualcode/logs', prefix + '.dualcode/out'], { cwd: root, env });
+    if (!drop.ok) return fail(drop.err);
     const wt = await git(['write-tree'], { cwd: root, env });
     return wt.ok ? { ok: true, tree: wt.out.trim() } : fail(wt.err);
   });

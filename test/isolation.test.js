@@ -166,3 +166,20 @@ test('prune treats a pid that started after its pid file as a recycled pid', { s
     assert.equal(fs.existsSync(wt.dir), false);
   } finally { child.kill(); }
 });
+
+test('a folder DualCode ran in before (.dualcode/logs listed in .git/info/exclude) still gets worktrees', async () => {
+  const dir = repo();
+  fs.appendFileSync(path.join(dir, '.git/info/exclude'), '.dualcode/logs/\n');
+  fs.mkdirSync(path.join(dir, '.dualcode/logs'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.dualcode/logs/run.log'), 'x\n');
+  fs.writeFileSync(path.join(dir, 'src/a.js'), 'changed\n');
+  const info = await iso.baseCommit(dir);
+  assert.ok(info.ok, info.error);
+  const files = git(dir, 'ls-tree', '-r', '--name-only', info.base);
+  assert.match(files, /src\/a\.js/);
+  assert.doesNotMatch(files, /\.dualcode\/logs/);
+  const wt = await iso.create(info, 'duelA0');
+  assert.ok(wt.ok, wt.error);
+  assert.strictEqual(fs.readFileSync(path.join(wt.cwd, 'src/a.js'), 'utf8'), 'changed\n');
+  await iso.remove(wt);
+});

@@ -70,7 +70,13 @@ test('verdict and patch stats parse model output strictly', () => {
 
 test('best of two builds on two providers in separate worktrees; the reviewer\'s winner lands, the loser is discarded', async () => {
   const dir = repo();
-  const { builds, judged, job, log } = await duelRun(dir, { verdictAnswer: { winner: 'B', why: 'Cleaner change.' } });
+  const { builds, judged, job, log, engine } = await duelRun(dir, { verdictAnswer: { winner: 'B', why: 'Cleaner change.' } });
+  // The screen draws the race from the engine's view, so the view carries the duel (racetrack.js).
+  const seen = engine.view(dir).job.workflow.packages[0];
+  assert.equal(seen.duelInfo.b.profile, builds[1].id);
+  assert.equal(seen.duelResult.winner, 'B');
+  const track = require('../src/cli/racetrack').create().lines(engine.view(dir), { c: new Proxy({}, { get: () => s => s }), cols: 100, now: NOW });
+  assert.match(track.join('\n'), /wins — Cleaner change\./);
   assert.equal(builds.length, 2);
   assert.notEqual(builds[0].cwd, builds[1].cwd);
   assert.ok(builds.every(b => b.cwd !== dir && /dualcode-worktrees/.test(b.cwd)));

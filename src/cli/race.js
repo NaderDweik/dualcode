@@ -71,7 +71,10 @@ async function run(ctx, arg) {
   if (task === 'reset') { store.update(KEY, { races: 0, models: {} }); print([c.gray('  Leaderboard cleared.')]); return; }
   print(['', c.bold('  🏁 Race') + c.gray('  ·  two models build this in separate worktrees; the better build lands.'),
     c.yellow('  ! A race uses about twice the tokens of a normal run.'), '']);
+  const before = ctx.engine.view(ctx.cwd).job?.startedAt;
   await ctx.exec('run', task, { duel: true });
+  // Nothing started (you kept the open task, or cancelled): no race to report.
+  if (ctx.engine.view(ctx.cwd).job?.startedAt === before) return;
   let list = [];
   try { list = results(ctx.engine.view(ctx.cwd).job); } catch {}
   if (!list.length) { print([c.gray('  No race happened — the task had no code package to build twice, or only one provider is set up.')]); return; }

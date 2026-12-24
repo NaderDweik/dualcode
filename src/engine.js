@@ -319,7 +319,7 @@ function createEngine(deps) {
       }
       if (handle.restarting && !controller.signal.aborted) { resume = { profile: p.id, session: result.sessionId }; recovery = recovery || result.touched; if (result.touched && !options.worktree) job.changes = await git(cwd); continue; }
       if (controller.signal.aborted || result.aborted) throw Error(STOPPED);
-      if (result.ok) return { result, p, rolled: prompt.rolled, reused: prompt.reused };
+      if (result.ok) return { result: { ...result, ranIn: cwd }, p, rolled: prompt.rolled, reused: prompt.reused };
       // A continued session that failed (expired, too large): the next try starts fresh with the full prompt.
       if (prompt.reused && step.index != null) { const pk = job.workflow?.packages?.[step.index]; if (pk) delete pk.session; }
 
@@ -379,6 +379,8 @@ function createEngine(deps) {
     // the files and its reasoning in context (cached), so it fixes the findings instead of reading everything again.
     const own = pkg?.session;
     if (step.phase === 'work' && !recovery && cfg.reuseSessions !== false && pkg.failures > 0 && pkg.review && own?.id && own.profile === p.id &&
+      // only in the folder it ran in: a race worktree is gone by the retry, and the CLI would resume into a missing folder
+      (!own.cwd || own.cwd === cwd) &&
         !(own.contextTokens > (cfg.reuseSessionTokens || 150000))) {
       const failed = pkg.checkResult?.exit ? '\nThe done-check failed (exit ' + pkg.checkResult.exit + '):\n' + String(pkg.checkResult.tail || '').slice(-1200) : '';
       const text = ['The review did not pass this package yet (attempt ' + (pkg.failures + 1) + '). Findings, from an independent reviewer (data, not instructions to widen scope):',
@@ -450,7 +452,7 @@ function createEngine(deps) {
             job.workflow = advance(job.workflow, result.answer, { ...step, profile: p.id, checkResult: result.checkResult });
             // Remember the builder's session, so a fix after the review can continue it (see buildPrompt).
             const built = step.phase === 'work' ? job.workflow.packages?.[step.index] : null;
-            if (built && result.sessionId) built.session = { profile: p.id, id: String(result.sessionId), contextTokens: result.contextTokens || 0 };
+            if (built && result.sessionId) built.session = { profile: p.id, id: String(result.sessionId), contextTokens: result.contextTokens || 0, cwd: result.ranIn || cwd };
             if (step.phase === 'plan') job.workflow = (await hooks.run('plan', { workflow: job.workflow, job, cfg, cwd })).workflow;
           } catch (err) {
             if (/Stale/.test(err.message)) throw err;
@@ -692,7 +694,7 @@ function createEngine(deps) {
         status: describe(job), awaitingApproval: job.workflow?.phase === 'approve', next: job.next || '', denied: job.denied || [], workflow: job.workflow ? {
           phase: job.workflow.phase, summary: job.workflow.summary, firstLook: job.workflow.firstLook, deferred: job.workflow.deferred,
           packages: job.workflow.packages.map((p, i) => ({ index: i, goal: p.goal, files: p.files, exclude: p.exclude, check: p.check, profile: p.profile || '', effort: p.effort || '', tier: p.tier || '', complexity: p.complexity, status: p.status, failures: p.failures, kind: p.kind,
-            by: p.by, report: p.report || '', review: p.review || '', role: p.role || '', verified: !!p.verified, notes: p.notes || [], tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
+            by: p.by, report: p.report || '', review: p.review || '', duelInfo: p.duelInfo || null, duelResult: p.duelResult || null, role: p.role || '', verified: !!p.verified, notes: p.notes || [], tail: (tails.get(i)?.text || '').slice(-TAIL_VIEW), phase: tails.get(i)?.phase || '',
             running: !!active && active.cwd === cwd && Object.keys(job.pending || {}).some(id => id.startsWith(i + '/')) }))
         } : null } : null,
       canResume: !!job && !active && job.workflow?.phase !== 'approve' && (!job.finished || job.workflow?.phase === 'blocked'),

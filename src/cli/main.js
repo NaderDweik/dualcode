@@ -848,7 +848,7 @@ function banner({ cfg, cwd, engine, c, cols, store, pick, logoT = 1, scene = nul
     .map(([k, d]) => k + (d ? c.gray(' ' + d) : ''));
   out.push('', ...tip, ...tui.flow(keys, W, c.gray(' · ')));
   const v = engine.view(cwd);
-  if (v.job && !v.job.finished && !engine.isRunning?.()) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(v.job.goal, cols - 40) + c.gray('  /resume · /close'));
+  if (v.job && !v.job.finished && !engine.isRunning?.()) out.push('', '  ' + c.yellow('Open task: ') + tui.truncate(String(v.job.goal || '').replace(/\s+/g, ' '), cols - 40) + c.gray('  /resume · /close'));
   out.push('');
   return out;
 }
@@ -951,7 +951,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
       if (j.wake > Date.now() && cfg.autoResume !== false) {
         engine.schedule?.(cwd);
         print([c.yellow('◷ ') + 'Waiting for a plan reset: ' + c.bold(goal) + c.gray(' continues at ' + new Date(j.wake).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (had ? ' (in this session now)' : '') + '.'), '']);
-      } else if (j.workflow?.phase !== 'blocked') print([c.yellow('◷ ') + 'Unfinished: ' + c.bold(goal) + c.gray(' · /resume continues it where it stopped'), '']);
+      } // an unfinished one is already named under the welcome box ("Open task: … /resume · /close")
     }
   } catch {}
 

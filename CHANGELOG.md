@@ -5,7 +5,7 @@
 A full review pass: every command was run in a real terminal, side by side with Claude Code, and what was broken or clumsy is fixed.
 
 **New: /voice**
-- Hold Space in an empty box and talk; let go and the words land in the box to edit before Enter. A tap records until the next Space or Enter, Esc cancels. A live meter shows it is hearing you.
+- Hold Space in an empty box and talk. The words appear in the box as you speak, refreshed about every second; let go and they stay there to edit before Enter. A tap records until the next Space or Enter, Esc cancels. A live meter shows it is hearing you.
 - Speech becomes text locally with whisper.cpp (one-time setup: `/voice` offers to install it and download the 142 MB model). Language is detected each time, or fixed with `/voice lang en`. Silence is not sent to the model, so it does not make up words.
 
 **Fixed**

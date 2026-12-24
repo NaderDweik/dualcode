@@ -87,3 +87,22 @@ test('voice: steady silence is not sent to speech to text', async () => {
   assert.equal(rec.heard(), true);
   await rec.stop();
 });
+
+test('voice: the words show while you talk, and letting go keeps the full sentence', async () => {
+  let t = 0, calls = 0;
+  const frames = [];
+  const voice = { on: () => true,
+    begin: () => ({ ms: () => t, level: () => 0.5, heard: () => true, pcm: () => Buffer.alloc(t * 32), stop: async () => Buffer.alloc(t * 32), cancel() {} }),
+    transcribe: async pcm => { calls++; return { text: pcm.length > 40000 ? 'add a dark mode toggle' : 'add a dark' }; } };
+  const stdin = new EventEmitter(); Object.assign(stdin, { isTTY: false, setRawMode() {}, pause() {}, resume() {}, setEncoding() {} });
+  const stdout = { columns: 80, write: s => frames.push(s) };
+  const p = editor.prompt({ stdin, stdout, c: new Proxy({}, { get: () => s => s }), history: [], voice });
+  stdin.emit('data', ' ');
+  for (let i = 0; i < 60; i++) { t += 50; stdin.emit('data', ' '); await wait(25); }
+  assert.ok(frames.some(f => f.includes('add a dark')), 'live words were drawn');
+  const before = calls;
+  await wait(400);
+  stdin.emit('data', '\r');
+  assert.deepEqual(await p, { submit: 'add a dark mode toggle' });
+  assert.ok(calls <= before + 1, 'at most one last pass after letting go');
+});

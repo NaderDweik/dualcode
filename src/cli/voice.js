@@ -66,6 +66,8 @@ function record(recorder, { spawn = cp.spawn, now = Date.now } = {}) {
   const end = sig => { if (!closed) { try { child.kill(sig); } catch {} setTimeout(() => { if (!closed) try { child.kill('SIGKILL'); } catch {} }, 800).unref?.(); } return done; };
   return {
     level: () => level, ms: () => now() - t0, failed: () => failed,
+    // What has been heard so far, for the live words while you talk.
+    pcm: () => { const b = Buffer.concat(chunks); return b.length % 2 ? b.subarray(0, b.length - 1) : b; },
     // Speech rises well above the room's quietest moment; steady hum or silence does not.
     heard: () => peak > 0.02 && peak > floor * 4,
     stop: async () => { await end('SIGINT'); const pcm = Buffer.concat(chunks); return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm; },
@@ -87,19 +89,25 @@ function clean(out) {
     .replace(/\[[A-Z_ ]+\]|\((?:music|silence|inaudible|blank audio)[^)]*\)|\*[^*]{0,30}\*/gi, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// → { text, lang } or { error }. lang comes back detected, so the next pass of the same recording skips detection
+// (half the time of each pass).
 // → { text } or { error }. lang: 'auto' (detects English, Arabic and the rest) or a code like 'en'.
 // The CPU path is the default: on laptop GPUs (Vulkan on integrated graphics) whisper.cpp was slower, 1.7 s against 4.9 s.
 function transcribe(pcm, { whisper, model, lang = 'auto', gpu = false, threads = Math.max(1, Math.min(8, os.cpus().length - 1)), execFile = cp.execFile, signal } = {}) {
   if (pcm.length < RATE * 2 * 0.3) return Promise.resolve({ error: 'Too short to hear anything. Hold Space while you talk.' });
+  // whisper.cpp reads a 30 s window however short the clip; a window sized to the clip (50 frames a second, plus room)
+  // is about 5 times faster: 0.6 s instead of 3.2 s for a 4 s sentence, with the same words. Below 512 it stalls.
+  const secs = pcm.length / (RATE * 2), ctx = secs < 27 ? Math.min(1500, Math.max(512, Math.ceil((secs * 50 + 128) / 64) * 64)) : 0;
   const file = path.join(os.tmpdir(), 'dualcode-voice-' + process.pid + '-' + Date.now() + '.wav');
   fs.writeFileSync(file, wav(pcm), { mode: 0o600 });
   return new Promise(res => {
-    const child = execFile(whisper, ['-m', model, '-f', file, '-nt', '-np', '-l', lang, '-t', String(threads), ...(gpu ? [] : ['-ng'])], { timeout: 120000, maxBuffer: 4 << 20 }, (err, out) => {
+    const child = execFile(whisper, ['-m', model, '-f', file, '-nt', ...(lang === 'auto' ? [] : ['-np']), '-l', lang, '-t', String(threads), '-ac', String(ctx), ...(gpu ? [] : ['-ng'])], { timeout: 120000, maxBuffer: 4 << 20 }, (err, out, errOut) => {
       try { fs.unlinkSync(file); } catch {}
       if (signal?.aborted) return res({ error: 'cancelled' });
       const text = clean(out);
       if (err && !text) return res({ error: 'whisper.cpp failed: ' + String(err.message || err).split('\n')[0] });
-      res(text ? { text } : { error: 'No words heard. Check the microphone, then try again.' });
+      const found = lang === 'auto' && /auto-detected language: ([a-z]{2,3})/.exec(String(errOut || ''));
+      res(text ? { text, lang: found ? found[1] : lang } : { error: 'No words heard. Check the microphone, then try again.' });
     });
     signal?.addEventListener('abort', () => { try { child.kill('SIGKILL'); } catch {} }, { once: true });
   });

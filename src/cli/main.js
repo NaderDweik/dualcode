@@ -1262,7 +1262,7 @@ async function session({ global, repaint, exec, quick, engine, cwd, cfg, setting
     return {
       on: () => get('voice') === true,
       begin: () => { const s = st(); return s.missing.length ? { error: 'Voice needs ' + s.missing.map(x => ({ recorder: 'a sound recorder', whisper: 'whisper.cpp', model: 'the speech model' })[x]).join(' and ') + '.' } : v.record(s.recorder); },
-      transcribe: (pcm, signal) => { const s = st(); return v.transcribe(pcm, { whisper: s.whisper, model: s.model, lang: get('voiceLanguage') || 'auto', gpu: get('voiceGpu') === true, signal }); }
+      transcribe: (pcm, signal, lang) => { const s = st(); return v.transcribe(pcm, { whisper: s.whisper, model: s.model, lang: lang || get('voiceLanguage') || 'auto', gpu: get('voiceGpu') === true, signal }); }
     };
   })();
   const readOne = io.readEntry

@@ -255,7 +255,8 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
         const peak = own ? (cap.light ? fx.mix(own, [40, 40, 60], 0.35) : own) : cap.light ? [80, 90, 210] : fx.mix(fx.ACCENT, [190, 150, 255], 0.35);
         border = s => fx.paint(cap, fx.mix(base, peak, 0.15 + 0.85 * k), s);
       }
-      const r = render({ m }, { c, cols: cols(), ...d, border });
+      const live = vrec?.partial ? (m.text && !/\s$/.test(m.text) ? m.text + ' ' : m.text) + vrec.partial : '';
+      const r = render(live ? { m: { ...m, text: live, caret: live.length, list: [] } } : { m }, { c, cols: cols(), ...d, ...(live ? { voiceLine: '', hint: d.voiceLine } : {}), border });
       // The vibe strip (vibes.js) sits on top of the box.
       const sc = scene ? scene(t, cols(), { typing: m.text ? lastKey : 0 }) : [];
       if (sc.length) { r.lines = [...sc, ...r.lines]; r.caretRow += sc.length; r.items = r.items.map(it => ({ ...it, line: it.line + sc.length })); }
@@ -301,7 +302,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       if (tick) clearInterval(tick);
       if (anim) clearInterval(anim);
       clearTimeout(holdTimer); clearTimeout(resizeTimer);
-      if (vrec) { vrec.ctl?.abort(); vrec.s.cancel(); voiceEnd(); }
+      if (vrec) { vrec.ctl?.abort(); vrec.pctl?.abort(); vrec.s.cancel(); voiceEnd(); }
       wipe();
       drawn = { rows: 0, caretRow: 0 };
       stdin.off('data', onData);
@@ -316,7 +317,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
     const HOLD_GAP = 260, TAP_AFTER = 800;
     function voiceDeco() {
       const t = Date.now(), r = vrec;
-      if (r.phase === 'text') return { accent: 'accent', voiceLine: c.accent('◌ ') + c.gray('Turning speech into text… · esc cancels'), hint: '' };
+      if (r.phase === 'text') return { accent: 'accent', voiceLine: c.accent('◌ ') + c.gray((r.partial ? 'Finishing…' : 'Turning speech into text…') + ' · esc cancels'), hint: '' };
       const secs = Math.floor(r.s.ms() / 1000), clock = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
       const how = r.phase === 'hold' ? 'release Space to stop' : r.phase === 'tap' ? 'Space or Enter to stop' : 'hold Space and talk';
       const dot = Math.floor(t / 500) % 2 ? c.red('●') : c.red('○');
@@ -332,8 +333,24 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
         const n = Date.now();
         if (vrec.phase === 'pending' && n - vrec.t0 > TAP_AFTER) vrec.phase = 'tap';
         if (vrec.phase === 'hold' && n - vrec.last > HOLD_GAP) voiceStop();
+        else voicePreview();
         draw(false);
       }, 50);
+    }
+    // The words so far, redone about every second while you talk: one pass at a time, each on all the audio yet.
+    function voicePreview() {
+      const r = vrec;
+      if (!r || r.busy || r.phase === 'text' || typeof r.s.pcm !== 'function') return;
+      const ms = r.s.ms();
+      if (ms < 1200 || ms - (r.lastAt || 0) < 700 || (r.s.heard && !r.s.heard())) return;
+      const pcm = r.s.pcm();
+      r.busy = true; r.lastAt = ms; r.pctl = new AbortController();
+      Promise.resolve(voice.transcribe(pcm, r.pctl.signal, r.lang)).then(got => {
+        r.busy = false;
+        if (vrec !== r || r.phase === 'text') return;
+        if (got?.text) { r.partial = got.text; r.partialBytes = pcm.length; if (got.lang && pcm.length > 2 * 32000) r.lang = got.lang; }
+        if (!done) draw(false);
+      }, () => { r.busy = false; });
     }
     async function voiceStop() {
       const r = vrec;
@@ -341,7 +358,11 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       r.phase = 'text'; r.ctl = new AbortController();
       const pcm = await r.s.stop();
       draw(false);
-      const got = r.s.heard && !r.s.heard() ? { error: 'No speech heard. Check the microphone, then hold Space and talk.' } : await voice.transcribe(pcm, r.ctl.signal);
+      r.pctl?.abort();
+      // The live words already cover all but the last moment: use them, no wait. Otherwise one last pass on everything.
+      let got = r.partial && r.partialBytes >= pcm.length - 0.35 * 32000 ? { text: r.partial }
+        : r.s.heard && !r.s.heard() && !r.partial ? { error: 'No speech heard. Check the microphone, then hold Space and talk.' } : await voice.transcribe(pcm, r.ctl.signal, r.lang);
+      if (!got?.text && r.partial && got?.error !== 'cancelled') got = { text: r.partial };
       if (vrec !== r) return; // cancelled meanwhile
       voiceEnd();
       if (got?.text) press({ paste: (m.text && !/\s$/.test(m.text) ? ' ' : '') + got.text }, now());
@@ -350,7 +371,7 @@ function prompt({ stdin, stdout, c, history, suggest, decorate = () => ({}), onM
       if (!done) draw();
     }
     function voiceEnd() { clearInterval(vtimer); vtimer = null; vrec = null; }
-    function voiceCancel() { const r = vrec; if (!r) return; r.ctl?.abort(); r.s.cancel(); voiceEnd(); vnote = { text: c.gray('Recording cancelled.'), until: Date.now() + 2500 }; }
+    function voiceCancel() { const r = vrec; if (!r) return; r.ctl?.abort(); r.pctl?.abort(); r.s.cancel(); voiceEnd(); vnote = { text: c.gray('Recording cancelled.'), until: Date.now() + 2500 }; }
     // Keys while recording: Space keeps a hold going (or ends a tap), Enter stops, Esc / Ctrl+C cancel, the rest wait.
     function voiceKey(k) {
       const name = k.name || (k.seq && SEQ[k.seq]) || (k.ch && CTRL[k.ch]) || null, n = Date.now();
